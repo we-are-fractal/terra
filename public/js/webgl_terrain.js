@@ -1,0 +1,1031 @@
+/**
+ * TÜR-3D İKLİM AI — Özel WebGL 3D Türkiye Kabartma (Rölyef) Harita Motoru
+ * Sıfır harici kütüphane bağımlılığıyla %100 çevrimdışı çalışır.
+ * - 235x105 çözünürlüklü 3D üçgenlenmiş Türkiye DEM yüzeyi (~49.000 üçgen)
+ * - Blinn-Phong güneş aydınlatması, yamaç gölgeleme, deniz/iç göl su parlaması
+ * - 7 dinamik bilimsel renk katmanı (Yükselti, Eğim, Yağış, Rüzgar, AI GES, AI RES, AI Afet)
+ * - Hassas 3D Işın-Arazi kesişimi (Raymarching + İkiye Bölme) ile tıklama & gezinme
+ * - 3D projeksiyonlu canlı rüzgar akış parçacıkları ve il/zirve etiketleri
+ */
+(function () {
+  const LAT_CENTER = 38.95;
+  const LON_CENTER = 35.25;
+  const COS_CENTER = Math.cos((LAT_CENTER * Math.PI) / 180); // ~0.7777
+  const HEIGHT_UNIT = 0.095; // 1000m rakım başına temel dünya birimi (abartma çarpanı öncesi)
+
+  function lonToX(lon) {
+    return (lon - LON_CENTER) * COS_CENTER;
+  }
+
+  function xToLon(x) {
+    return x / COS_CENTER + LON_CENTER;
+  }
+
+  function latToZ(lat) {
+    return -(lat - LAT_CENTER);
+  }
+
+  function zToLat(z) {
+    return LAT_CENTER - z;
+  }
+
+  // Basit 4x4 Matris Yardımcıları (Sütun-ana / WebGL uyumlu)
+  function mat4Perspective(fovRad, aspect, near, far) {
+    const f = 1.0 / Math.tan(fovRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, 2 * far * near * nf, 0
+    ]);
+  }
+
+  function mat4LookAt(eye, target, up) {
+    let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+    let len = Math.hypot(zx, zy, zz) || 1;
+    zx /= len; zy /= len; zz /= len;
+
+    let xx = up[1] * zz - up[2] * zy;
+    let xy = up[2] * zx - up[0] * zz;
+    let xz = up[0] * zy - up[1] * zx;
+    len = Math.hypot(xx, xy, xz) || 1;
+    xx /= len; xy /= len; xz /= len;
+
+    const yx = zy * xz - zz * xy;
+    const yy = zz * xx - zx * xz;
+    const yz = zx * xy - zy * xx;
+
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+      1
+    ]);
+  }
+
+  function mat4Mul(a, b) {
+    const out = new Float32Array(16);
+    for (let col = 0; col < 4; col++) {
+      for (let row = 0; row < 4; row++) {
+        out[col * 4 + row] =
+          a[0 * 4 + row] * b[col * 4 + 0] +
+          a[1 * 4 + row] * b[col * 4 + 1] +
+          a[2 * 4 + row] * b[col * 4 + 2] +
+          a[3 * 4 + row] * b[col * 4 + 3];
+      }
+    }
+    return out;
+  }
+
+  function mat4Invert(m) {
+    const inv = new Float32Array(16);
+    inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+    inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+    inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+    inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+    inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+    inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+    inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+    inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+    inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+    inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+    inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+    inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+    inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+    inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+    inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+    inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+    let det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+    if (Math.abs(det) < 1e-10) return null;
+    det = 1.0 / det;
+    for (let i = 0; i < 16; i++) inv[i] *= det;
+    return inv;
+  }
+
+  function unproject(ndcX, ndcY, ndcZ, invVP) {
+    const x = invVP[0] * ndcX + invVP[4] * ndcY + invVP[8] * ndcZ + invVP[12];
+    const y = invVP[1] * ndcX + invVP[5] * ndcY + invVP[9] * ndcZ + invVP[13];
+    const z = invVP[2] * ndcX + invVP[6] * ndcY + invVP[10] * ndcZ + invVP[14];
+    const w = invVP[3] * ndcX + invVP[7] * ndcY + invVP[11] * ndcZ + invVP[15] || 1e-7;
+    return [x / w, y / w, z / w];
+  }
+
+  function projectToScreen(wx, wy, wz, vp, width, height) {
+    const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
+    const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
+    const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
+    if (cw <= 0.05) return null;
+    const ndcX = cx / cw;
+    const ndcY = cy / cw;
+    return {
+      x: (ndcX * 0.5 + 0.5) * width,
+      y: (1.0 - (ndcY * 0.5 + 0.5)) * height,
+      depth: cw
+    };
+  }
+
+  // Renk Paleti Yardımcıları
+  function lerpColor(stops, val) {
+    if (val <= stops[0][0]) return stops[0][1];
+    const last = stops[stops.length - 1];
+    if (val >= last[0]) return last[1];
+    for (let i = 0; i < stops.length - 1; i++) {
+      const [v0, c0] = stops[i];
+      const [v1, c1] = stops[i + 1];
+      if (val >= v0 && val <= v1) {
+        const t = (val - v0) / (v1 - v0 || 1);
+        return [
+          c0[0] + (c1[0] - c0[0]) * t,
+          c0[1] + (c1[1] - c0[1]) * t,
+          c0[2] + (c1[2] - c0[2]) * t
+        ];
+      }
+    }
+    return last[1];
+  }
+
+  const LAYER_PALETTES = {
+    elev: {
+      title: "Fiziki Yükselti (Rakım - m)",
+      css: "linear-gradient(90deg, #2d8a4e, #84cc66, #eab354, #c97a38, #8a4b27, #f8fafc)",
+      ticks: ["0 m", "500 m", "1250 m", "2250 m", "3500+ m"],
+      stops: [
+        [0, [0.17, 0.54, 0.31]],
+        [250, [0.45, 0.75, 0.38]],
+        [650, [0.84, 0.82, 0.43]],
+        [1150, [0.87, 0.65, 0.32]],
+        [1800, [0.72, 0.43, 0.22]],
+        [2650, [0.48, 0.28, 0.17]],
+        [3450, [0.78, 0.80, 0.84]],
+        [4500, [0.98, 0.99, 1.00]]
+      ]
+    },
+    slope: {
+      title: "Arazi Eğimi (Derece °)",
+      css: "linear-gradient(90deg, #10b981, #a3e635, #facc15, #f97316, #ef4444, #a855f7)",
+      ticks: ["0° Düz", "5°", "12°", "20°", "30°+ Dik"],
+      stops: [
+        [0, [0.07, 0.72, 0.50]],
+        [4, [0.55, 0.86, 0.25]],
+        [10, [0.97, 0.78, 0.12]],
+        [18, [0.97, 0.43, 0.10]],
+        [26, [0.92, 0.18, 0.24]],
+        [36, [0.66, 0.28, 0.94]]
+      ]
+    },
+    precip: {
+      title: "Yıllık Ortalama Yağış (mm/yıl)",
+      css: "linear-gradient(90deg, #f59e0b, #fde047, #34d399, #0ea5e9, #2563eb, #4338ca)",
+      ticks: ["250 mm", "500 mm", "850 mm", "1400 mm", "2200+ mm"],
+      stops: [
+        [260, [0.93, 0.58, 0.12]],
+        [400, [0.96, 0.84, 0.28]],
+        [620, [0.24, 0.80, 0.58]],
+        [950, [0.08, 0.62, 0.91]],
+        [1450, [0.16, 0.36, 0.92]],
+        [2200, [0.32, 0.18, 0.82]]
+      ]
+    },
+    wind: {
+      title: "Yıllık Ortalama Rüzgar Hızı (10m - m/s)",
+      css: "linear-gradient(90deg, #1e3a8a, #0284c7, #06b6d4, #10b981, #facc15, #f43f5e)",
+      ticks: ["1.8 m/s", "3.0 m/s", "4.5 m/s", "6.0 m/s", "7.5+ m/s"],
+      stops: [
+        [1.8, [0.14, 0.26, 0.56]],
+        [2.8, [0.05, 0.52, 0.78]],
+        [3.8, [0.08, 0.74, 0.76]],
+        [5.0, [0.16, 0.82, 0.48]],
+        [6.2, [0.98, 0.80, 0.14]],
+        [7.4, [0.96, 0.24, 0.38]]
+      ]
+    },
+    ai_ges: {
+      title: "AI Güneş Enerjisi (GES) Uygunluk Skoru (0-100)",
+      css: "linear-gradient(90deg, #1e293b, #3b82f6, #10b981, #facc15, #f97316, #ef4444)",
+      ticks: ["20 Düşük", "45", "65 İyi", "80", "95 Çok Yüksek"],
+      stops: [
+        [20, [0.18, 0.28, 0.48]],
+        [45, [0.14, 0.58, 0.78]],
+        [62, [0.16, 0.78, 0.48]],
+        [75, [0.96, 0.82, 0.16]],
+        [86, [0.98, 0.46, 0.10]],
+        [95, [0.94, 0.20, 0.22]]
+      ]
+    },
+    ai_res: {
+      title: "AI Rüzgar Enerjisi (RES) Uygunluk Skoru (0-100)",
+      css: "linear-gradient(90deg, #1e293b, #2563eb, #06b6d4, #34d399, #fde047, #ec4899)",
+      ticks: ["15 Düşük", "35", "55 Orta", "75 İyi", "92+ İdeal"],
+      stops: [
+        [12, [0.15, 0.22, 0.38]],
+        [32, [0.15, 0.42, 0.82]],
+        [52, [0.06, 0.72, 0.84]],
+        [70, [0.22, 0.86, 0.56]],
+        [84, [0.98, 0.86, 0.22]],
+        [94, [0.94, 0.26, 0.62]]
+      ]
+    },
+    ai_risk: {
+      title: "AI Heyelan ve Erozyon Afet Riski (0-100)",
+      css: "linear-gradient(90deg, #059669, #84cc16, #eab308, #f97316, #dc2626, #7f1d1d)",
+      ticks: ["10 Güvenli", "30", "50 Orta", "70 Yüksek", "90+ Kritik"],
+      stops: [
+        [8, [0.06, 0.62, 0.42]],
+        [25, [0.52, 0.80, 0.18]],
+        [45, [0.92, 0.74, 0.10]],
+        [65, [0.96, 0.42, 0.10]],
+        [82, [0.88, 0.14, 0.16]],
+        [95, [0.55, 0.06, 0.18]]
+      ]
+    }
+  };
+
+  const VERT_SRC = `
+    attribute vec3 aPos;
+    attribute vec3 aNormal;
+    attribute vec3 aColor;
+    attribute float aMask;
+
+    uniform mat4 uVP;
+    uniform float uExag;
+
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying float vMask;
+    varying vec3 vWorldPos;
+
+    void main() {
+      float y = aMask > 0.5 ? aPos.y * uExag : -0.022;
+      vec3 wp = vec3(aPos.x, y, aPos.z);
+      // Normalin yatay bileşenlerini abartma katsayısıyla ölçekle
+      vec3 n = normalize(vec3(aNormal.x * uExag, aNormal.y, aNormal.z * uExag));
+      vNormal = n;
+      vColor = aColor;
+      vMask = aMask;
+      vWorldPos = wp;
+      gl_Position = uVP * vec4(wp, 1.0);
+    }
+  `;
+
+  const FRAG_SRC = `
+    precision mediump float;
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying float vMask;
+    varying vec3 vWorldPos;
+
+    uniform vec3 uEye;
+    uniform float uTime;
+
+    void main() {
+      vec3 lightDir = normalize(vec3(-0.52, 0.74, 0.42));
+      vec3 viewDir = normalize(uEye - vWorldPos);
+
+      if (vMask < 0.5) {
+        // Deniz yüzeyi: hafif dalga dokusu ve güneş yansıması
+        float wave = sin(vWorldPos.x * 9.0 + uTime * 1.4) * cos(vWorldPos.z * 11.0 - uTime * 1.1) * 0.015;
+        vec3 seaN = normalize(vec3(wave, 1.0, wave));
+        vec3 halfV = normalize(lightDir + viewDir);
+        float spec = pow(max(dot(seaN, halfV), 0.0), 48.0) * 0.28;
+        float vignette = clamp(1.0 - length(vWorldPos.xz) * 0.045, 0.55, 1.0);
+        vec3 seaCol = vec3(0.045, 0.135, 0.255) * vignette + vec3(spec);
+        gl_FragColor = vec4(seaCol, 1.0);
+        return;
+      }
+
+      if (vMask > 1.5) {
+        // Büyük iç göller (Van Gölü, Tuz Gölü vb.)
+        vec3 halfV = normalize(lightDir + viewDir);
+        float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 40.0) * 0.35;
+        vec3 lakeCol = vec3(0.11, 0.46, 0.74) + vec3(spec);
+        gl_FragColor = vec4(lakeCol, 1.0);
+        return;
+      }
+
+      vec3 n = normalize(vNormal);
+      float diff = max(dot(n, lightDir), 0.0);
+      float fillLight = max(dot(n, normalize(vec3(0.45, 0.45, -0.55))), 0.0) * 0.22;
+      float ambient = 0.38;
+      float shade = clamp(ambient + diff * 0.64 + fillLight, 0.26, 1.18);
+
+      vec3 halfV = normalize(lightDir + viewDir);
+      float spec = pow(max(dot(n, halfV), 0.0), 28.0) * 0.09;
+
+      vec3 col = vColor * shade + vec3(spec);
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  const LINE_VERT = `
+    attribute vec3 aLinePos;
+    uniform mat4 uVP;
+    uniform float uExag;
+    void main() {
+      vec3 p = vec3(aLinePos.x, aLinePos.y * uExag + 0.008, aLinePos.z);
+      gl_Position = uVP * vec4(p, 1.0);
+    }
+  `;
+
+  const LINE_FRAG = `
+    precision mediump float;
+    uniform vec4 uLineColor;
+    void main() {
+      gl_FragColor = uLineColor;
+    }
+  `;
+
+  class TurkeyTerrain3D {
+    constructor(canvas, overlayCanvas, grid, outline, provinces, aiGrids, callbacks) {
+      this.canvas = canvas;
+      this.overlay = overlayCanvas;
+      this.ctx2d = overlayCanvas.getContext("2d");
+      this.grid = grid;
+      this.outline = outline;
+      this.provinces = provinces;
+      this.aiGrids = aiGrids;
+      this.callbacks = callbacks || {};
+
+      this.activeLayer = "elev";
+      this.exag = 2.4;
+      this.showWind = true;
+      this.showLabels = true;
+      this.paused = false;
+
+      // Kamera parametreleri
+      this.cam = {
+        target: [0.0, 0.12, 0.08],
+        yaw: 0.0,
+        pitch: 0.90, // ~51.5 derece eğim
+        dist: 11.4,
+        goalTarget: [0.0, 0.12, 0.08],
+        goalYaw: 0.0,
+        goalPitch: 0.90,
+        goalDist: 11.4
+      };
+
+      this.selectedMarker = null;   // { lat, lon, elev }
+      this.compareMarker = null;    // { lat, lon, elev }
+      this.hoverMarker = null;      // { lat, lon, elev }
+      this.vpMatrix = null;
+      this.invVPMatrix = null;
+
+      this._initGL();
+      this._buildTerrainMesh();
+      this._buildBorderLines();
+      this._initWindParticles();
+      this._bindEvents();
+      this.resize();
+      this.setLayer("elev");
+
+      this._startTime = performance.now();
+      this._animate = this._animate.bind(this);
+      requestAnimationFrame(this._animate);
+    }
+
+    _compileShader(type, src) {
+      const gl = this.gl;
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        console.error("WebGL Shader Hatası:", gl.getShaderInfoLog(sh));
+      }
+      return sh;
+    }
+
+    _createProgram(vsSrc, fsSrc) {
+      const gl = this.gl;
+      const prog = gl.createProgram();
+      gl.attachShader(prog, this._compileShader(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(prog, this._compileShader(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(prog);
+      return prog;
+    }
+
+    _initGL() {
+      const gl = this.canvas.getContext("webgl", { antialias: true, alpha: false });
+      if (!gl) {
+        alert("Tarayıcınızda WebGL desteği bulunamadı.");
+        return;
+      }
+      this.gl = gl;
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      this.progTerrain = this._createProgram(VERT_SRC, FRAG_SRC);
+      this.progLine = this._createProgram(LINE_VERT, LINE_FRAG);
+    }
+
+    _sampleBaseElevNorm(lat, lon) {
+      const { bbox, rows, cols } = this.grid;
+      const rf = Math.max(0, Math.min(rows - 1, ((lat - bbox.lat_min) / (bbox.lat_max - bbox.lat_min)) * (rows - 1)));
+      const cf = Math.max(0, Math.min(cols - 1, ((lon - bbox.lon_min) / (bbox.lon_max - bbox.lon_min)) * (cols - 1)));
+      const rn = Math.round(rf);
+      const cn = Math.round(cf);
+      if (this.grid.mask[rn][cn] === 0) return -0.02;
+      const r0 = Math.floor(rf), c0 = Math.floor(cf);
+      const r1 = Math.min(rows - 1, r0 + 1), c1 = Math.min(cols - 1, c0 + 1);
+      const dr = rf - r0, dc = cf - c0;
+      const e =
+        (1 - dr) * ((1 - dc) * this.grid.elev[r0][c0] + dc * this.grid.elev[r0][c1]) +
+        dr * ((1 - dc) * this.grid.elev[r1][c0] + dc * this.grid.elev[r1][c1]);
+      return (Math.max(0, e) / 1000.0) * HEIGHT_UNIT;
+    }
+
+    _buildTerrainMesh() {
+      const gl = this.gl;
+      const { rows, cols, lats, lons, elev, mask } = this.grid;
+      const nVerts = rows * cols;
+
+      const posArr = new Float32Array(nVerts * 3);
+      const normArr = new Float32Array(nVerts * 3);
+      const maskArr = new Float32Array(nVerts);
+      this.colorArr = new Float32Array(nVerts * 3);
+
+      // Kıyı kenarlarında keskin uçurum yerine doğal kıyı şeridi geçişi
+      const baseYGrid = Array.from({ length: rows }, () => new Float32Array(cols));
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          baseYGrid[r][c] = mask[r][c] > 0 ? (Math.max(0, elev[r][c]) / 1000.0) * HEIGHT_UNIT : -0.022;
+        }
+      }
+
+      for (let r = 0; r < rows; r++) {
+        const z = latToZ(lats[r]);
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const x = lonToX(lons[c]);
+          posArr[idx * 3 + 0] = x;
+          posArr[idx * 3 + 1] = baseYGrid[r][c];
+          posArr[idx * 3 + 2] = z;
+          maskArr[idx] = mask[r][c];
+        }
+      }
+
+      // Yüzey normalleri
+      const dx = lonToX(lons[1]) - lonToX(lons[0]);
+      const dz = Math.abs(latToZ(lats[1]) - latToZ(lats[0]));
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const ym1x = baseYGrid[r][Math.max(0, c - 1)];
+          const yp1x = baseYGrid[r][Math.min(cols - 1, c + 1)];
+          const ym1z = baseYGrid[Math.max(0, r - 1)][c]; // daha güney (+z)
+          const yp1z = baseYGrid[Math.min(rows - 1, r + 1)][c]; // daha kuzey (-z)
+
+          const dydx = (yp1x - ym1x) / (2 * dx);
+          const dydz = (ym1z - yp1z) / (2 * dz);
+          let nx = -dydx, ny = 1.0, nz = -dydz;
+          const l = Math.hypot(nx, ny, nz) || 1;
+          normArr[idx * 3 + 0] = nx / l;
+          normArr[idx * 3 + 1] = ny / l;
+          normArr[idx * 3 + 2] = nz / l;
+        }
+      }
+
+      const numQuads = (rows - 1) * (cols - 1);
+      const indices = new Uint16Array(numQuads * 6);
+      let ptr = 0;
+      for (let r = 0; r < rows - 1; r++) {
+        for (let c = 0; c < cols - 1; c++) {
+          const i00 = r * cols + c;
+          const i10 = (r + 1) * cols + c;
+          const i01 = r * cols + (c + 1);
+          const i11 = (r + 1) * cols + (c + 1);
+          indices[ptr++] = i00;
+          indices[ptr++] = i01;
+          indices[ptr++] = i10;
+          indices[ptr++] = i01;
+          indices[ptr++] = i11;
+          indices[ptr++] = i10;
+        }
+      }
+      this.indexCount = indices.length;
+
+      this.bufPos = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufPos);
+      gl.bufferData(gl.ARRAY_BUFFER, posArr, gl.STATIC_DRAW);
+
+      this.bufNorm = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNorm);
+      gl.bufferData(gl.ARRAY_BUFFER, normArr, gl.STATIC_DRAW);
+
+      this.bufMask = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufMask);
+      gl.bufferData(gl.ARRAY_BUFFER, maskArr, gl.STATIC_DRAW);
+
+      this.bufColor = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufColor);
+      gl.bufferData(gl.ARRAY_BUFFER, this.colorArr, gl.DYNAMIC_DRAW);
+
+      this.bufIdx = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufIdx);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    }
+
+    _buildBorderLines() {
+      const gl = this.gl;
+      this.borderStrips = [];
+      const allRings = [
+        this.outline.anatolia,
+        this.outline.thrace,
+        ...this.outline.islands
+      ];
+
+      for (const ring of allRings) {
+        const verts = [];
+        for (let i = 0; i <= ring.length; i++) {
+          const [lat, lon] = ring[i % ring.length];
+          const x = lonToX(lon);
+          const z = latToZ(lat);
+          const y = Math.max(0.002, this._sampleBaseElevNorm(lat, lon));
+          verts.push(x, y, z);
+        }
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+        this.borderStrips.push({ buf, count: verts.length / 3 });
+      }
+    }
+
+    _initWindParticles() {
+      this.particles = [];
+      const { bbox } = this.grid;
+      for (let i = 0; i < 210; i++) {
+        this.particles.push({
+          lat: bbox.lat_min + Math.random() * (bbox.lat_max - bbox.lat_min),
+          lon: bbox.lon_min + Math.random() * (bbox.lon_max - bbox.lon_min),
+          age: Math.floor(Math.random() * 90),
+          maxAge: 65 + Math.floor(Math.random() * 55),
+          trail: []
+        });
+      }
+    }
+
+    setLayer(layerKey) {
+      if (!LAYER_PALETTES[layerKey]) return;
+      this.activeLayer = layerKey;
+      const pal = LAYER_PALETTES[layerKey];
+      const { rows, cols, mask } = this.grid;
+
+      let source2D = this.grid.elev;
+      if (layerKey === "slope") source2D = this.grid.slope;
+      else if (layerKey === "precip") source2D = this.grid.precip;
+      else if (layerKey === "wind") source2D = this.grid.wind;
+      else if (layerKey === "ai_ges") source2D = this.aiGrids.ai_ges;
+      else if (layerKey === "ai_res") source2D = this.aiGrids.ai_res;
+      else if (layerKey === "ai_risk") source2D = this.aiGrids.ai_risk;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          if (mask[r][c] === 0) {
+            this.colorArr[idx * 3 + 0] = 0.05;
+            this.colorArr[idx * 3 + 1] = 0.14;
+            this.colorArr[idx * 3 + 2] = 0.26;
+          } else {
+            const rgb = lerpColor(pal.stops, source2D[r][c]);
+            this.colorArr[idx * 3 + 0] = rgb[0];
+            this.colorArr[idx * 3 + 1] = rgb[1];
+            this.colorArr[idx * 3 + 2] = rgb[2];
+          }
+        }
+      }
+      const gl = this.gl;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufColor);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.colorArr);
+
+      if (this.callbacks.onLegendChange) {
+        this.callbacks.onLegendChange(pal);
+      }
+    }
+
+    setExaggeration(val) {
+      this.exag = val;
+    }
+
+    resetCamera() {
+      this.cam.goalTarget = [0.0, 0.12, 0.08];
+      this.cam.goalYaw = 0.0;
+      this.cam.goalPitch = 0.90;
+      this.cam.goalDist = 11.4;
+    }
+
+    flyTo(lat, lon, zoomDist = 5.6) {
+      const x = lonToX(lon);
+      const z = latToZ(lat);
+      const y = Math.max(0, this._sampleBaseElevNorm(lat, lon)) * this.exag;
+      this.cam.goalTarget = [x, y * 0.5, z];
+      this.cam.goalDist = zoomDist;
+      this.cam.goalPitch = 0.78;
+    }
+
+    setSelectedMarker(lat, lon, elev) {
+      this.selectedMarker = { lat, lon, elev };
+    }
+
+    setCompareMarker(markerOrNull) {
+      this.compareMarker = markerOrNull;
+    }
+
+    resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = this.canvas.clientWidth || 800;
+      const h = this.canvas.clientHeight || 600;
+      this.canvas.width = Math.floor(w * dpr);
+      this.canvas.height = Math.floor(h * dpr);
+      this.overlay.width = Math.floor(w * dpr);
+      this.overlay.height = Math.floor(h * dpr);
+      this.dpr = dpr;
+      this.cssWidth = w;
+      this.cssHeight = h;
+      if (this.gl) {
+        this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      }
+    }
+
+    _raycastScreen(clientX, clientY) {
+      if (!this.invVPMatrix) return null;
+      const rect = this.canvas.getBoundingClientRect();
+      const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+
+      const pNear = unproject(nx, ny, -1, this.invVPMatrix);
+      const pFar = unproject(nx, ny, 1, this.invVPMatrix);
+      let dx = pFar[0] - pNear[0];
+      let dy = pFar[1] - pNear[1];
+      let dz = pFar[2] - pNear[2];
+      const len = Math.hypot(dx, dy, dz) || 1;
+      dx /= len; dy /= len; dz /= len;
+
+      // Y = maxH ile Y = -0.05 dilimi aralığını bul
+      const maxH = 0.65 * this.exag;
+      const minH = -0.05;
+      if (Math.abs(dy) < 1e-5) return null;
+
+      let tTop = (maxH - pNear[1]) / dy;
+      let tBot = (minH - pNear[1]) / dy;
+      let tStart = Math.max(0.1, Math.min(tTop, tBot));
+      let tEnd = Math.min(45.0, Math.max(tTop, tBot));
+      if (tEnd <= tStart) return null;
+
+      const steps = 40;
+      const dt = (tEnd - tStart) / steps;
+      let prevT = tStart;
+      for (let s = 1; s <= steps; s++) {
+        const t = tStart + s * dt;
+        const wx = pNear[0] + dx * t;
+        const wy = pNear[1] + dy * t;
+        const wz = pNear[2] + dz * t;
+        const lat = zToLat(wz);
+        const lon = xToLon(wx);
+        const surfY = this._sampleBaseElevNorm(lat, lon) * this.exag;
+        if (wy <= surfY) {
+          // İkiye bölme (bisection) ile alt-piksel hassasiyet
+          let lo = prevT, hi = t;
+          for (let b = 0; b < 8; b++) {
+            const mid = 0.5 * (lo + hi);
+            const my = pNear[1] + dy * mid;
+            const mLat = zToLat(pNear[2] + dz * mid);
+            const mLon = xToLon(pNear[0] + dx * mid);
+            if (my <= this._sampleBaseElevNorm(mLat, mLon) * this.exag) hi = mid;
+            else lo = mid;
+          }
+          const hitT = 0.5 * (lo + hi);
+          return {
+            lat: zToLat(pNear[2] + dz * hitT),
+            lon: xToLon(pNear[0] + dx * hitT)
+          };
+        }
+        prevT = t;
+      }
+      return null;
+    }
+
+    _bindEvents() {
+      let dragging = false;
+      let dragMode = "orbit"; // "orbit" | "pan"
+      let downX = 0, downY = 0, lastX = 0, lastY = 0;
+      let movedDist = 0;
+
+      this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+      this.canvas.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        downX = lastX = e.clientX;
+        downY = lastY = e.clientY;
+        movedDist = 0;
+        dragMode = e.button === 2 || e.shiftKey ? "pan" : "orbit";
+        this.canvas.setPointerCapture(e.pointerId);
+      });
+
+      this.canvas.addEventListener("pointermove", (e) => {
+        if (dragging) {
+          const dx = e.clientX - lastX;
+          const dy = e.clientY - lastY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          movedDist += Math.hypot(dx, dy);
+
+          if (dragMode === "orbit") {
+            this.cam.goalYaw -= dx * 0.0055;
+            this.cam.goalPitch = Math.max(0.30, Math.min(1.48, this.cam.goalPitch + dy * 0.0045));
+          } else {
+            const panScale = this.cam.dist * 0.0014;
+            const cosY = Math.cos(this.cam.yaw);
+            const sinY = Math.sin(this.cam.yaw);
+            this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - (dx * cosY) * panScale));
+            this.cam.goalTarget[2] = Math.max(-3.6, Math.min(3.6, this.cam.goalTarget[2] - (dy * cosY - dx * sinY * 0.3) * panScale));
+          }
+          return;
+        }
+
+        // Üzerinde gezinme (Hover)
+        const hit = this._raycastScreen(e.clientX, e.clientY);
+        if (hit && this.callbacks.onHover) {
+          this.callbacks.onHover(hit.lat, hit.lon);
+        }
+      });
+
+      this.canvas.addEventListener("pointerup", (e) => {
+        if (!dragging) return;
+        dragging = false;
+        if (movedDist < 6 && e.button === 0) {
+          const hit = this._raycastScreen(e.clientX, e.clientY);
+          if (hit && this.callbacks.onClick) {
+            this.callbacks.onClick(hit.lat, hit.lon);
+          }
+        }
+      });
+
+      this.canvas.addEventListener(
+        "wheel",
+        (e) => {
+          e.preventDefault();
+          const factor = e.deltaY > 0 ? 1.09 : 0.91;
+          this.cam.goalDist = Math.max(3.0, Math.min(19.5, this.cam.goalDist * factor));
+        },
+        { passive: false }
+      );
+
+      window.addEventListener("resize", () => this.resize());
+    }
+
+    _drawOverlay(timeSec) {
+      const ctx = this.ctx2d;
+      const w = this.overlay.width;
+      const h = this.overlay.height;
+      const dpr = this.dpr;
+      ctx.clearRect(0, 0, w, h);
+      if (!this.vpMatrix) return;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const cw = this.cssWidth;
+      const ch = this.cssHeight;
+
+      // 1) Canlı 3D Rüzgar Akış Çizgileri
+      if (this.showWind) {
+        const { bbox, rows, cols, mask, wind, wind_dir } = this.grid;
+        ctx.lineWidth = 1.35;
+        for (const p of this.particles) {
+          p.age++;
+          const rf = ((p.lat - bbox.lat_min) / (bbox.lat_max - bbox.lat_min)) * (rows - 1);
+          const cf = ((p.lon - bbox.lon_min) / (bbox.lon_max - bbox.lon_min)) * (cols - 1);
+          const rn = Math.round(rf);
+          const cn = Math.round(cf);
+
+          if (p.age > p.maxAge || rn < 1 || rn >= rows - 1 || cn < 1 || cn >= cols - 1 || mask[rn][cn] === 0) {
+            p.lat = bbox.lat_min + Math.random() * (bbox.lat_max - bbox.lat_min);
+            p.lon = bbox.lon_min + Math.random() * (bbox.lon_max - bbox.lon_min);
+            p.age = 0;
+            p.trail = [];
+            continue;
+          }
+
+          const ws = wind[rn][cn];
+          // Meteorolojik rüzgar yönü rüzgarın GELDİĞİ yöndür; akış +180 dereceye gider
+          const flowRad = (((wind_dir[rn][cn] + 180) % 360) * Math.PI) / 180;
+          const step = 0.011 * (0.4 + ws * 0.16);
+          p.lat += Math.cos(flowRad) * step;
+          p.lon += (Math.sin(flowRad) * step) / COS_CENTER;
+
+          const wx = lonToX(p.lon);
+          const wz = latToZ(p.lat);
+          const wy = Math.max(0.01, this._sampleBaseElevNorm(p.lat, p.lon) * this.exag + 0.018);
+          const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
+          if (scr) {
+            p.trail.push(scr);
+            if (p.trail.length > 8) p.trail.shift();
+          }
+
+          if (p.trail.length >= 2) {
+            const alpha = Math.sin((p.age / p.maxAge) * Math.PI) * 0.48;
+            ctx.strokeStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(p.trail[0].x, p.trail[0].y);
+            for (let k = 1; k < p.trail.length; k++) {
+              ctx.lineTo(p.trail[k].x, p.trail[k].y);
+            }
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 2) Önemli Şehirler ve Zirve Etiketleri (Çakışma Önlemeli)
+      if (this.showLabels) {
+        const majorPlates = new Set([34, 6, 35, 7, 1, 16, 42, 61, 53, 55, 25, 21, 63, 27, 17, 58, 38, 65, 48, 31, 36, 22, 57, 44]);
+        const candidates = [];
+
+        for (const pv of this.provinces) {
+          // Yakınlaştırıldığında tüm 81 ili göster, genel görünümde ana illeri göster
+          if (this.cam.dist > 7.4 && !majorPlates.has(pv.id)) continue;
+          const wx = lonToX(pv.lon);
+          const wz = latToZ(pv.lat);
+          const wy = Math.max(0.01, this._sampleBaseElevNorm(pv.lat, pv.lon) * this.exag + 0.02);
+          const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
+          if (scr && scr.x > 30 && scr.x < cw - 30 && scr.y > 40 && scr.y < ch - 40) {
+            candidates.push({ text: pv.name, x: scr.x, y: scr.y, priority: majorPlates.has(pv.id) ? 2 : 1, type: "city" });
+          }
+        }
+
+        const peaks = [
+          { text: "▲ Ağrı Dağı (5137m)", lat: 39.70, lon: 44.30 },
+          { text: "▲ Kaçkarlar (3932m)", lat: 40.83, lon: 41.16 },
+          { text: "▲ Erciyes (3917m)", lat: 38.53, lon: 35.45 },
+          { text: "▲ Cilo (4135m)", lat: 37.48, lon: 44.00 }
+        ];
+        for (const pk of peaks) {
+          const wx = lonToX(pk.lon);
+          const wz = latToZ(pk.lat);
+          const wy = Math.max(0.02, this._sampleBaseElevNorm(pk.lat, pk.lon) * this.exag + 0.035);
+          const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
+          if (scr && scr.x > 30 && scr.x < cw - 30 && scr.y > 40 && scr.y < ch - 40) {
+            candidates.push({ text: pk.text, x: scr.x, y: scr.y, priority: 3, type: "peak" });
+          }
+        }
+
+        candidates.sort((a, b) => b.priority - a.priority);
+        const placed = [];
+        ctx.font = "600 11px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+
+        for (const lb of candidates) {
+          const bw = lb.text.length * 6.2 + 12;
+          const bh = 17;
+          let overlap = false;
+          for (const pl of placed) {
+            if (Math.abs(lb.x - pl.x) < (bw + pl.w) * 0.5 && Math.abs(lb.y - pl.y) < (bh + pl.h) * 0.55) {
+              overlap = true;
+              break;
+            }
+          }
+          if (overlap) continue;
+          placed.push({ x: lb.x, y: lb.y, w: bw, h: bh });
+
+          if (lb.type === "city") {
+            ctx.fillStyle = "#f8fafc";
+            ctx.beginPath();
+            ctx.arc(lb.x, lb.y, 2.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "rgba(5, 12, 24, 0.88)";
+          ctx.strokeText(lb.text, lb.x, lb.y - 5);
+          ctx.fillStyle = lb.type === "peak" ? "#fde68a" : "#f1f5f9";
+          ctx.fillText(lb.text, lb.x, lb.y - 5);
+        }
+      }
+
+      // 3) Seçili Nokta 3D Işın İşaretçisi (Pin + Pulse)
+      const drawBeacon = (marker, mainCol, labelTxt) => {
+        if (!marker) return;
+        const wx = lonToX(marker.lon);
+        const wz = latToZ(marker.lat);
+        const wyBase = Math.max(0.0, this._sampleBaseElevNorm(marker.lat, marker.lon) * this.exag);
+        const wyTop = wyBase + 0.36;
+
+        const pBase = projectToScreen(wx, wyBase, wz, this.vpMatrix, cw, ch);
+        const pTop = projectToScreen(wx, wyTop, wz, this.vpMatrix, cw, ch);
+        if (!pBase || !pTop) return;
+
+        const pulse = 8 + Math.sin(timeSec * 4.5) * 4;
+        ctx.strokeStyle = mainCol;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pBase.x, pBase.y, pulse, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Dikey lazer çubuğu
+        ctx.beginPath();
+        ctx.moveTo(pBase.x, pBase.y);
+        ctx.lineTo(pTop.x, pTop.y);
+        ctx.strokeStyle = mainCol;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        // Tepe küresi
+        ctx.fillStyle = mainCol;
+        ctx.beginPath();
+        ctx.arc(pTop.x, pTop.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        if (labelTxt) {
+          ctx.font = "700 11px Inter, sans-serif";
+          ctx.textAlign = "center";
+          ctx.strokeStyle = "rgba(5,12,24,0.9)";
+          ctx.lineWidth = 3.2;
+          ctx.strokeText(labelTxt, pTop.x, pTop.y - 10);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(labelTxt, pTop.x, pTop.y - 10);
+        }
+      };
+
+      drawBeacon(this.selectedMarker, "#38bdf8", "1. Nokta");
+      drawBeacon(this.compareMarker, "#f59e0b", "2. Nokta");
+
+      ctx.restore();
+    }
+
+    _animate(now) {
+      requestAnimationFrame(this._animate);
+      if (this.paused || !this.gl) return;
+
+      const timeSec = (now - this._startTime) * 0.001;
+      // Yumuşak kamera sönümlemesi
+      const lerp = 0.14;
+      this.cam.yaw += (this.cam.goalYaw - this.cam.yaw) * lerp;
+      this.cam.pitch += (this.cam.goalPitch - this.cam.pitch) * lerp;
+      this.cam.dist += (this.cam.goalDist - this.cam.dist) * lerp;
+      for (let i = 0; i < 3; i++) {
+        this.cam.target[i] += (this.cam.goalTarget[i] - this.cam.target[i]) * lerp;
+      }
+
+      const cosP = Math.cos(this.cam.pitch);
+      const eye = [
+        this.cam.target[0] + Math.sin(this.cam.yaw) * cosP * this.cam.dist,
+        this.cam.target[1] + Math.sin(this.cam.pitch) * this.cam.dist,
+        this.cam.target[2] + Math.cos(this.cam.yaw) * cosP * this.cam.dist
+      ];
+
+      const aspect = (this.canvas.width || 1) / (this.canvas.height || 1);
+      const proj = mat4Perspective((40 * Math.PI) / 180, aspect, 0.25, 65.0);
+      const view = mat4LookAt(eye, this.cam.target, [0, 1, 0]);
+      this.vpMatrix = mat4Mul(proj, view);
+      this.invVPMatrix = mat4Invert(this.vpMatrix);
+
+      const gl = this.gl;
+      gl.clearColor(0.025, 0.06, 0.12, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // 1) 3D Arazi Çizimi
+      gl.useProgram(this.progTerrain);
+      gl.uniformMatrix4fv(gl.getUniformLocation(this.progTerrain, "uVP"), false, this.vpMatrix);
+      gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uExag"), this.exag);
+      gl.uniform3fv(gl.getUniformLocation(this.progTerrain, "uEye"), eye);
+      gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uTime"), timeSec);
+
+      const bindAttr = (buf, name, size) => {
+        const loc = gl.getAttribLocation(this.progTerrain, name);
+        if (loc < 0) return;
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+      };
+      bindAttr(this.bufPos, "aPos", 3);
+      bindAttr(this.bufNorm, "aNormal", 3);
+      bindAttr(this.bufColor, "aColor", 3);
+      bindAttr(this.bufMask, "aMask", 1);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufIdx);
+      gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
+
+      // 2) Türkiye Kıyı & Sınır Çizgileri
+      gl.useProgram(this.progLine);
+      gl.uniformMatrix4fv(gl.getUniformLocation(this.progLine, "uVP"), false, this.vpMatrix);
+      gl.uniform1f(gl.getUniformLocation(this.progLine, "uExag"), this.exag);
+      gl.uniform4f(gl.getUniformLocation(this.progLine, "uLineColor"), 0.82, 0.94, 1.0, 0.58);
+
+      const locLine = gl.getAttribLocation(this.progLine, "aLinePos");
+      gl.enableVertexAttribArray(locLine);
+      for (const strip of this.borderStrips) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, strip.buf);
+        gl.vertexAttribPointer(locLine, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.LINE_STRIP, 0, strip.count);
+      }
+
+      // 3) 2D Kanvas (Rüzgar Akışı, İl/Zirve Etiketleri ve İşaretçi)
+      this._drawOverlay(timeSec);
+    }
+  }
+
+  window.TurkeyTerrain3D = TurkeyTerrain3D;
+})();
