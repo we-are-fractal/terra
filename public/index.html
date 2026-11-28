@@ -3,255 +3,349 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TÜR-3D İKLİM AI | Türkiye 3D Topoğrafya, İklim ve Yapay Zeka Karar Destek Sistemi</title>
+  <title>TÜR·3D İKLİM | Türkiye 3D Topoğrafya ve İklim Karar Destek Sistemi</title>
+  <meta name="description" content="TÜBİTAK 4006: Gerçek SRTM 3D Türkiye haritası üzerinde yükselti, eğim, yağış, rüzgar ve yapay zeka karar destek sistemi." />
+  <meta name="theme-color" content="#0b0f14" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+  <meta property="og:title" content="TÜR·3D İKLİM · 3D Türkiye Arazi ve İklim Karar Destek Sistemi" />
+  <meta property="og:description" content="Herhangi bir adrese, araziye veya koordinata tıklayarak yükselti, eğim, yağış, rüzgar ve yapay zeka uygunluk analizini inceleyin." />
+  <meta property="og:image" content="https://turkiye-3d-iklim-ai.vercel.app/img/og-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- ÜST KONTROL ÇUBUĞU -->
+    <!-- SADE ÜST ÇUBUK: Marka | Tek Birleşik Arama | Görünüm & Hakkında -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-badge">4006</div>
-        <div class="brand-text">
-          <h1>TÜR-3D İKLİM <span class="accent">AI</span></h1>
-          <p>Yapay Zeka Destekli 3D Türkiye Topoğrafya, İklim ve Karar Destek Sistemi</p>
-        </div>
+        <img src="img/logo-mark.svg" alt="TÜR·3D İKLİM Logosu" class="brand-logo" width="34" height="34" />
+        <h1>TÜR·3D <span class="accent-solid">İKLİM</span></h1>
       </div>
 
       <div class="topbar-center">
-        <div class="mode-switch" role="group" aria-label="Harita Motoru">
-          <button id="btnModeWebGL" class="mode-btn active" title="İnternet gerektirmeyen WebGL 3D Kabartma Türkiye Modeli">
-            <span class="dot online-ready"></span> 3D Kabartma Model
-          </button>
-          <button id="btnModeLive" class="mode-btn" title="Canlı 3D Uydu & Arazi Haritası (İnternet Varken MapLibre + Open-Meteo)">
-            🛰️ Canlı 3D Uydu Haritası
-          </button>
-        </div>
-
-        <div class="quick-jump">
-          <select id="selectLocation" aria-label="İl veya Önemli Nokta Seçin">
-            <option value="">📍 İl veya Coğrafi Nokta Seç (81 İl + Zirveler)...</option>
-          </select>
+        <div class="search-wrapper">
+          <form id="searchForm" class="search-box" autocomplete="off">
+            <svg class="search-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              type="text"
+              id="inputSearch"
+              placeholder="İl, ilçe, adres veya koordinat ara..."
+              aria-label="Adres, ilçe veya koordinat ara"
+            />
+            <button type="button" id="btnSearchClear" class="search-clear hidden" title="Temizle">✕</button>
+            <span class="search-sep" aria-hidden="true"></span>
+            <select id="selectLocation" class="search-quick-select" aria-label="Hızlı İl veya Zirve Seçin">
+              <option value="">Hızlı Seç</option>
+            </select>
+          </form>
+          <div id="searchDropdown" class="search-dropdown hidden" role="listbox"></div>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button id="btnCompareToggle" class="action-btn" title="İki farklı noktayı yan yana karşılaştır">
-          ⚖️ Karşılaştır
-        </button>
-        <button id="btnTubitakModal" class="action-btn highlight-btn" title="TÜBİTAK 4006 Bilimsel Yöntem, AI Doğruluk Metrikleri ve Ayarlar">
-          🎓 TÜBİTAK 4006 & AI Modeli
+        <div class="mode-switch" role="group" aria-label="Harita Görünümü">
+          <button id="btnModeWebGL" class="mode-btn active" title="3D Kabartma Türkiye Haritası">
+            3D Harita
+          </button>
+          <button id="btnModeLive" class="mode-btn" title="3D Uydu ve Arazi Parsel Haritası">
+            Uydu
+          </button>
+        </div>
+        <button id="btnTubitakModal" class="action-btn" title="TÜBİTAK 4006 Bilimsel Yöntem ve AI Doğruluk Metrikleri">
+          Hakkında
         </button>
       </div>
     </header>
 
     <!-- ANA TEK EKRAN İÇERİK ALANI -->
     <main class="workspace">
-      <!-- SOL: 3D HARİTA SAHNESİ -->
+      <!-- SOL: FERAH 3D HARİTA SAHNESİ -->
       <section class="map-stage" aria-label="Türkiye 3D Haritası">
-        <!-- WebGL 3D Kabartma Kanvası -->
         <canvas id="terrainCanvas"></canvas>
-        <!-- Rüzgar Akış Parçacıkları ve İl Etiketleri Katmanı -->
         <canvas id="overlayCanvas"></canvas>
-        <!-- Canlı MapLibre 3D Harita Konteyneri (Online Modda Aktifleşir) -->
         <div id="liveMapContainer" class="hidden"></div>
 
-        <!-- Katman Seçici (Sol Üst Yüzen Bar) -->
-        <div class="floating-layers">
-          <span class="panel-mini-label">3D Harita Katmanı:</span>
-          <button class="layer-pill active" data-layer="elev">🏔️ Fiziki Yükselti</button>
-          <button class="layer-pill" data-layer="slope">📐 Eğim (°)</button>
-          <button class="layer-pill" data-layer="precip">🌧️ Yıllık Yağış</button>
-          <button class="layer-pill" data-layer="wind">💨 Rüzgar Hızı</button>
-          <button class="layer-pill" data-layer="ai_ges">☀️ AI Güneş (GES)</button>
-          <button class="layer-pill" data-layer="ai_res">⚡ AI Rüzgar (RES)</button>
-          <button class="layer-pill" data-layer="ai_risk">⚠️ AI Afet Riski</button>
-        </div>
+        <!-- Üst Satır: Sol (Yalnızca Uydu/Çizim/Kıyaslama Aktifken Görünür) | Sağ (Sakin İmleç Bilgisi + Görünüm Menüsü) -->
+        <div class="map-top-bar">
+          <div class="map-top-left">
+            <!-- Yalnızca Uydu modunda açılan parsel araçları -->
+            <div class="parcel-toolbar hidden" id="parcelToolbar">
+              <label class="parcel-size-select" title="İncelenecek parsel büyüklüğü">
+                <span>Parsel:</span>
+                <select id="selectParcelSize">
+                  <option value="1">1 Dönüm</option>
+                  <option value="5">5 Dönüm</option>
+                  <option value="10" selected>10 Dönüm (1 Ha)</option>
+                  <option value="25">25 Dönüm</option>
+                  <option value="50">50 Dönüm</option>
+                  <option value="custom" disabled>Özel Çizim</option>
+                </select>
+              </label>
+              <button id="btnDrawParcel" class="parcel-btn" title="Harita üzerinde köşe noktalarına tıklayarak arazi sınırı çizin">
+                Sınır Çiz
+              </button>
+              <label id="lblStreetToggle" class="ctrl-toggle" title="Sokak ve mahalle adlarını göster/gizle">
+                <input type="checkbox" id="chkStreetLabels" checked />
+                <span>Sokak Adları</span>
+              </label>
+            </div>
 
-        <!-- Sağ Üst Canlı İmleç Bilgisi -->
-        <div id="hoverHud" class="hover-hud">
-          <span id="hoverCoords">Harita üzerinde gezin veya bir noktaya tıklayın</span>
-        </div>
+            <div id="drawBanner" class="compare-banner draw-banner hidden">
+              <span id="drawStatusText"><strong>Arazi Çizimi:</strong> Haritada en az 3 köşeye tıklayın.</span>
+              <button id="btnFinishDraw" class="mini-close finish-btn">Tamamla</button>
+              <button id="btnCancelDraw" class="mini-close">İptal</button>
+            </div>
 
-        <!-- Karşılaştırma Modu Bilgi Şeridi -->
-        <div id="compareBanner" class="compare-banner hidden">
-          <span>⚖️ <strong>Karşılaştırma Modu Aktif:</strong> Haritadan 2. bir noktaya tıklayarak ilk noktayla kıyaslayın.</span>
-          <button id="btnClearCompare" class="mini-close">Kapat</button>
-        </div>
-
-        <!-- Sol Alt 3D Kamera & Görünüm Kontrolleri + Renk Lejantı -->
-        <div class="floating-bottom-bar">
-          <div class="terrain-controls" id="webglControls">
-            <label class="ctrl-item" title="Dağların 3D dikey kabartma oranını ayarlar">
-              <span>Kabartma: <strong id="lblExag">2.4x</strong></span>
-              <input type="range" id="sliderExag" min="1.0" max="4.5" step="0.1" value="2.4" />
-            </label>
-            <label class="ctrl-toggle">
-              <input type="checkbox" id="chkWindAnim" checked />
-              <span>💨 Rüzgar Akışı</span>
-            </label>
-            <label class="ctrl-toggle">
-              <input type="checkbox" id="chkLabels" checked />
-              <span>🏷️ İl & Zirveler</span>
-            </label>
-            <button id="btnResetCam" class="mini-btn" title="Kamerayı Türkiye genel görünümüne sıfırla">🎯 Sıfırla</button>
+            <div id="compareBanner" class="compare-banner hidden">
+              <span><strong>Kıyaslama Modu:</strong> Haritadan 2. bir noktaya tıklayın.</span>
+              <button id="btnClearCompare" class="mini-close">Kapat</button>
+            </div>
           </div>
 
-          <div class="legend-box">
+          <div class="map-top-right">
+            <div id="hoverHud" class="hover-hud is-idle">
+              <span id="hoverCoords"></span>
+            </div>
+
+            <!-- Kamera ve Görünüm Ayarları Açılır Menüsü (Varsayılan Kapalı -> Sıfır Kalabalık) -->
+            <details class="view-popover" id="webglControls">
+              <summary class="view-popover-btn">Görünüm</summary>
+              <div class="view-popover-panel">
+                <label class="popover-row" title="Dağların 3D dikey kabartma oranını ayarlar">
+                  <span>Kabartma Oranı: <strong id="lblExag">1.9x</strong></span>
+                  <input type="range" id="sliderExag" min="1.0" max="4.0" step="0.1" value="1.9" />
+                </label>
+                <label class="popover-check">
+                  <input type="checkbox" id="chkWindAnim" checked />
+                  <span>Rüzgar akış animasyonu</span>
+                </label>
+                <label class="popover-check">
+                  <input type="checkbox" id="chkLabels" checked />
+                  <span>İl ve zirve etiketleri</span>
+                </label>
+                <div class="popover-Hint">Sol tık: Analiz · Sürükle: Döndür · Sağ tık: Kaydır</div>
+                <button type="button" id="btnResetCam" class="popover-reset-btn">Kamerayı Sıfırla</button>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- Alt Orta Birleşik Katman Seçici ve Kompakt Ölçek -->
+        <div class="map-bottom-dock">
+          <div class="floating-layers" id="floatingLayersBar" role="tablist" aria-label="Harita Katmanı">
+            <button class="layer-pill active" data-layer="elev">Fiziki</button>
+            <button class="layer-pill" data-layer="slope">Eğim</button>
+            <button class="layer-pill" data-layer="precip">Yağış</button>
+            <button class="layer-pill" data-layer="wind">Rüzgar</button>
+            <button class="layer-pill" data-layer="ai_ges">GES</button>
+            <button class="layer-pill" data-layer="ai_res">RES</button>
+            <button class="layer-pill" data-layer="ai_risk">Afet</button>
+          </div>
+
+          <div class="legend-box" id="legendBox">
             <div class="legend-header">
-              <span id="legendTitle">Fiziki Yükselti (Rakım - m)</span>
+              <span id="legendTitle">Rakım (m)</span>
             </div>
             <div id="legendGradient" class="legend-gradient"></div>
             <div id="legendTicks" class="legend-ticks"></div>
           </div>
         </div>
-
-        <!-- Harita Kullanım İpucu -->
-        <div class="map-hint">
-          Sol Tık: Nokta Analizi · Sürükle: 3D Döndür · Sağ Tık / Shift+Sürükle: Kaydır · Tekerlek: Yakınlaştır
-        </div>
       </section>
 
-      <!-- SAĞ: ANALİZ VE YAPAY ZEKA KARAR DESTEK PANELİ -->
+      <!-- SAĞ: SADE, NET VE ODAKLI ANALİZ PANELİ -->
       <aside class="analysis-dock">
-        <!-- Seçili Konum Başlığı -->
-        <div class="location-card">
-          <div class="loc-top">
-            <div>
-              <div class="loc-badges">
-                <span id="badgeRegion" class="badge badge-region">İç Anadolu</span>
-                <span id="badgeTerrain" class="badge badge-terrain">Dalgalı Yüksek Plato</span>
-                <span id="badgeSource" class="badge badge-source">3D DEM + MGM Veri Seti</span>
-              </div>
-              <h2 id="locTitle">Ankara — Merkez Çevresi</h2>
-            </div>
-            <div class="coords-pill" id="locCoords">39.9300°K · 32.8600°D</div>
+        <!-- Seçili Konum Özeti -->
+        <div class="location-header">
+          <div class="loc-meta-row">
+            <span class="loc-kicker">
+              <span id="badgeRegion">İç Anadolu</span> · <span id="badgeTerrain">Dalgalı Yüksek Plato</span>
+            </span>
+            <button type="button" class="coords-pill" id="locCoords" title="Koordinatı kopyalamak için tıklayın">39.93°K, 32.86°D</button>
           </div>
+          <h2 id="locTitle">Ankara</h2>
+          <p id="locAddressLine" class="loc-address-line">Açık adres çözümleniyor...</p>
+          <button type="button" id="btnInspectParcel" class="parcel-link-btn">
+            Araziyi uydu ve sokak görünümünde aç →
+          </button>
         </div>
 
-        <!-- 4 TEMEL YILLIK ORTALAMA VE TOPOĞRAFYA KARTI -->
+        <!-- 4 TEMEL ÖLÇÜM KARTI (TÜBİTAK 4006 Ana Odak: Yükselti, Eğim, Yağış, Rüzgar) -->
         <div class="core-metrics-grid">
-          <!-- 1. Yükselti -->
-          <div class="metric-card accent-elev">
-            <div class="metric-head">
-              <span class="metric-icon">🏔️</span>
-              <span class="metric-label">Yükselti (Rakım)</span>
-            </div>
+          <div class="metric-card">
+            <span class="metric-label">Yükselti</span>
             <div class="metric-value"><span id="valElev">891</span> <small>m</small></div>
-            <div class="metric-sub" id="subElev">Türkiye ort: 1,132 m · Basınç: 0.90 bar</div>
+            <div class="metric-sub" id="subElev">Orta Rakım</div>
           </div>
 
-          <!-- 2. Eğim & Bakı -->
-          <div class="metric-card accent-slope">
-            <div class="metric-head">
-              <span class="metric-icon">📐</span>
-              <span class="metric-label">Arazi Eğimi & Bakı</span>
-            </div>
-            <div class="metric-value">
-              <span id="valSlopeDeg">4.8°</span> <small>(%<span id="valSlopePct">8.4</span>)</small>
-            </div>
+          <div class="metric-card">
+            <span class="metric-label">Arazi Eğimi</span>
+            <div class="metric-value"><span id="valSlopeDeg">4.8°</span></div>
             <div class="metric-sub">
               <span class="slope-visual"><i id="slopeLine"></i></span>
-              <span id="subAspect">Bakı: Güneybatı (GB)</span>
+              <span id="subAspect">Güneybatı · %8.4</span>
             </div>
           </div>
 
-          <!-- 3. Yıllık Yağış -->
-          <div class="metric-card accent-rain">
-            <div class="metric-head">
-              <span class="metric-icon">🌧️</span>
-              <span class="metric-label">Yıllık Ort. Yağış</span>
-            </div>
-            <div class="metric-value"><span id="valPrecip">391</span> <small>mm/yıl</small></div>
-            <div class="metric-sub" id="subPrecip">Yarı Kurak İklim · Ort. Sıcaklık: 12.1°C</div>
+          <div class="metric-card">
+            <span class="metric-label">Yıllık Yağış</span>
+            <div class="metric-value"><span id="valPrecip">391</span> <small>mm</small></div>
+            <div class="metric-sub" id="subPrecip">Yarı Kurak · 12.1°C</div>
           </div>
 
-          <!-- 4. Yıllık Rüzgar -->
-          <div class="metric-card accent-wind">
-            <div class="metric-head">
-              <span class="metric-icon">💨</span>
-              <span class="metric-label">Yıllık Ort. Rüzgar</span>
-            </div>
-            <div class="metric-value">
-              <span id="valWindMs">2.8</span> <small>m/s</small>
-              <small class="muted-inline">(<span id="valWindKmh">10.1</span> km/sa)</small>
-            </div>
+          <div class="metric-card">
+            <span class="metric-label">Ortalama Rüzgar</span>
+            <div class="metric-value"><span id="valWindMs">2.8</span> <small>m/s</small></div>
             <div class="metric-sub">
               <span class="wind-compass"><i id="windArrow">↑</i></span>
-              <span id="subWindDir">Hakim: KD (Poyraz) · ☀️ 6.8 sa/gün</span>
+              <span id="subWindDir">Poyraz · 10.1 km/sa</span>
             </div>
           </div>
         </div>
 
-        <!-- ALT SEKMELER: YAPAY ZEKA SKORLARI | UZMAN AI RAPORU | İKLİM GRAFİĞİ -->
-        <div class="dock-tabs">
-          <button class="dock-tab active" data-tab="tabAiScores">🤖 Yapay Zeka Analizi</button>
-          <button class="dock-tab" data-tab="tabAiExpert">🧠 AI Uzman & Soru</button>
-          <button class="dock-tab" data-tab="tabClimateChart">📊 Aylık İklim & Kıyas</button>
+        <!-- 3 SADE SEKME: UYGUNLUK | 2035 TAHMİNİ | AI DANIŞMAN -->
+        <div class="dock-tabs" role="tablist">
+          <button class="dock-tab active" data-tab="tabAiScores">Uygunluk</button>
+          <button class="dock-tab" data-tab="tabParcelDev">2035 Tahmini</button>
+          <button class="dock-tab" data-tab="tabAiExpert">AI Danışman</button>
         </div>
 
         <div class="dock-content">
-          <!-- SEKME 1: MAKİNE ÖĞRENMESİ (GBDT) SKORLARI VE XAI -->
+          <!-- SEKME 1: YAPAY ZEKA UYGUNLUK SKORLARI -->
           <div id="tabAiScores" class="tab-pane active">
             <div class="ai-scores-list">
               <div class="score-row" data-model="ges">
                 <div class="score-info">
-                  <span class="score-name">☀️ Güneş Enerjisi (GES) Potansiyeli</span>
+                  <span class="score-name">Güneş Enerjisi (GES)</span>
                   <strong class="score-num" id="scoreGes">76<span>/100</span></strong>
                 </div>
-                <div class="score-bar"><div id="barGes" class="score-fill fill-ges" style="width:76%"></div></div>
-                <div class="score-meta" id="metaGes">Optimum Panel Eğimi: 33.4° · ~1,450 kWh/kWp</div>
+                <div class="score-bar"><div id="barGes" class="score-fill fill-ges" style="transform:scaleX(0.76)"></div></div>
+                <div class="score-meta" id="metaGes">Panel açısı 33.4° · ~1.450 kWh/kWp</div>
               </div>
 
               <div class="score-row" data-model="res">
                 <div class="score-info">
-                  <span class="score-name">⚡ Rüzgar Enerjisi (RES) Potansiyeli</span>
+                  <span class="score-name">Rüzgar Enerjisi (RES)</span>
                   <strong class="score-num" id="scoreRes">38<span>/100</span></strong>
                 </div>
-                <div class="score-bar"><div id="barRes" class="score-fill fill-res" style="width:38%"></div></div>
-                <div class="score-meta" id="metaRes">80m Kule Güç Yoğunluğu: ~185 W/m²</div>
+                <div class="score-bar"><div id="barRes" class="score-fill fill-res" style="transform:scaleX(0.38)"></div></div>
+                <div class="score-meta" id="metaRes">80m kule yoğunluğu ~185 W/m²</div>
               </div>
 
               <div class="score-row" data-model="agri">
                 <div class="score-info">
-                  <span class="score-name">🌾 Akıllı Tarım Uygunluk Skoru</span>
+                  <span class="score-name">Tarımsal Üretim</span>
                   <strong class="score-num" id="scoreAgri">72<span>/100</span></strong>
                 </div>
-                <div class="score-bar"><div id="barAgri" class="score-fill fill-agri" style="width:72%"></div></div>
+                <div class="score-bar"><div id="barAgri" class="score-fill fill-agri" style="transform:scaleX(0.72)"></div></div>
                 <div class="crop-tags" id="cropTags"></div>
               </div>
 
               <div class="score-row" data-model="risk">
                 <div class="score-info">
-                  <span class="score-name">⚠️ Heyelan & Erozyon Afet Riski</span>
+                  <span class="score-name">Heyelan ve Erozyon Riski</span>
                   <strong class="score-num" id="scoreRisk">21<span>/100</span></strong>
                 </div>
-                <div class="score-bar"><div id="barRisk" class="score-fill fill-risk" style="width:21%"></div></div>
-                <div class="score-meta" id="metaRisk">Risk Seviyesi: DÜŞÜK</div>
+                <div class="score-bar"><div id="barRisk" class="score-fill fill-risk" style="transform:scaleX(0.21)"></div></div>
+                <div class="score-meta" id="metaRisk">Düşük Risk</div>
               </div>
             </div>
 
-            <!-- Açıklanabilir Yapay Zeka (XAI) Kutusu -->
-            <div class="xai-box">
-              <div class="xai-header">
-                <span>🔍 Açıklanabilir Yapay Zeka (XAI — Faktör Etkisi)</span>
-                <select id="selectXaiModel" aria-label="XAI Model Seçimi">
-                  <option value="ges">GES Modeli</option>
-                  <option value="res">RES Modeli</option>
-                  <option value="agri">Tarım Modeli</option>
-                  <option value="risk">Afet Risk Modeli</option>
-                </select>
+            <!-- İkincil Detay: Açılır XAI Kutusu -->
+            <details class="clean-disclosure">
+              <summary>Skorları etkileyen faktörler (XAI)</summary>
+              <div class="disclosure-body">
+                <div class="xai-header">
+                  <span>İncelenen Model</span>
+                  <select id="selectXaiModel" aria-label="XAI Model Seçimi">
+                    <option value="ges">Güneş Enerjisi (GES)</option>
+                    <option value="res">Rüzgar Enerjisi (RES)</option>
+                    <option value="agri">Tarımsal Üretim</option>
+                    <option value="risk">Afet Riski</option>
+                  </select>
+                </div>
+                <div id="xaiFactors" class="xai-factors"></div>
               </div>
-              <div id="xaiFactors" class="xai-factors"></div>
-            </div>
+            </details>
           </div>
 
-          <!-- SEKME 2: HİBRİT YAPAY ZEKA UZMAN YORUMU & SORU-CEVAP -->
+          <!-- SEKME 2: 2016–2035 TIMESTRAL PROJEKSİYONU VE ÖZET PARSEL VERİLERİ -->
+          <div id="tabParcelDev" class="tab-pane">
+            <div class="chart-card">
+              <div class="dev-chart-head">
+                <div class="dev-chart-title-wrap">
+                  <h3 class="chart-title">2016–2035 İklim ve Arazi Projeksiyonu</h3>
+                  <div id="timestralBadge" class="timestral-sub-badge">Mistral Timestral-5M yükleniyor...</div>
+                </div>
+                <div class="dev-metric-switch" role="tablist" aria-label="Gelişim Grafiği Değişkeni">
+                  <button class="dev-metric-btn active" data-devmetric="veg_index">Yeşil Örtü</button>
+                  <button class="dev-metric-btn" data-devmetric="precip">Yağış</button>
+                  <button class="dev-metric-btn" data-devmetric="temp">Sıcaklık</button>
+                </div>
+              </div>
+              <div class="chart-canvas-wrap">
+                <canvas id="devChartCanvas" width="400" height="165"></canvas>
+                <div id="devChartTooltip" class="chart-tooltip hidden" role="tooltip"></div>
+              </div>
+            </div>
+
+            <!-- 3 Temel Parsel Özeti (Tek Bakışta Net Okuma) -->
+            <div class="parcel-summary-strip">
+              <div class="p-strip-item">
+                <span class="p-stat-lbl">Parsel Alanı</span>
+                <strong id="statArea">10 Dönüm</strong>
+                <span class="p-stat-sub" id="statAreaSub">10.000 m²</span>
+              </div>
+              <div class="p-strip-item">
+                <span class="p-stat-lbl">GES Kapasitesi</span>
+                <strong id="statGesCap">612 kWp</strong>
+                <span class="p-stat-sub" id="statGesSub">~910 MWh/yıl</span>
+              </div>
+              <div class="p-strip-item">
+                <span class="p-stat-lbl">Su Hasadı</span>
+                <strong id="statRainHarvest">2.815 ton</strong>
+                <span class="p-stat-sub" id="statRainSub">Denge %48</span>
+              </div>
+            </div>
+
+            <!-- İkincil Mühendislik Verileri: Açılır Bölüm -->
+            <details class="clean-disclosure">
+              <summary>Detaylı parsel, tesviye ve 2035 özeti</summary>
+              <div class="disclosure-body">
+                <div class="secondary-stats-list">
+                  <div class="sec-stat-row">
+                    <span>Don Günü ve Büyüme Isısı</span>
+                    <strong id="statFrostGdd">42 gün don/yıl</strong>
+                  </div>
+                  <div class="sec-stat-row">
+                    <span>Kot Farkı ve Tesviye</span>
+                    <strong id="statDeltaElev">~4 m · Düz</strong>
+                  </div>
+                  <div class="sec-stat-row">
+                    <span>2035 Medyan Sıcaklık</span>
+                    <strong id="statDecadeTrend">2035*: 12.5°C</strong>
+                  </div>
+                </div>
+                <div class="dev-summary-text" id="devSummaryText">
+                  Arazi gelişim verileri hesaplanıyor...
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- SEKME 3: GEMINI CANLI AI DANIŞMAN + AYLIK İKLİM & KIYASLAMA -->
           <div id="tabAiExpert" class="tab-pane">
             <div class="ai-report-card">
               <div class="ai-report-head">
-                <span>🧠 Yapay Zeka Karar Destek Raporu</span>
-                <span id="aiEngineBadge" class="mini-tag">Hibrit Uzman AI</span>
+                <h3>Uzman Değerlendirmesi</h3>
+                <span id="aiEngineBadge" class="mini-tag">Gemini AI</span>
               </div>
               <div id="aiReportBody" class="ai-report-body">
                 Harita üzerinden bir noktaya tıkladığınızda yapay zeka değerlendirmesi burada oluşturulur.
@@ -259,31 +353,39 @@
             </div>
 
             <div class="ai-ask-box">
-              <label for="inputAiQuestion">Seçili nokta hakkında Yapay Zekaya soru sorun:</label>
               <div class="preset-questions">
-                <button class="preset-q" data-q="Bu noktaya rüzgar türbini (RES) kurulursa verimli olur mu?">⚡ RES kurulur mu?</button>
-                <button class="preset-q" data-q="Güneş paneli (GES) için hangi açı ve kapasite beklenir?">☀️ GES verimi?</button>
-                <button class="preset-q" data-q="Bu arazide hangi tarım ürünleri yetiştirilmeli?">🌾 Hangi ürün ekilir?</button>
-                <button class="preset-q" data-q="Heyelan ve erozyon riskine karşı hangi önlemler alınmalı?">⚠️ Afet önlemi?</button>
+                <button class="preset-q" data-q="Bu noktaya rüzgar türbini (RES) kurulursa verimli olur mu?">RES uygun mu?</button>
+                <button class="preset-q" data-q="Güneş paneli (GES) için hangi açı ve kapasite beklenir?">GES verimi?</button>
+                <button class="preset-q" data-q="Bu arazide hangi tarım ürünleri yetiştirilmeli?">Hangi ürün ekilir?</button>
+                <button class="preset-q" data-q="Heyelan ve erozyon riskine karşı hangi önlemler alınmalı?">Afet önlemi?</button>
               </div>
               <form id="formAiAsk" class="ask-input-row">
-                <input type="text" id="inputAiQuestion" placeholder="Örn: Bu noktada güneş santrali mi tarım mı daha mantıklı?" />
-                <button type="submit" id="btnAskSend">Analiz Et</button>
+                <input type="text" id="inputAiQuestion" placeholder="Seçili arazi hakkında soru sorun..." />
+                <button type="submit" id="btnAskSend">Sor</button>
               </form>
             </div>
-          </div>
 
-          <!-- SEKME 3: 12 AYLIK İKLİM GRAFİĞİ VE KARŞILAŞTIRMA -->
-          <div id="tabClimateChart" class="tab-pane">
-            <div class="chart-card">
-              <div class="chart-title">12 Aylık Ortalama Yağış (mm) ve Sıcaklık (°C) Diyagramı</div>
-              <canvas id="climagramCanvas" width="400" height="175"></canvas>
-            </div>
+            <!-- İkincil Detay: 12 Aylık İklim Grafiği ve Kıyaslama -->
+            <details class="clean-disclosure" id="detailsClimateCompare">
+              <summary>12 aylık iklim grafiği ve konum kıyaslama</summary>
+              <div class="disclosure-body">
+                <div class="chart-subblock">
+                  <h4 class="subblock-title">Aylık Yağış (mm) ve Sıcaklık (°C)</h4>
+                  <div class="chart-canvas-wrap">
+                    <canvas id="climagramCanvas" width="400" height="168"></canvas>
+                    <div id="climagramTooltip" class="chart-tooltip hidden" role="tooltip"></div>
+                  </div>
+                </div>
 
-            <div id="comparisonBox" class="comparison-card">
-              <div class="chart-title">Türkiye Ortalaması / 2. Nokta ile Kıyaslama</div>
-              <div id="comparisonTable" class="comparison-table"></div>
-            </div>
+                <div class="comparison-subblock">
+                  <div class="comp-header-row">
+                    <h4 class="subblock-title">Konum Kıyaslama</h4>
+                    <button type="button" id="btnCompareToggle" class="compare-inline-btn">2. Nokta Seç</button>
+                  </div>
+                  <div id="comparisonTable" class="comparison-table"></div>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </aside>
@@ -294,9 +396,12 @@
   <div id="tubitakModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-panel">
       <div class="modal-header">
-        <div>
-          <h2>🎓 TÜBİTAK 4006 Proje Kimliği ve Yapay Zeka Metodolojisi</h2>
-          <p>Jüri sunumu için bilimsel yöntem, 5-Katlı Çapraz Doğrulama (Cross-Validation) sonuçları ve API ayarları</p>
+        <div class="modal-brand-head">
+          <img src="img/logo-mark.svg" alt="TÜR·3D İKLİM Logosu" width="40" height="40" class="modal-logo" />
+          <div>
+            <h2>TÜBİTAK 4006 Proje Kimliği ve Yapay Zeka Metodolojisi</h2>
+            <p>Bilimsel yöntem, 5-Katlı Çapraz Doğrulama sonuçları ve model mimarisi</p>
+          </div>
         </div>
         <button id="btnCloseModal" class="modal-close" aria-label="Kapat">✕</button>
       </div>
@@ -304,43 +409,40 @@
       <div class="modal-body">
         <div class="tubitak-grid">
           <div class="info-block">
-            <h3>📌 Proje Özeti ve Özgün Değer</h3>
+            <h3>Proje Özeti ve Özgün Değer</h3>
             <p>
-              <strong>Problem:</strong> Türkiye gibi kısa mesafelerde yükselti ve eğimin keskin değiştiği bir coğrafyada; yenilenebilir enerji (GES/RES), tarımsal ürün deseni ve heyelan riski kararları yalnızca il merkezi ortalamalarıyla verilemez.
+              <strong>Problem:</strong> Türkiye gibi kısa mesafelerde yükselti ve eğimin keskin değiştiği bir coğrafyada; arazi bazlı yenilenebilir enerji (GES/RES), tarımsal ürün deseni ve heyelan riski kararları yalnızca il merkezi ortalamalarıyla verilemez.
             </p>
             <p>
-              <strong>Çözüm & Yöntem:</strong> Türkiye'nin Sayısal Yükselti Modeli (DEM), Horn (3x3 GIS) eğim-bakı algoritması ve uzun yıllar meteorolojik verileri 3 boyutlu WebGL ortamında birleştirilmiş; <strong>Gradient Boosted Decision Trees (GBDT)</strong> makine öğrenmesi algoritması ile eğitilen 4 ayrı yapay zeka modeli sayesinde tıklanan her koordinat için gerçek zamanlı ve açıklanabilir (XAI) tahmin üretilmiştir.
+              <strong>Çözüm ve Yöntem:</strong> Türkiye'nin gerçek SRTM Sayısal Yükselti Modeli (DEM), Horn (3x3 GIS) eğim-bakı algoritması ve çok-yıllı ERA5 iklim serileri birleştirilmiş; mekansal uygunluk için <strong>Gradient Boosted Decision Trees (GBDT)</strong>, 2035 gelecek projeksiyonu için ise <strong>Mistral AI Timestral-5M</strong> (21 kantilli olasılıksal zaman serisi modeli) kullanılmıştır.
             </p>
           </div>
 
           <div class="info-block">
-            <h3>🤖 Eğitilmiş Yapay Zeka Modelleri (5-Fold CV Başarımı)</h3>
+            <h3>Eğitilmiş Yapay Zeka Modelleri (5-Fold CV)</h3>
             <div id="modalModelMetrics" class="metrics-cards"></div>
           </div>
         </div>
 
         <div class="info-block full-width">
-          <h3>📊 Özellik Önem Düzeyleri (Feature Importance — Hangi Veri Modeli Ne Kadar Etkiliyor?)</h3>
+          <h3>Özellik Önem Düzeyleri (Feature Importance)</h3>
           <div id="modalFeatureImportances" class="fi-grid"></div>
         </div>
 
         <div class="info-block full-width api-config-block">
-          <h3>🔑 İsteğe Bağlı Üretken Yapay Zeka Bağlantısı (Google Gemini API)</h3>
+          <h3>Sunucu Taraflı Üretken Yapay Zeka (GEMINI_API_KEY)</h3>
           <p class="small-muted">
-            Sistem varsayılan olarak kendi eğittiğimiz GBDT Makine Öğrenmesi modelleri ve yerleşik Uzman Karar Motoru ile <strong>%100 çevrimdışı ve anahtarsız</strong> çalışır. İsterseniz canlı LLM metin üretimi için ücretsiz Gemini API anahtarınızı ekleyebilirsiniz:
+            Google Gemini API anahtarı tarayıcıda tutulmaz; sunucu tarafında <code>GEMINI_API_KEY</code> ortam değişkeni (Vercel Environment Variables veya yerel <code>.env</code> dosyası) üzerinden güvenli biçimde okunur.
           </p>
-          <div class="api-input-row">
-            <input type="password" id="inputGeminiKey" placeholder="AIzaSy... (İsteğe bağlı Gemini API Anahtarı)" />
-            <button id="btnSaveApiKey" class="action-btn">Kaydet</button>
-          </div>
-          <span id="apiSaveStatus" class="save-status"></span>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- UYGULAMA BETİKLERİ ( %100 Yerel ve Çevrimdışı Çalışır ) -->
+  <!-- UYGULAMA BETİKLERİ -->
   <script src="js/ml_predictor.js"></script>
+  <script src="js/timestral_engine.js"></script>
+  <script src="js/search_parcel.js"></script>
   <script src="js/webgl_terrain.js"></script>
   <script src="js/live_map.js"></script>
   <script src="js/app.js"></script>

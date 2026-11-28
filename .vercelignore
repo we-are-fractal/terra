@@ -1,0 +1,10 @@
+node_modules
+cache_raw
+netlify
+ml
+scripts
+*.py
+*.md
+.env*
+.git
+.netlify

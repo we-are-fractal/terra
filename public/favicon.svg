@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <!-- Koyu Obsidyen-Lacivert Gövde -->
+    <linearGradient id="bgFinal" x1="10" y1="3" x2="54" y2="61" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E213B" />
+      <stop offset="52%" stop-color="#081324" />
+      <stop offset="100%" stop-color="#040913" />
+    </linearGradient>
+
+    <!-- İnce Metalik/Cam Çerçeve Işıltısı -->
+    <linearGradient id="rimFinal" x1="8" y1="3" x2="56" y2="61" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.52" />
+      <stop offset="48%" stop-color="#38BDF8" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.38" />
+    </linearGradient>
+
+    <!-- Atmosferik Arka Işıma -->
+    <radialGradient id="skyGlowFinal" cx="31" cy="25" r="23" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Ana Zirve Güneş Alan Batı Yamacı -->
+    <linearGradient id="sunWest" x1="25.5" y1="19" x2="17.5" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="26%" stop-color="#A5F3FC" />
+      <stop offset="64%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+
+    <!-- Ana Zirve Gölgeli Doğu Yamacı -->
+    <linearGradient id="shadeEast" x1="26" y1="19.5" x2="36.5" y2="49.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="45%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#0A2847" />
+    </linearGradient>
+
+    <!-- İkinci Zirve Güneş Alan Yamaç -->
+    <linearGradient id="secSun" x1="41.8" y1="25.2" x2="36.5" y2="47" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="55%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0D9488" />
+    </linearGradient>
+
+    <!-- İkinci Zirve Gölgeli Sağ Yamaç -->
+    <linearGradient id="secShade" x1="41.8" y1="25.2" x2="51.5" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0369A1" />
+      <stop offset="100%" stop-color="#071B33" />
+    </linearGradient>
+
+    <!-- 3D Arazi Parseli Taban Kesiti -->
+    <linearGradient id="crustL" x1="10.5" y1="40.5" x2="32" y2="54.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="crustR" x1="32" y1="51.2" x2="53.5" y2="43" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0369A1" />
+      <stop offset="100%" stop-color="#071E38" />
+    </linearGradient>
+
+    <!-- Koordinat / Güneş Analiz Lazer Çubuğu -->
+    <linearGradient id="pinBeam" x1="41.8" y1="14" x2="41.8" y2="25.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#FBBF24" stop-opacity="0.18" />
+    </linearGradient>
+
+    <!-- Kusursuz İç Kırpma Maskeleri -->
+    <clipPath id="badgeClip">
+      <rect x="2.5" y="2.5" width="59" height="59" rx="14.5" />
+    </clipPath>
+    <clipPath id="massifClip">
+      <path d="M 10.5 40.5 L 25.5 19.0 L 34.6 30.0 L 41.8 25.0 L 53.5 40.5 L 32 51.2 Z" />
+    </clipPath>
+  </defs>
+
+  <!-- Rozet Tabanı ve Kırpılmış İç Sahne -->
+  <g clip-path="url(#badgeClip)">
+    <rect x="2.5" y="2.5" width="59" height="59" rx="14.5" fill="url(#bgFinal)" />
+    <circle cx="31" cy="25" r="23" fill="url(#skyGlowFinal)" />
+
+    <!-- Jeodezik Enlem/Yörünge Yayı -->
+    <path
+      d="M 13.2 32.8 A 20.5 20.5 0 0 1 50.2 31.2"
+      stroke="#38BDF8"
+      stroke-opacity="0.24"
+      stroke-width="1.05"
+      stroke-dasharray="2.2 2.4"
+      stroke-linecap="round"
+    />
+
+    <!-- 3D Rölyef Yamaçları ve İzohips Katmanları -->
+    <g clip-path="url(#massifClip)">
+      <!-- Tek düzlemli jilet keskinliğinde sırt hattı: (25.5, 19.0) -> (32.0, 51.2) -->
+      <path d="M 10.5 40.5 L 25.5 19.0 L 32.0 51.2 Z" fill="url(#sunWest)" />
+      <path d="M 25.5 19.0 L 34.6 30.0 L 38.8 47.82 L 32.0 51.2 Z" fill="url(#shadeEast)" />
+      <path d="M 34.6 30.0 L 41.8 25.0 L 38.8 47.82 Z" fill="url(#secSun)" />
+      <path d="M 41.8 25.0 L 53.5 40.5 L 38.8 47.82 Z" fill="url(#secShade)" />
+
+      <!-- Eşyükselti (İzohips) Konturları — Yamaç Geometri Kırılmalarıyla Tam Uyumlu -->
+      <path
+        d="M 9 36.2 L 29.0 31.2 L 36.4 37.4 L 40.6 34.1 L 55 37.2"
+        stroke="#FFFFFF"
+        stroke-opacity="0.30"
+        stroke-width="0.95"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M 14 29.5 L 27.6 25.8 L 35.1 31.8 L 41.2 28.1 L 50 30.8"
+        stroke="#FFFFFF"
+        stroke-opacity="0.42"
+        stroke-width="0.95"
+        stroke-linejoin="round"
+      />
+    </g>
+
+    <!-- 3D Arazi Parseli Taban Kalınlığı (Sol Aydınlık / Sağ Gölgeli Kesit) -->
+    <path d="M 10.5 40.5 L 32 51.2 L 32 55.4 L 10.5 44.7 Z" fill="url(#crustL)" />
+    <path d="M 32 51.2 L 53.5 40.5 L 53.5 44.7 L 32 55.4 Z" fill="url(#crustR)" />
+    <path
+      d="M 10.5 40.5 L 32 51.2 L 53.5 40.5"
+      stroke="#E0F2FE"
+      stroke-opacity="0.60"
+      stroke-width="0.9"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+
+    <!-- Nokta Analiz & Yapay Zeka Koordinat İşaretçisi -->
+    <line x1="41.8" y1="25.0" x2="41.8" y2="14.8" stroke="url(#pinBeam)" stroke-width="1.55" stroke-linecap="round" />
+    <circle cx="41.8" cy="13.8" r="4.2" stroke="#FBBF24" stroke-opacity="0.48" stroke-width="1.05" />
+    <circle cx="41.8" cy="13.8" r="2.05" fill="#FDE047" />
+  </g>
+
+  <!-- Üst Çerçeve Kenarı -->
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14.5" stroke="url(#rimFinal)" stroke-width="1.25" />
+</svg>

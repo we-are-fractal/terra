@@ -1,7 +1,8 @@
 /**
- * TÜR-3D İKLİM AI — Canlı 3D Uydu & Arazi Modülü (MapLibre GL JS + AWS Open Terrain)
- * İnternet bağlantısı varken dinamik olarak yüklenir; internet yoksa sorunsuzca
- * yerleşik WebGL 3D Kabartma Moduna geri döner.
+ * TÜR-3D İKLİM AI — Canlı 3D Uydu, Sokak/Bina Katmanı ve İnteraktif Arazi/Parsel Çizim Modülü
+ * - Esri World Imagery uydu + Esri Sokak/Yol ve Yerleşim etiketleri (Hibrit Sokak Görünümü)
+ * - z=18.5 bina ve parsel düzeyine kadar 3D arazi yakınlaştırma
+ * - Seçilen veya elle çizilen arazi sınırını (poligon) harita üzerinde 3D örtü olarak gösterme
  */
 (function () {
   class LiveTerrainMap {
@@ -10,14 +11,21 @@
       this.outline = outline;
       this.callbacks = callbacks || {};
       this.map = null;
+      this.mapLoaded = false;
       this.loading = false;
       this.marker1 = null;
       this.marker2 = null;
+      this.resizeObserver = null;
+      this.showStreetLabels = true;
+
+      this.parcelRing = null;
+      this.drawingMode = false;
+      this.drawPoints = []; // [[lon, lat], ...]
     }
 
     async activate() {
       if (this.map) {
-        this.map.resize();
+        this.resize();
         return true;
       }
       if (this.loading) return false;
@@ -25,7 +33,7 @@
 
       try {
         await this._loadMapLibreAssets();
-        this._createMap();
+        await this._createMap();
         this.loading = false;
         return true;
       } catch (err) {
@@ -35,20 +43,41 @@
       }
     }
 
+    resize() {
+      if (!this.map) return;
+      this.map.resize();
+      requestAnimationFrame(() => {
+        if (this.map) this.map.resize();
+      });
+    }
+
     _loadMapLibreAssets() {
-      return new Promise((resolve, reject) => {
-        if (window.maplibregl) {
+      if (window.maplibregl && document.getElementById("maplibre-gl-css")) {
+        return Promise.resolve();
+      }
+
+      const cssPromise = new Promise((resolve) => {
+        if (document.getElementById("maplibre-gl-css")) {
           resolve();
           return;
         }
         const css = document.createElement("link");
+        css.id = "maplibre-gl-css";
         css.rel = "stylesheet";
         css.href = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css";
+        css.onload = () => resolve();
+        css.onerror = () => resolve();
         document.head.appendChild(css);
+      });
 
+      const jsPromise = new Promise((resolve, reject) => {
+        if (window.maplibregl) {
+          resolve();
+          return;
+        }
         const script = document.createElement("script");
         script.src = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";
-        const timer = setTimeout(() => reject(new Error("Zaman aşımı")), 4500);
+        const timer = setTimeout(() => reject(new Error("Zaman aşımı")), 5500);
         script.onload = () => {
           clearTimeout(timer);
           resolve();
@@ -59,99 +88,317 @@
         };
         document.head.appendChild(script);
       });
+
+      return Promise.all([cssPromise, jsPromise]);
     }
 
     _createMap() {
-      const style = {
-        version: 8,
-        sources: {
-          satellite: {
-            type: "raster",
-            tiles: [
-              "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-            ],
-            tileSize: 256,
-            attribution: "Esri World Imagery"
+      return new Promise((resolve) => {
+        const style = {
+          version: 8,
+          sources: {
+            satellite: {
+              type: "raster",
+              tiles: [
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+              ],
+              tileSize: 256,
+              maxzoom: 18,
+              attribution: "Esri World Imagery"
+            },
+            streetsRef: {
+              type: "raster",
+              tiles: [
+                "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"
+              ],
+              tileSize: 256,
+              maxzoom: 18
+            },
+            placesRef: {
+              type: "raster",
+              tiles: [
+                "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
+              ],
+              tileSize: 256,
+              maxzoom: 18
+            },
+            terrainDem: {
+              type: "raster-dem",
+              tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+              encoding: "terrarium",
+              tileSize: 256,
+              maxzoom: 13
+            }
           },
-          terrainDem: {
-            type: "raster-dem",
-            tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
-            encoding: "terrarium",
-            tileSize: 256,
-            maxzoom: 13
+          layers: [
+            {
+              id: "solid-space-bg",
+              type: "background",
+              paint: { "background-color": "#06101f" }
+            },
+            {
+              id: "sat-layer",
+              type: "raster",
+              source: "satellite",
+              paint: { "raster-fade-duration": 150 }
+            },
+            {
+              id: "streets-overlay",
+              type: "raster",
+              source: "streetsRef",
+              paint: { "raster-opacity": 0.85 }
+            },
+            {
+              id: "places-overlay",
+              type: "raster",
+              source: "placesRef",
+              paint: { "raster-opacity": 0.92 }
+            }
+          ],
+          sky: {
+            "sky-color": "#0b1d36",
+            "sky-horizon-blend": 0.45,
+            "horizon-color": "#1c3f6e",
+            "horizon-fog-blend": 0.5,
+            "fog-color": "#081426",
+            "fog-ground-blend": 0.35
+          },
+          terrain: {
+            source: "terrainDem",
+            exaggeration: 1.5
           }
-        },
-        layers: [
-          {
-            id: "sat-layer",
-            type: "raster",
-            source: "satellite"
-          }
-        ],
-        terrain: {
-          source: "terrainDem",
-          exaggeration: 1.75
+        };
+
+        this.map = new window.maplibregl.Map({
+          container: this.container,
+          style,
+          center: [35.25, 39.0],
+          zoom: 5.55,
+          minZoom: 4.2,
+          maxZoom: 18.4,
+          pitch: 54,
+          bearing: 0,
+          maxPitch: 76,
+          trackResize: true
+        });
+
+        this.map.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+
+        if (window.ResizeObserver) {
+          this.resizeObserver = new ResizeObserver(() => {
+            if (this.map && !this.container.classList.contains("hidden")) {
+              this.map.resize();
+            }
+          });
+          this.resizeObserver.observe(this.container);
         }
-      };
 
-      this.map = new window.maplibregl.Map({
-        container: this.container,
-        style,
-        center: [35.25, 39.0],
-        zoom: 5.5,
-        pitch: 56,
-        bearing: 0,
-        maxPitch: 78
+        let resolved = false;
+        const finishInit = () => {
+          if (resolved) return;
+          resolved = true;
+          resolve();
+        };
+        setTimeout(finishInit, 1800);
+
+        this.map.on("load", () => {
+          this.mapLoaded = true;
+          this.resize();
+          this._setupVectorLayers();
+          if (this.parcelRing) {
+            this.setParcelPolygon(this.parcelRing);
+          }
+          finishInit();
+        });
+
+        this.map.on("mousemove", (e) => {
+          if (this.callbacks.onHover) {
+            this.callbacks.onHover(e.lngLat.lat, e.lngLat.lng);
+          }
+        });
+
+        this.map.on("click", (e) => {
+          if (this.drawingMode) {
+            this.drawPoints.push([e.lngLat.lng, e.lngLat.lat]);
+            this._refreshDrawLayer();
+            if (this.callbacks.onDrawProgress) {
+              this.callbacks.onDrawProgress(this.drawPoints.length);
+            }
+            return;
+          }
+          if (this.callbacks.onClick) {
+            this.callbacks.onClick(e.lngLat.lat, e.lngLat.lng);
+          }
+        });
+
+        this.resize();
       });
+    }
 
-      this.map.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+    _setupVectorLayers() {
+      const rawRings = this.outline.borders || [this.outline.anatolia, this.outline.thrace].filter(Boolean);
+      const coords = rawRings
+        .filter((r) => r && r.length >= 3)
+        .map((ring) => [...ring.map(([lat, lon]) => [lon, lat]), [ring[0][1], ring[0][0]]]);
 
-      this.map.on("load", () => {
-        // Türkiye sınır çizgisi katmanı ekle
-        const toLngLat = (ring) => [...ring.map(([lat, lon]) => [lon, lat]), [ring[0][1], ring[0][0]]];
+      if (coords.length) {
         this.map.addSource("tr-border", {
           type: "geojson",
           data: {
             type: "FeatureCollection",
-            features: [
-              {
-                type: "Feature",
-                geometry: {
-                  type: "MultiLineString",
-                  coordinates: [toLngLat(this.outline.anatolia), toLngLat(this.outline.thrace)]
-                }
-              }
-            ]
+            features: [{ type: "Feature", geometry: { type: "MultiLineString", coordinates: coords } }]
           }
         });
         this.map.addLayer({
           id: "tr-border-line",
           type: "line",
           source: "tr-border",
-          paint: {
-            "line-color": "#38bdf8",
-            "line-width": 2.2,
-            "line-opacity": 0.85
-          }
+          paint: { "line-color": "#38bdf8", "line-width": 1.8, "line-opacity": 0.72 }
         });
+      }
+
+      // Arazi / Parsel Poligon Kaynağı
+      this.map.addSource("parcel-source", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] }
       });
 
-      this.map.on("mousemove", (e) => {
-        if (this.callbacks.onHover) {
-          this.callbacks.onHover(e.lngLat.lat, e.lngLat.lng);
+      this.map.addLayer({
+        id: "parcel-fill",
+        type: "fill",
+        source: "parcel-source",
+        filter: ["==", "$type", "Polygon"],
+        paint: {
+          "fill-color": "#10b981",
+          "fill-opacity": 0.26
         }
       });
 
-      this.map.on("click", (e) => {
-        if (this.callbacks.onClick) {
-          this.callbacks.onClick(e.lngLat.lat, e.lngLat.lng);
+      this.map.addLayer({
+        id: "parcel-outline",
+        type: "line",
+        source: "parcel-source",
+        paint: {
+          "line-color": "#34d399",
+          "line-width": 3.0
+        }
+      });
+
+      this.map.addLayer({
+        id: "parcel-vertices",
+        type: "circle",
+        source: "parcel-source",
+        filter: ["==", "$type", "Point"],
+        paint: {
+          "circle-radius": 5.5,
+          "circle-color": "#fde047",
+          "circle-stroke-color": "#06101f",
+          "circle-stroke-width": 2
         }
       });
     }
 
-    flyTo(lat, lon) {
+    setStreetLabelsVisible(visible) {
+      this.showStreetLabels = visible;
+      if (!this.map || !this.mapLoaded) return;
+      const v = visible ? "visible" : "none";
+      if (this.map.getLayer("streets-overlay")) this.map.setLayoutProperty("streets-overlay", "visibility", v);
+      if (this.map.getLayer("places-overlay")) this.map.setLayoutProperty("places-overlay", "visibility", v);
+    }
+
+    setParcelPolygon(ringLonLat) {
+      this.parcelRing = ringLonLat;
+      if (!this.map || !this.mapLoaded) return;
+      const src = this.map.getSource("parcel-source");
+      if (!src) return;
+      if (!ringLonLat || ringLonLat.length < 3) {
+        src.setData({ type: "FeatureCollection", features: [] });
+        return;
+      }
+      const closed =
+        ringLonLat[0][0] === ringLonLat[ringLonLat.length - 1][0] &&
+        ringLonLat[0][1] === ringLonLat[ringLonLat.length - 1][1]
+          ? ringLonLat
+          : [...ringLonLat, ringLonLat[0]];
+
+      const pointFeatures = closed.slice(0, -1).map((pt) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: pt }
+      }));
+
+      src.setData({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Polygon", coordinates: [closed] }
+          },
+          ...pointFeatures
+        ]
+      });
+    }
+
+    startDrawingParcel() {
+      this.drawingMode = true;
+      this.drawPoints = [];
+      if (this.map) this.map.getCanvas().style.cursor = "crosshair";
+      this._refreshDrawLayer();
+    }
+
+    cancelDrawingParcel() {
+      this.drawingMode = false;
+      this.drawPoints = [];
+      if (this.map) this.map.getCanvas().style.cursor = "";
+      if (this.parcelRing) this.setParcelPolygon(this.parcelRing);
+    }
+
+    finishDrawingParcel() {
+      this.drawingMode = false;
+      if (this.map) this.map.getCanvas().style.cursor = "";
+      if (this.drawPoints.length < 3) {
+        if (this.parcelRing) this.setParcelPolygon(this.parcelRing);
+        return null;
+      }
+      const closed = [...this.drawPoints, this.drawPoints[0]];
+      this.drawPoints = [];
+      this.setParcelPolygon(closed);
+      return closed;
+    }
+
+    _refreshDrawLayer() {
+      if (!this.map || !this.mapLoaded) return;
+      const src = this.map.getSource("parcel-source");
+      if (!src) return;
+      const feats = this.drawPoints.map((pt) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: pt }
+      }));
+      if (this.drawPoints.length >= 3) {
+        feats.unshift({
+          type: "Feature",
+          geometry: { type: "Polygon", coordinates: [[...this.drawPoints, this.drawPoints[0]]] }
+        });
+      } else if (this.drawPoints.length === 2) {
+        feats.unshift({
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: this.drawPoints }
+        });
+      }
+      src.setData({ type: "FeatureCollection", features: feats });
+    }
+
+    flyTo(lat, lon, zoom = 15.8) {
       if (!this.map) return;
-      this.map.flyTo({ center: [lon, lat], zoom: 8.5, pitch: 60, duration: 1400 });
+      // Bina/sokak yakınlaşmasında aşırı abartılı DEM bina çatısını kaydırmasın diye yakın zoomda exaggeration yumuşatılır
+      if (this.mapLoaded && this.map.getTerrain()) {
+        this.map.setTerrain({ source: "terrainDem", exaggeration: zoom >= 14 ? 1.15 : 1.5 });
+      }
+      this.map.flyTo({
+        center: [lon, lat],
+        zoom,
+        pitch: zoom >= 15 ? 52 : 56,
+        duration: 1450
+      });
     }
 
     setMarkers(m1, m2) {

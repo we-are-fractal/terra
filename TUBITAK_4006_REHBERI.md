@@ -20,7 +20,8 @@ Türkiye, kısa mesafelerde yükselti (0 m – 5.137 m), eğim ve bakı özellik
    - **GES Potansiyel Modeli:** $R^2 = 0.9794$, $\text{MAE} = 1.95$
    - **Akıllı Tarım Uygunluk Modeli:** $R^2 = 0.9952$, $\text{MAE} = 1.42$
    - **Heyelan ve Erozyon Afet Risk Modeli:** $R^2 = 0.9849$, $\text{MAE} = 1.44$
-4. **Açıklanabilir Yapay Zeka (XAI) ve Hibrit Mimari:** Jüri ve kullanıcıların yapay zekanın kararını şeffaf biçimde görebilmesi için her tahminde hangi coğrafi faktörün skoru kaç puan artırdığı veya düşürdüğü hesaplanmaktadır. Ayrıca sistem hem çevrimdışı (WebGL 3D Kabartma Modeli) hem de çevrimiçi (MapLibre 3D Uydu + Open-Meteo SRTM/ERA5 API) hibrit yapıda çalışmaktadır.
+4. **Zaman Serisi Temel Modeli (Mistral AI Timestral-5M):** Arazilerin **2025–2035** yılları arasındaki çok-değişkenli (sıcaklık, yağış, yeşil örtü) gelecek projeksiyonu için Mistral AI'ın Ekim 2026'da yayınladığı **Timestral-5M (`mistralai/Timestral-5M`)** açık ağırlıklı zaman serisi temel modeli (5.21 milyon parametre, 8 katmanlı *Decoupled Horizon Forecasting* yama-tabanlı Transformer) 8-bit satır-bazlı kuantizasyonla doğrudan uygulamaya gömülmüştür. Model, 192 aylık geçmiş seriyi 32'lik yamalar halinde okuyarak tek geçişte **21 ayrı olasılıksal kantil** (medyan P50 ve P10–P90 güven aralığı fanı) üretmektedir.
+5. **Açıklanabilir Yapay Zeka (XAI) ve Hibrit Mimari:** Jüri ve kullanıcıların yapay zekanın kararını şeffaf biçimde görebilmesi için her tahminde hangi coğrafi faktörün skoru kaç puan artırdığı veya düşürdüğü hesaplanmaktadır. Ayrıca sistem hem çevrimdışı (WebGL 3D Kabartma Modeli) hem de çevrimiçi (MapLibre 3D Uydu + Open-Meteo SRTM/ERA5 API) hibrit yapıda çalışmaktadır.
 
 ---
 

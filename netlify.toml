@@ -3,13 +3,17 @@
 [build]
   publish = "public"
 
+[functions]
+  node_bundler = "esbuild"
+
 [[headers]]
   for = "/data/*.json"
   [headers.values]
     Cache-Control = "public, max-age=3600"
     X-Content-Type-Options = "nosniff"
 
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200
+[[headers]]
+  for = "/data/*.bin"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, immutable"
+    X-Content-Type-Options = "nosniff"

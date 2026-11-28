@@ -1,17 +1,14 @@
 /**
- * TÜR-3D İKLİM AI — Özel WebGL 3D Türkiye Kabartma (Rölyef) Harita Motoru
- * Sıfır harici kütüphane bağımlılığıyla %100 çevrimdışı çalışır.
- * - 235x105 çözünürlüklü 3D üçgenlenmiş Türkiye DEM yüzeyi (~49.000 üçgen)
- * - Blinn-Phong güneş aydınlatması, yamaç gölgeleme, deniz/iç göl su parlaması
- * - 7 dinamik bilimsel renk katmanı (Yükselti, Eğim, Yağış, Rüzgar, AI GES, AI RES, AI Afet)
- * - Hassas 3D Işın-Arazi kesişimi (Raymarching + İkiye Bölme) ile tıklama & gezinme
- * - 3D projeksiyonlu canlı rüzgar akış parçacıkları ve il/zirve etiketleri
+ * TÜR-3D İKLİM AI — Gerçek Uydu Topoğrafyası (SRTM DEM) Tabanlı Fotogerçekçi WebGL 3D Kabartma Motoru
+ * - Doğal İsviçre/Atlas tarzı çok yönlü rölyef ışıklandırma, sarp kayalık dokusu ve yüksek zirve kar sınırı
+ * - Gerçek deniz batimetrisi (sığ kıyı turkuaz şelfi -> derin deniz laciverti)
+ * - Göl yüzeylerinin dağ yamaçlarına taşmasını %100 engelleyen ayrı su maskesi + eğim kilidi (vIsLake > 0.82 && vSlope < 3.5°)
  */
 (function () {
   const LAT_CENTER = 38.95;
   const LON_CENTER = 35.25;
-  const COS_CENTER = Math.cos((LAT_CENTER * Math.PI) / 180); // ~0.7777
-  const HEIGHT_UNIT = 0.095; // 1000m rakım başına temel dünya birimi (abartma çarpanı öncesi)
+  const COS_CENTER = Math.cos((LAT_CENTER * Math.PI) / 180);
+  const HEIGHT_UNIT = 0.088; // 1000m rakım başına dünya birimi
 
   function lonToX(lon) {
     return (lon - LON_CENTER) * COS_CENTER;
@@ -29,7 +26,6 @@
     return LAT_CENTER - z;
   }
 
-  // Basit 4x4 Matris Yardımcıları (Sütun-ana / WebGL uyumlu)
   function mat4Perspective(fovRad, aspect, near, far) {
     const f = 1.0 / Math.tan(fovRad / 2);
     const nf = 1 / (near - far);
@@ -128,7 +124,6 @@
     };
   }
 
-  // Renk Paleti Yardımcıları
   function lerpColor(stops, val) {
     if (val <= stops[0][0]) return stops[0][1];
     const last = stops[stops.length - 1];
@@ -150,18 +145,18 @@
 
   const LAYER_PALETTES = {
     elev: {
-      title: "Fiziki Yükselti (Rakım - m)",
-      css: "linear-gradient(90deg, #2d8a4e, #84cc66, #eab354, #c97a38, #8a4b27, #f8fafc)",
-      ticks: ["0 m", "500 m", "1250 m", "2250 m", "3500+ m"],
+      title: "Doğal Fiziki Topoğrafya (Rakım - m)",
+      css: "linear-gradient(90deg, #3b7d4f, #7fa65a, #c8ba78, #b88b58, #8c6645, #d6d3d1, #ffffff)",
+      ticks: ["0 m", "400 m", "1000 m", "1800 m", "3200+ m"],
       stops: [
-        [0, [0.17, 0.54, 0.31]],
-        [250, [0.45, 0.75, 0.38]],
-        [650, [0.84, 0.82, 0.43]],
-        [1150, [0.87, 0.65, 0.32]],
-        [1800, [0.72, 0.43, 0.22]],
-        [2650, [0.48, 0.28, 0.17]],
-        [3450, [0.78, 0.80, 0.84]],
-        [4500, [0.98, 0.99, 1.00]]
+        [0, [0.22, 0.49, 0.30]],
+        [180, [0.40, 0.62, 0.34]],
+        [500, [0.68, 0.72, 0.44]],
+        [950, [0.79, 0.71, 0.48]],
+        [1450, [0.71, 0.54, 0.36]],
+        [2100, [0.55, 0.41, 0.29]],
+        [2850, [0.58, 0.56, 0.55]],
+        [3700, [0.95, 0.97, 0.99]]
       ]
     },
     slope: {
@@ -244,28 +239,28 @@
     }
   };
 
+  // Vertex Shader: Deniz, Göl, Eğim ve Rakım bilgileri ayrı kanallarda aktarılır (üçgen kenarı taşması sıfır!)
   const VERT_SRC = `
     attribute vec3 aPos;
     attribute vec3 aNormal;
     attribute vec3 aColor;
-    attribute float aMask;
+    attribute vec4 aMeta; // x: isSea (0/1), y: isLake (0/1), z: elev_m, w: slope_deg
 
     uniform mat4 uVP;
     uniform float uExag;
 
     varying vec3 vNormal;
     varying vec3 vColor;
-    varying float vMask;
+    varying vec4 vMeta;
     varying vec3 vWorldPos;
 
     void main() {
-      float y = aMask > 0.5 ? aPos.y * uExag : -0.022;
+      float y = aMeta.x > 0.5 ? -0.008 : aPos.y * uExag;
       vec3 wp = vec3(aPos.x, y, aPos.z);
-      // Normalin yatay bileşenlerini abartma katsayısıyla ölçekle
       vec3 n = normalize(vec3(aNormal.x * uExag, aNormal.y, aNormal.z * uExag));
       vNormal = n;
       vColor = aColor;
-      vMask = aMask;
+      vMeta = aMeta;
       vWorldPos = wp;
       gl_Position = uVP * vec4(wp, 1.0);
     }
@@ -275,48 +270,98 @@
     precision mediump float;
     varying vec3 vNormal;
     varying vec3 vColor;
-    varying float vMask;
+    varying vec4 vMeta;
     varying vec3 vWorldPos;
 
     uniform vec3 uEye;
     uniform float uTime;
+    uniform float uIsNaturalElev;
+
+    // İnce mikro-doku gürültüsü (doğal kaya/toprak hissi)
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
 
     void main() {
-      vec3 lightDir = normalize(vec3(-0.52, 0.74, 0.42));
+      float isSea = vMeta.x;
+      float isLake = vMeta.y;
+      float elevM = vMeta.z;
+      float slopeDeg = vMeta.w;
+
+      // Klasik kartografik Kuzeybatı güneş açısı + gökyüzü dolgu ışığı
+      vec3 sunDir = normalize(vec3(-0.56, 0.68, -0.47));
+      vec3 fillDir = normalize(vec3(0.48, 0.52, 0.70));
       vec3 viewDir = normalize(uEye - vWorldPos);
 
-      if (vMask < 0.5) {
-        // Deniz yüzeyi: hafif dalga dokusu ve güneş yansıması
-        float wave = sin(vWorldPos.x * 9.0 + uTime * 1.4) * cos(vWorldPos.z * 11.0 - uTime * 1.1) * 0.015;
+      // 1) DENİZ YÜZEYİ (Gerçek batimetri derinlik geçişli)
+      if (isSea > 0.52) {
+        float depthFactor = clamp(-elevM / 1400.0, 0.0, 1.0);
+        vec3 shallowCol = vec3(0.08, 0.34, 0.52);
+        vec3 deepCol = vec3(0.035, 0.115, 0.235);
+        vec3 seaBase = mix(shallowCol, deepCol, pow(depthFactor, 0.65));
+
+        // Kıyı sığlık ışıltısı
+        float shoreGlow = smoothstep(0.85, 0.52, isSea) * 0.09;
+        float wave = sin(vWorldPos.x * 14.0 + uTime * 1.1) * cos(vWorldPos.z * 16.0 - uTime * 0.9) * 0.01;
         vec3 seaN = normalize(vec3(wave, 1.0, wave));
-        vec3 halfV = normalize(lightDir + viewDir);
-        float spec = pow(max(dot(seaN, halfV), 0.0), 48.0) * 0.28;
-        float vignette = clamp(1.0 - length(vWorldPos.xz) * 0.045, 0.55, 1.0);
-        vec3 seaCol = vec3(0.045, 0.135, 0.255) * vignette + vec3(spec);
-        gl_FragColor = vec4(seaCol, 1.0);
+        vec3 halfV = normalize(sunDir + viewDir);
+        float spec = pow(max(dot(seaN, halfV), 0.0), 64.0) * 0.22;
+
+        float vignette = clamp(1.05 - length(vWorldPos.xz) * 0.04, 0.62, 1.0);
+        gl_FragColor = vec4((seaBase + shoreGlow) * vignette + vec3(spec), 1.0);
         return;
       }
 
-      if (vMask > 1.5) {
-        // Büyük iç göller (Van Gölü, Tuz Gölü vb.)
-        vec3 halfV = normalize(lightDir + viewDir);
-        float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 40.0) * 0.35;
-        vec3 lakeCol = vec3(0.11, 0.46, 0.74) + vec3(spec);
+      // 2) İÇ GÖLLER: Yalnızca düz göl tabanı içinde (isLake > 0.80 VE eğim < 3.8°) su olarak çizilir!
+      // Böylece göl komşusu dik dağ yamaçlarına (Süphan, Nemrut, Dedegöl vb.) asla su rengi tırmanmaz!
+      if (isLake > 0.80 && slopeDeg < 3.8) {
+        vec3 halfV = normalize(sunDir + viewDir);
+        float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 52.0) * 0.28;
+        float rim = smoothstep(0.80, 0.98, isLake);
+        vec3 shoreTint = vec3(0.22, 0.48, 0.62);
+        vec3 lakeDeep = vec3(0.09, 0.39, 0.66);
+        vec3 lakeCol = mix(shoreTint, lakeDeep, rim) + vec3(spec);
         gl_FragColor = vec4(lakeCol, 1.0);
         return;
       }
 
+      // 3) KARA TOPOĞRAFYASI
+      vec3 baseCol = vColor;
+      if (uIsNaturalElev > 0.5) {
+        // Sarp yamaçlarda doğal ana kaya (kalker/granit) dokusu açığa çıkar
+        float rockBlend = smoothstep(14.0, 30.0, slopeDeg) * 0.58;
+        vec3 rockCol = mix(vec3(0.50, 0.46, 0.42), vec3(0.64, 0.62, 0.60), clamp(elevM / 3200.0, 0.0, 1.0));
+        baseCol = mix(baseCol, rockCol, rockBlend);
+
+        // Yüksek zirve kalıcı kar örtüsü (>3050m, aşırı dik uçurumlarda kar tutunamaz)
+        float snowMask = smoothstep(3050.0, 3850.0, elevM) * (1.0 - 0.55 * smoothstep(26.0, 40.0, slopeDeg));
+        baseCol = mix(baseCol, vec3(0.95, 0.97, 1.0), snowMask);
+
+        // Hafif doğal mikro-doku
+        float grain = (hash21(vWorldPos.xz * 42.0) - 0.5) * 0.03;
+        baseCol += vec3(grain);
+      }
+
       vec3 n = normalize(vNormal);
-      float diff = max(dot(n, lightDir), 0.0);
-      float fillLight = max(dot(n, normalize(vec3(0.45, 0.45, -0.55))), 0.0) * 0.22;
-      float ambient = 0.38;
-      float shade = clamp(ambient + diff * 0.64 + fillLight, 0.26, 1.18);
+      float sunDiff = max(dot(n, sunDir), 0.0);
+      float skyFill = max(dot(n, fillDir), 0.0) * 0.26;
+      // Vadi tabanı hafif ortam kararması (Ambient Occlusion yakınsaması)
+      float ao = 1.0 - smoothstep(8.0, 34.0, slopeDeg) * 0.14;
+      float lighting = clamp((0.36 + sunDiff * 0.68 + skyFill) * ao, 0.24, 1.22);
 
-      vec3 halfV = normalize(lightDir + viewDir);
-      float spec = pow(max(dot(n, halfV), 0.0), 28.0) * 0.09;
+      vec3 halfV = normalize(sunDir + viewDir);
+      float spec = pow(max(dot(n, halfV), 0.0), 32.0) * 0.05;
 
-      vec3 col = vColor * shade + vec3(spec);
-      gl_FragColor = vec4(col, 1.0);
+      vec3 litCol = baseCol * lighting + vec3(spec);
+
+      // Uzak ufuk atmosferik perspektif sisi
+      float camDist = length(uEye - vWorldPos);
+      float haze = smoothstep(11.0, 24.0, camDist) * 0.22;
+      litCol = mix(litCol, vec3(0.08, 0.16, 0.28), haze);
+
+      gl_FragColor = vec4(litCol, 1.0);
     }
   `;
 
@@ -325,7 +370,7 @@
     uniform mat4 uVP;
     uniform float uExag;
     void main() {
-      vec3 p = vec3(aLinePos.x, aLinePos.y * uExag + 0.008, aLinePos.z);
+      vec3 p = vec3(aLinePos.x, aLinePos.y * uExag + 0.005, aLinePos.z);
       gl_Position = uVP * vec4(p, 1.0);
     }
   `;
@@ -350,26 +395,24 @@
       this.callbacks = callbacks || {};
 
       this.activeLayer = "elev";
-      this.exag = 2.4;
+      this.exag = 1.9;
       this.showWind = true;
       this.showLabels = true;
       this.paused = false;
 
-      // Kamera parametreleri
       this.cam = {
-        target: [0.0, 0.12, 0.08],
+        target: [0.0, 0.10, 0.06],
         yaw: 0.0,
-        pitch: 0.90, // ~51.5 derece eğim
-        dist: 11.4,
-        goalTarget: [0.0, 0.12, 0.08],
+        pitch: 0.92,
+        dist: 11.2,
+        goalTarget: [0.0, 0.10, 0.06],
         goalYaw: 0.0,
-        goalPitch: 0.90,
-        goalDist: 11.4
+        goalPitch: 0.92,
+        goalDist: 11.2
       };
 
-      this.selectedMarker = null;   // { lat, lon, elev }
-      this.compareMarker = null;    // { lat, lon, elev }
-      this.hoverMarker = null;      // { lat, lon, elev }
+      this.selectedMarker = null;
+      this.compareMarker = null;
       this.vpMatrix = null;
       this.invVPMatrix = null;
 
@@ -380,6 +423,13 @@
       this._bindEvents();
       this.resize();
       this.setLayer("elev");
+
+      if (window.ResizeObserver && this.canvas.parentElement) {
+        this._ro = new ResizeObserver(() => {
+          if (!this.paused) this.resize();
+        });
+        this._ro.observe(this.canvas.parentElement);
+      }
 
       this._startTime = performance.now();
       this._animate = this._animate.bind(this);
@@ -427,31 +477,32 @@
       const cf = Math.max(0, Math.min(cols - 1, ((lon - bbox.lon_min) / (bbox.lon_max - bbox.lon_min)) * (cols - 1)));
       const rn = Math.round(rf);
       const cn = Math.round(cf);
-      if (this.grid.mask[rn][cn] === 0) return -0.02;
+      if (this.grid.mask[rn][cn] === 0) return -0.008;
       const r0 = Math.floor(rf), c0 = Math.floor(cf);
       const r1 = Math.min(rows - 1, r0 + 1), c1 = Math.min(cols - 1, c0 + 1);
       const dr = rf - r0, dc = cf - c0;
-      const e =
-        (1 - dr) * ((1 - dc) * this.grid.elev[r0][c0] + dc * this.grid.elev[r0][c1]) +
-        dr * ((1 - dc) * this.grid.elev[r1][c0] + dc * this.grid.elev[r1][c1]);
-      return (Math.max(0, e) / 1000.0) * HEIGHT_UNIT;
+      const e00 = Math.max(0, this.grid.elev[r0][c0]);
+      const e01 = Math.max(0, this.grid.elev[r0][c1]);
+      const e10 = Math.max(0, this.grid.elev[r1][c0]);
+      const e11 = Math.max(0, this.grid.elev[r1][c1]);
+      const e = (1 - dr) * ((1 - dc) * e00 + dc * e01) + dr * ((1 - dc) * e10 + dc * e11);
+      return (e / 1000.0) * HEIGHT_UNIT;
     }
 
     _buildTerrainMesh() {
       const gl = this.gl;
-      const { rows, cols, lats, lons, elev, mask } = this.grid;
+      const { rows, cols, lats, lons, elev, slope, mask } = this.grid;
       const nVerts = rows * cols;
 
       const posArr = new Float32Array(nVerts * 3);
       const normArr = new Float32Array(nVerts * 3);
-      const maskArr = new Float32Array(nVerts);
+      const metaArr = new Float32Array(nVerts * 4);
       this.colorArr = new Float32Array(nVerts * 3);
 
-      // Kıyı kenarlarında keskin uçurum yerine doğal kıyı şeridi geçişi
       const baseYGrid = Array.from({ length: rows }, () => new Float32Array(cols));
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          baseYGrid[r][c] = mask[r][c] > 0 ? (Math.max(0, elev[r][c]) / 1000.0) * HEIGHT_UNIT : -0.022;
+          baseYGrid[r][c] = mask[r][c] > 0 ? (Math.max(0, elev[r][c]) / 1000.0) * HEIGHT_UNIT : -0.008;
         }
       }
 
@@ -460,23 +511,34 @@
         for (let c = 0; c < cols; c++) {
           const idx = r * cols + c;
           const x = lonToX(lons[c]);
+          const m = mask[r][c];
           posArr[idx * 3 + 0] = x;
           posArr[idx * 3 + 1] = baseYGrid[r][c];
           posArr[idx * 3 + 2] = z;
-          maskArr[idx] = mask[r][c];
+
+          metaArr[idx * 4 + 0] = m === 0 ? 1.0 : 0.0; // isSea
+          metaArr[idx * 4 + 1] = m === 2 ? 1.0 : 0.0; // isLake
+          metaArr[idx * 4 + 2] = elev[r][c];          // elev_m (denizde negatif batimetri!)
+          metaArr[idx * 4 + 3] = slope[r][c];         // slope_deg
         }
       }
 
-      // Yüzey normalleri
       const dx = lonToX(lons[1]) - lonToX(lons[0]);
       const dz = Math.abs(latToZ(lats[1]) - latToZ(lats[0]));
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const idx = r * cols + c;
+          if (mask[r][c] === 2 || mask[r][c] === 0) {
+            // Deniz ve iç göl yüzeyleri tam yatay ayna düzlemindedir
+            normArr[idx * 3 + 0] = 0.0;
+            normArr[idx * 3 + 1] = 1.0;
+            normArr[idx * 3 + 2] = 0.0;
+            continue;
+          }
           const ym1x = baseYGrid[r][Math.max(0, c - 1)];
           const yp1x = baseYGrid[r][Math.min(cols - 1, c + 1)];
-          const ym1z = baseYGrid[Math.max(0, r - 1)][c]; // daha güney (+z)
-          const yp1z = baseYGrid[Math.min(rows - 1, r + 1)][c]; // daha kuzey (-z)
+          const ym1z = baseYGrid[Math.max(0, r - 1)][c];
+          const yp1z = baseYGrid[Math.min(rows - 1, r + 1)][c];
 
           const dydx = (yp1x - ym1x) / (2 * dx);
           const dydz = (ym1z - yp1z) / (2 * dz);
@@ -515,9 +577,9 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bufNorm);
       gl.bufferData(gl.ARRAY_BUFFER, normArr, gl.STATIC_DRAW);
 
-      this.bufMask = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufMask);
-      gl.bufferData(gl.ARRAY_BUFFER, maskArr, gl.STATIC_DRAW);
+      this.bufMeta = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufMeta);
+      gl.bufferData(gl.ARRAY_BUFFER, metaArr, gl.STATIC_DRAW);
 
       this.bufColor = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bufColor);
@@ -531,19 +593,20 @@
     _buildBorderLines() {
       const gl = this.gl;
       this.borderStrips = [];
-      const allRings = [
+      const allRings = this.outline.borders || [
         this.outline.anatolia,
         this.outline.thrace,
-        ...this.outline.islands
+        ...(this.outline.islands || [])
       ];
 
       for (const ring of allRings) {
+        if (!ring || ring.length < 3) continue;
         const verts = [];
         for (let i = 0; i <= ring.length; i++) {
           const [lat, lon] = ring[i % ring.length];
           const x = lonToX(lon);
           const z = latToZ(lat);
-          const y = Math.max(0.002, this._sampleBaseElevNorm(lat, lon));
+          const y = Math.max(0.001, this._sampleBaseElevNorm(lat, lon));
           verts.push(x, y, z);
         }
         const buf = gl.createBuffer();
@@ -556,7 +619,7 @@
     _initWindParticles() {
       this.particles = [];
       const { bbox } = this.grid;
-      for (let i = 0; i < 210; i++) {
+      for (let i = 0; i < 200; i++) {
         this.particles.push({
           lat: bbox.lat_min + Math.random() * (bbox.lat_max - bbox.lat_min),
           lon: bbox.lon_min + Math.random() * (bbox.lon_max - bbox.lon_min),
@@ -571,7 +634,7 @@
       if (!LAYER_PALETTES[layerKey]) return;
       this.activeLayer = layerKey;
       const pal = LAYER_PALETTES[layerKey];
-      const { rows, cols, mask } = this.grid;
+      const { rows, cols, mask, precip, temp } = this.grid;
 
       let source2D = this.grid.elev;
       if (layerKey === "slope") source2D = this.grid.slope;
@@ -589,7 +652,25 @@
             this.colorArr[idx * 3 + 1] = 0.14;
             this.colorArr[idx * 3 + 2] = 0.26;
           } else {
-            const rgb = lerpColor(pal.stops, source2D[r][c]);
+            let rgb = lerpColor(pal.stops, source2D[r][c]);
+            // Fiziki topoğrafya katmanında nemli orman kuşaklarına (Karadeniz/kıyılar) doğal bitki örtüsü yeşili,
+            // kurak havzalara (Konya/Harran/Iğdır) doğal step beji tonu harmanla!
+            if (layerKey === "elev" && source2D[r][c] < 2100) {
+              const lush = Math.max(0, Math.min(1, (precip[r][c] - 580) / 1100));
+              const arid = Math.max(0, Math.min(1, (430 - precip[r][c]) / 180)) * (temp[r][c] > 9 ? 1 : 0.4);
+              const forestTint = [0.16, 0.44, 0.24];
+              const steppeTint = [0.80, 0.71, 0.50];
+              rgb = [
+                rgb[0] * (1 - lush * 0.38) + forestTint[0] * (lush * 0.38),
+                rgb[1] * (1 - lush * 0.38) + forestTint[1] * (lush * 0.38),
+                rgb[2] * (1 - lush * 0.38) + forestTint[2] * (lush * 0.38)
+              ];
+              rgb = [
+                rgb[0] * (1 - arid * 0.32) + steppeTint[0] * (arid * 0.32),
+                rgb[1] * (1 - arid * 0.32) + steppeTint[1] * (arid * 0.32),
+                rgb[2] * (1 - arid * 0.32) + steppeTint[2] * (arid * 0.32)
+              ];
+            }
             this.colorArr[idx * 3 + 0] = rgb[0];
             this.colorArr[idx * 3 + 1] = rgb[1];
             this.colorArr[idx * 3 + 2] = rgb[2];
@@ -610,19 +691,19 @@
     }
 
     resetCamera() {
-      this.cam.goalTarget = [0.0, 0.12, 0.08];
+      this.cam.goalTarget = [0.0, 0.10, 0.06];
       this.cam.goalYaw = 0.0;
-      this.cam.goalPitch = 0.90;
-      this.cam.goalDist = 11.4;
+      this.cam.goalPitch = 0.92;
+      this.cam.goalDist = 11.2;
     }
 
-    flyTo(lat, lon, zoomDist = 5.6) {
+    flyTo(lat, lon, zoomDist = 5.5) {
       const x = lonToX(lon);
       const z = latToZ(lat);
       const y = Math.max(0, this._sampleBaseElevNorm(lat, lon)) * this.exag;
       this.cam.goalTarget = [x, y * 0.5, z];
       this.cam.goalDist = zoomDist;
-      this.cam.goalPitch = 0.78;
+      this.cam.goalPitch = 0.80;
     }
 
     setSelectedMarker(lat, lon, elev) {
@@ -634,9 +715,11 @@
     }
 
     resize() {
+      const parent = this.canvas.parentElement;
+      const w = (parent ? parent.clientWidth : this.canvas.clientWidth) || 800;
+      const h = (parent ? parent.clientHeight : this.canvas.clientHeight) || 600;
+      if (w < 10 || h < 10) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = this.canvas.clientWidth || 800;
-      const h = this.canvas.clientHeight || 600;
       this.canvas.width = Math.floor(w * dpr);
       this.canvas.height = Math.floor(h * dpr);
       this.overlay.width = Math.floor(w * dpr);
@@ -652,6 +735,7 @@
     _raycastScreen(clientX, clientY) {
       if (!this.invVPMatrix) return null;
       const rect = this.canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return null;
       const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
       const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
 
@@ -663,9 +747,8 @@
       const len = Math.hypot(dx, dy, dz) || 1;
       dx /= len; dy /= len; dz /= len;
 
-      // Y = maxH ile Y = -0.05 dilimi aralığını bul
-      const maxH = 0.65 * this.exag;
-      const minH = -0.05;
+      const maxH = 0.62 * this.exag;
+      const minH = -0.04;
       if (Math.abs(dy) < 1e-5) return null;
 
       let tTop = (maxH - pNear[1]) / dy;
@@ -674,7 +757,7 @@
       let tEnd = Math.min(45.0, Math.max(tTop, tBot));
       if (tEnd <= tStart) return null;
 
-      const steps = 40;
+      const steps = 44;
       const dt = (tEnd - tStart) / steps;
       let prevT = tStart;
       for (let s = 1; s <= steps; s++) {
@@ -686,7 +769,6 @@
         const lon = xToLon(wx);
         const surfY = this._sampleBaseElevNorm(lat, lon) * this.exag;
         if (wy <= surfY) {
-          // İkiye bölme (bisection) ile alt-piksel hassasiyet
           let lo = prevT, hi = t;
           for (let b = 0; b < 8; b++) {
             const mid = 0.5 * (lo + hi);
@@ -709,16 +791,16 @@
 
     _bindEvents() {
       let dragging = false;
-      let dragMode = "orbit"; // "orbit" | "pan"
-      let downX = 0, downY = 0, lastX = 0, lastY = 0;
+      let dragMode = "orbit";
+      let lastX = 0, lastY = 0;
       let movedDist = 0;
 
       this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
       this.canvas.addEventListener("pointerdown", (e) => {
         dragging = true;
-        downX = lastX = e.clientX;
-        downY = lastY = e.clientY;
+        lastX = e.clientX;
+        lastY = e.clientY;
         movedDist = 0;
         dragMode = e.button === 2 || e.shiftKey ? "pan" : "orbit";
         this.canvas.setPointerCapture(e.pointerId);
@@ -739,13 +821,12 @@
             const panScale = this.cam.dist * 0.0014;
             const cosY = Math.cos(this.cam.yaw);
             const sinY = Math.sin(this.cam.yaw);
-            this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - (dx * cosY) * panScale));
+            this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - dx * cosY * panScale));
             this.cam.goalTarget[2] = Math.max(-3.6, Math.min(3.6, this.cam.goalTarget[2] - (dy * cosY - dx * sinY * 0.3) * panScale));
           }
           return;
         }
 
-        // Üzerinde gezinme (Hover)
         const hit = this._raycastScreen(e.clientX, e.clientY);
         if (hit && this.callbacks.onHover) {
           this.callbacks.onHover(hit.lat, hit.lon);
@@ -768,7 +849,7 @@
         (e) => {
           e.preventDefault();
           const factor = e.deltaY > 0 ? 1.09 : 0.91;
-          this.cam.goalDist = Math.max(3.0, Math.min(19.5, this.cam.goalDist * factor));
+          this.cam.goalDist = Math.max(2.8, Math.min(19.5, this.cam.goalDist * factor));
         },
         { passive: false }
       );
@@ -789,10 +870,9 @@
       const cw = this.cssWidth;
       const ch = this.cssHeight;
 
-      // 1) Canlı 3D Rüzgar Akış Çizgileri
       if (this.showWind) {
         const { bbox, rows, cols, mask, wind, wind_dir } = this.grid;
-        ctx.lineWidth = 1.35;
+        ctx.lineWidth = 1.3;
         for (const p of this.particles) {
           p.age++;
           const rf = ((p.lat - bbox.lat_min) / (bbox.lat_max - bbox.lat_min)) * (rows - 1);
@@ -809,15 +889,14 @@
           }
 
           const ws = wind[rn][cn];
-          // Meteorolojik rüzgar yönü rüzgarın GELDİĞİ yöndür; akış +180 dereceye gider
           const flowRad = (((wind_dir[rn][cn] + 180) % 360) * Math.PI) / 180;
-          const step = 0.011 * (0.4 + ws * 0.16);
+          const step = 0.010 * (0.4 + ws * 0.16);
           p.lat += Math.cos(flowRad) * step;
           p.lon += (Math.sin(flowRad) * step) / COS_CENTER;
 
           const wx = lonToX(p.lon);
           const wz = latToZ(p.lat);
-          const wy = Math.max(0.01, this._sampleBaseElevNorm(p.lat, p.lon) * this.exag + 0.018);
+          const wy = Math.max(0.01, this._sampleBaseElevNorm(p.lat, p.lon) * this.exag + 0.016);
           const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
           if (scr) {
             p.trail.push(scr);
@@ -825,7 +904,7 @@
           }
 
           if (p.trail.length >= 2) {
-            const alpha = Math.sin((p.age / p.maxAge) * Math.PI) * 0.48;
+            const alpha = Math.sin((p.age / p.maxAge) * Math.PI) * 0.42;
             ctx.strokeStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
             ctx.beginPath();
             ctx.moveTo(p.trail[0].x, p.trail[0].y);
@@ -837,17 +916,15 @@
         }
       }
 
-      // 2) Önemli Şehirler ve Zirve Etiketleri (Çakışma Önlemeli)
       if (this.showLabels) {
         const majorPlates = new Set([34, 6, 35, 7, 1, 16, 42, 61, 53, 55, 25, 21, 63, 27, 17, 58, 38, 65, 48, 31, 36, 22, 57, 44]);
         const candidates = [];
 
         for (const pv of this.provinces) {
-          // Yakınlaştırıldığında tüm 81 ili göster, genel görünümde ana illeri göster
           if (this.cam.dist > 7.4 && !majorPlates.has(pv.id)) continue;
           const wx = lonToX(pv.lon);
           const wz = latToZ(pv.lat);
-          const wy = Math.max(0.01, this._sampleBaseElevNorm(pv.lat, pv.lon) * this.exag + 0.02);
+          const wy = Math.max(0.01, this._sampleBaseElevNorm(pv.lat, pv.lon) * this.exag + 0.018);
           const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
           if (scr && scr.x > 30 && scr.x < cw - 30 && scr.y > 40 && scr.y < ch - 40) {
             candidates.push({ text: pv.name, x: scr.x, y: scr.y, priority: majorPlates.has(pv.id) ? 2 : 1, type: "city" });
@@ -855,15 +932,15 @@
         }
 
         const peaks = [
-          { text: "▲ Ağrı Dağı (5137m)", lat: 39.70, lon: 44.30 },
-          { text: "▲ Kaçkarlar (3932m)", lat: 40.83, lon: 41.16 },
-          { text: "▲ Erciyes (3917m)", lat: 38.53, lon: 35.45 },
-          { text: "▲ Cilo (4135m)", lat: 37.48, lon: 44.00 }
+          { text: "▲ Ağrı Dağı (5137m)", lat: 39.702, lon: 44.298 },
+          { text: "▲ Kaçkarlar (3932m)", lat: 40.835, lon: 41.160 },
+          { text: "▲ Erciyes (3917m)", lat: 38.532, lon: 35.447 },
+          { text: "▲ Cilo (4135m)", lat: 37.485, lon: 44.000 }
         ];
         for (const pk of peaks) {
           const wx = lonToX(pk.lon);
           const wz = latToZ(pk.lat);
-          const wy = Math.max(0.02, this._sampleBaseElevNorm(pk.lat, pk.lon) * this.exag + 0.035);
+          const wy = Math.max(0.02, this._sampleBaseElevNorm(pk.lat, pk.lon) * this.exag + 0.032);
           const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
           if (scr && scr.x > 30 && scr.x < cw - 30 && scr.y > 40 && scr.y < ch - 40) {
             candidates.push({ text: pk.text, x: scr.x, y: scr.y, priority: 3, type: "peak" });
@@ -872,7 +949,7 @@
 
         candidates.sort((a, b) => b.priority - a.priority);
         const placed = [];
-        ctx.font = "600 11px Inter, system-ui, sans-serif";
+        ctx.font = "600 12px 'IBM Plex Sans', system-ui, sans-serif";
         ctx.textAlign = "center";
 
         for (const lb of candidates) {
@@ -902,13 +979,12 @@
         }
       }
 
-      // 3) Seçili Nokta 3D Işın İşaretçisi (Pin + Pulse)
       const drawBeacon = (marker, mainCol, labelTxt) => {
         if (!marker) return;
         const wx = lonToX(marker.lon);
         const wz = latToZ(marker.lat);
         const wyBase = Math.max(0.0, this._sampleBaseElevNorm(marker.lat, marker.lon) * this.exag);
-        const wyTop = wyBase + 0.36;
+        const wyTop = wyBase + 0.34;
 
         const pBase = projectToScreen(wx, wyBase, wz, this.vpMatrix, cw, ch);
         const pTop = projectToScreen(wx, wyTop, wz, this.vpMatrix, cw, ch);
@@ -921,7 +997,6 @@
         ctx.arc(pBase.x, pBase.y, pulse, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Dikey lazer çubuğu
         ctx.beginPath();
         ctx.moveTo(pBase.x, pBase.y);
         ctx.lineTo(pTop.x, pTop.y);
@@ -929,7 +1004,6 @@
         ctx.lineWidth = 2.4;
         ctx.stroke();
 
-        // Tepe küresi
         ctx.fillStyle = mainCol;
         ctx.beginPath();
         ctx.arc(pTop.x, pTop.y, 6, 0, Math.PI * 2);
@@ -939,7 +1013,7 @@
         ctx.stroke();
 
         if (labelTxt) {
-          ctx.font = "700 11px Inter, sans-serif";
+          ctx.font = "700 12px 'IBM Plex Sans', system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.strokeStyle = "rgba(5,12,24,0.9)";
           ctx.lineWidth = 3.2;
@@ -960,7 +1034,6 @@
       if (this.paused || !this.gl) return;
 
       const timeSec = (now - this._startTime) * 0.001;
-      // Yumuşak kamera sönümlemesi
       const lerp = 0.14;
       this.cam.yaw += (this.cam.goalYaw - this.cam.yaw) * lerp;
       this.cam.pitch += (this.cam.goalPitch - this.cam.pitch) * lerp;
@@ -977,7 +1050,7 @@
       ];
 
       const aspect = (this.canvas.width || 1) / (this.canvas.height || 1);
-      const proj = mat4Perspective((40 * Math.PI) / 180, aspect, 0.25, 65.0);
+      const proj = mat4Perspective((39 * Math.PI) / 180, aspect, 0.25, 65.0);
       const view = mat4LookAt(eye, this.cam.target, [0, 1, 0]);
       this.vpMatrix = mat4Mul(proj, view);
       this.invVPMatrix = mat4Invert(this.vpMatrix);
@@ -986,12 +1059,12 @@
       gl.clearColor(0.025, 0.06, 0.12, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      // 1) 3D Arazi Çizimi
       gl.useProgram(this.progTerrain);
       gl.uniformMatrix4fv(gl.getUniformLocation(this.progTerrain, "uVP"), false, this.vpMatrix);
       gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uExag"), this.exag);
       gl.uniform3fv(gl.getUniformLocation(this.progTerrain, "uEye"), eye);
       gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uTime"), timeSec);
+      gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uIsNaturalElev"), this.activeLayer === "elev" ? 1.0 : 0.0);
 
       const bindAttr = (buf, name, size) => {
         const loc = gl.getAttribLocation(this.progTerrain, name);
@@ -1003,16 +1076,15 @@
       bindAttr(this.bufPos, "aPos", 3);
       bindAttr(this.bufNorm, "aNormal", 3);
       bindAttr(this.bufColor, "aColor", 3);
-      bindAttr(this.bufMask, "aMask", 1);
+      bindAttr(this.bufMeta, "aMeta", 4);
 
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufIdx);
       gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
 
-      // 2) Türkiye Kıyı & Sınır Çizgileri
       gl.useProgram(this.progLine);
       gl.uniformMatrix4fv(gl.getUniformLocation(this.progLine, "uVP"), false, this.vpMatrix);
       gl.uniform1f(gl.getUniformLocation(this.progLine, "uExag"), this.exag);
-      gl.uniform4f(gl.getUniformLocation(this.progLine, "uLineColor"), 0.82, 0.94, 1.0, 0.58);
+      gl.uniform4f(gl.getUniformLocation(this.progLine, "uLineColor"), 0.85, 0.94, 1.0, 0.46);
 
       const locLine = gl.getAttribLocation(this.progLine, "aLinePos");
       gl.enableVertexAttribArray(locLine);
@@ -1022,7 +1094,6 @@
         gl.drawArrays(gl.LINE_STRIP, 0, strip.count);
       }
 
-      // 3) 2D Kanvas (Rüzgar Akışı, İl/Zirve Etiketleri ve İşaretçi)
       this._drawOverlay(timeSec);
     }
   }

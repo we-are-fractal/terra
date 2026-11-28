@@ -1,124 +1,37 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Türkiye 3D Topoğrafya (DEM), Kıyı/Sınır Poligonları ve İklim Veri Seti Üreticisi
-TÜBİTAK 4006 Bilim Fuarı Projesi - Türkiye 3D İklim & Yapay Zeka Karar Destek Sistemi
+Türkiye Gerçek Uydu Topoğrafyası (AWS Terrarium SRTM DEM) + Resmi GADM Sınırları + İklim Veri Seti Üreticisi
+TÜBİTAK 4006 Bilim Fuarı Projesi — TÜR-3D İKLİM AI
 
 Bu betik:
-1. Türkiye'nin 81 ilinin Meteoroloji Genel Müdürlüğü (MGM) uzun yıllar ortalamalarına dayalı
-   iklim ve yükselti referans istasyonlarını ve 45+ dağ/kıyı/ova özel istasyonunu tanımlar.
-2. Türkiye anakarası (Anadolu + Trakya), adalar ve büyük iç göller (Van, Tuz, Beyşehir, Eğirdir, İznik)
-   için yüksek doğruluklu coğrafi sınır poligonları üretir.
-3. 240x110 çözünürlüklü (~3.5 yay-dakikası) Sayısal Yükselti Modeli (DEM), Horn (3x3 GIS) yöntemiyle
-   Eğim (derece ve %) ve Bakı, yıllık yağış, yıllık rüzgar hızı/yönü, sıcaklık ve güneşlenme ızgarasını üretir.
+1. cache_raw/terrarium_z7/ altındaki gerçek SRTM + ETOPO1 uydu yükselti/batimetri karolarını birleştirir.
+2. GADM 4.1 resmi Türkiye sınır poligonlarını (Anadolu, Trakya ve adalar) 6x süper-örnekleme ile maskeler.
+3. Doğal gölleri yalnızca düz göl çanağı içinde (SRTM eğim < 2.2° ve %100 göl içi) işaretleyerek
+   dağ yamaçlarına göl taşmasını kesin olarak engeller.
+4. 340x160 (~108.000 üçgen) yüksek çözünürlüklü gerçek 3D arazi ve iklim ızgarasını üretir.
 """
 
 import json
 import math
 import os
+from PIL import Image, ImageDraw
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE_DIR = os.path.join(ROOT_DIR, "cache_raw")
+TILES_DIR = os.path.join(CACHE_DIR, "terrarium_z7")
 DATA_DIR = os.path.join(ROOT_DIR, "public", "data")
 
-# Coğrafi kapsam (Türkiye ve yakın deniz çevresi)
-LAT_MIN, LAT_MAX = 35.60, 42.30
-LON_MIN, LON_MAX = 25.50, 45.00
-GRID_COLS = 235  # Boylam adımı (~0.083 derece ~ 7.2 km)
-GRID_ROWS = 105  # Enlem adımı (~0.064 derece ~ 7.1 km)
+LAT_MIN, LAT_MAX = 35.65, 42.25
+LON_MIN, LON_MAX = 25.55, 44.95
+GRID_COLS = 340  # 54.400 tepe noktası (< 65.535 WebGL1 Uint16 sınırı, ~108.000 üçgen!)
+GRID_ROWS = 160
 
-# Anadolu Anakarası Sınır Poligonu (Saat yönünde / kıyı girinti-çıkıntıları dahil)
-ANATOLIA_POLY = [
-    (41.42, 41.43), (41.22, 40.98), (41.04, 40.52), (40.98, 40.10), (41.01, 39.72),
-    (41.08, 39.35), (40.93, 38.39), (40.99, 37.88), (41.13, 37.28), (41.38, 36.70),
-    (41.29, 36.34), (41.52, 36.10), (41.74, 35.95), (41.65, 35.48), (42.04, 35.15),
-    (42.10, 34.94), (41.96, 34.15), (41.98, 33.40), (41.90, 32.95), (41.76, 32.38),
-    (41.58, 32.03), (41.46, 31.79), (41.28, 31.42), (41.12, 31.05), (41.12, 30.65),
-    (41.18, 30.15), (41.18, 29.61), (41.23, 29.13), (41.02, 29.01), (40.84, 29.30),
-    (40.76, 29.93), (40.70, 29.85), (40.66, 29.27), (40.53, 28.78), (40.43, 29.15),
-    (40.37, 28.88), (40.39, 28.35), (40.35, 27.97), (40.49, 27.80), (40.38, 27.67),
-    (40.42, 27.20), (40.35, 26.68), (40.15, 26.40), (39.85, 26.16), (39.48, 26.06),
-    (39.58, 26.94), (39.32, 26.68), (39.07, 26.88), (38.90, 26.98), (38.67, 26.75),
-    (38.43, 27.14), (38.48, 26.78), (38.66, 26.50), (38.32, 26.28), (38.15, 26.82),
-    (37.86, 27.26), (37.66, 27.01), (37.52, 27.27), (37.35, 27.25), (37.24, 27.60),
-    (37.13, 27.30), (37.00, 27.25), (37.02, 27.65), (37.04, 28.32), (36.82, 28.25),
-    (36.68, 27.38), (36.64, 27.90), (36.82, 28.60), (36.68, 28.88), (36.55, 29.12),
-    (36.30, 29.28), (36.19, 29.64), (36.24, 30.10), (36.21, 30.41), (36.58, 30.56),
-    (36.89, 30.70), (36.82, 31.18), (36.54, 32.00), (36.26, 32.30), (36.02, 32.81),
-    (36.13, 33.45), (36.29, 33.98), (36.48, 34.20), (36.80, 34.63), (36.75, 35.00),
-    (36.54, 35.38), (36.74, 35.68), (36.88, 35.95), (36.87, 36.16), (36.59, 36.17),
-    (36.38, 35.86), (36.08, 35.95), (35.89, 36.06), (36.05, 36.32), (36.26, 36.58),
-    (36.68, 36.67), (36.66, 37.15), (36.83, 38.01), (36.71, 38.96), (36.85, 40.05),
-    (37.08, 41.22), (37.12, 41.80), (37.33, 42.20), (37.14, 42.58), (37.30, 43.35),
-    (37.24, 43.88), (37.08, 44.52), (37.36, 44.80), (37.75, 44.45), (38.22, 44.38),
-    (38.62, 44.35), (39.18, 44.12), (39.42, 44.55), (39.66, 44.82), (39.88, 44.52),
-    (40.04, 43.68), (40.42, 43.65), (40.76, 43.80), (41.15, 43.45), (41.28, 43.12),
-    (41.55, 42.80), (41.50, 42.25), (41.48, 41.82)
-]
+ZOOM = 7
+TX_MIN, TX_MAX = 72, 80
+TY_MIN, TY_MAX = 47, 50
 
-# Trakya Sınır Poligonu
-THRACE_POLY = [
-    (41.24, 29.10), (41.32, 28.75), (41.48, 28.32), (41.64, 28.10), (41.88, 27.99),
-    (41.98, 28.02), (41.96, 27.52), (41.98, 27.15), (41.86, 26.85), (41.72, 26.53),
-    (41.55, 26.58), (41.28, 26.62), (40.95, 26.36), (40.72, 26.08), (40.60, 26.42),
-    (40.63, 26.80), (40.35, 26.32), (40.04, 26.18), (40.18, 26.40), (40.42, 26.68),
-    (40.62, 27.12), (40.97, 27.51), (40.98, 27.96), (41.07, 28.25), (40.98, 28.78),
-    (41.01, 28.99)
-]
-
-# Büyük Adalar
-ISLANDS_POLYS = [
-    # Gökçeada
-    [(40.24, 25.88), (40.20, 26.01), (40.12, 25.92), (40.11, 25.70), (40.20, 25.74)],
-    # Bozcaada
-    [(39.85, 26.06), (39.80, 26.08), (39.80, 25.96), (39.85, 25.98)],
-    # Marmara Adası
-    [(40.67, 27.68), (40.59, 27.72), (40.58, 27.52), (40.65, 27.52)]
-]
-
-# Büyük İç Göller (İsim, Rakım m, Poligon)
-LAKES = [
-    {
-        "name": "Van Gölü",
-        "elev": 1646,
-        "poly": [
-            (38.98, 43.35), (38.95, 43.62), (38.68, 43.45), (38.48, 43.32),
-            (38.30, 43.05), (38.42, 42.65), (38.50, 42.28), (38.72, 42.45),
-            (38.82, 42.85), (38.95, 43.10)
-        ]
-    },
-    {
-        "name": "Tuz Gölü",
-        "elev": 905,
-        "poly": [
-            (39.10, 33.32), (38.95, 33.62), (38.65, 33.58), (38.42, 33.42),
-            (38.55, 33.18), (38.88, 33.15)
-        ]
-    },
-    {
-        "name": "Beyşehir Gölü",
-        "elev": 1123,
-        "poly": [
-            (37.92, 31.48), (37.85, 31.68), (37.62, 31.72), (37.65, 31.42)
-        ]
-    },
-    {
-        "name": "Eğirdir Gölü",
-        "elev": 917,
-        "poly": [
-            (38.26, 30.82), (38.12, 30.94), (37.86, 30.88), (37.95, 30.76)
-        ]
-    },
-    {
-        "name": "İznik Gölü",
-        "elev": 85,
-        "poly": [
-            (40.48, 29.42), (40.46, 29.71), (40.38, 29.70), (40.39, 29.38)
-        ]
-    }
-]
-
-# 81 İl Merkezi Referans Verileri:
-# (Plaka, Ad, Enlem, Boylam, Bölge, Rakım_m, Yıllık_Yağış_mm, Rüzgar_Hızı_ms, Rüzgar_Yönü, Yıllık_Sıcaklık_C, Güneşlenme_saat_gün)
+# 81 İl Merkezi Referans İklim Verileri (MGM Uzun Yıllar Ortalamaları)
 PROVINCES_RAW = [
     (1, "Adana", 37.00, 35.32, "Akdeniz", 23, 668, 2.8, "G", 19.2, 7.8),
     (2, "Adıyaman", 37.76, 38.28, "Güneydoğu Anadolu", 672, 695, 2.9, "K", 17.3, 8.1),
@@ -203,262 +116,290 @@ PROVINCES_RAW = [
     (81, "Düzce", 40.84, 31.16, "Karadeniz", 146, 828, 2.1, "KB", 13.4, 5.5),
 ]
 
-# Dağ Zirveleri, Boğazlar, Kıyı İklim İstasyonları ve Özel Coğrafi Noktalar
-# (Ad, Enlem, Boylam, Yarıçap_derece, Zirve_Rakım_m, Yağış_mm, Rüzgar_ms, Rüzgar_Yönü, Sıcaklık_C, Güneşlenme_saat)
-OROG_FEATURES = [
-    # Büyük Dağ Sıraları ve Volkanlar
-    ("Ağrı Dağı Zirvesi", 39.70, 44.30, 0.42, 5137, 680, 6.8, "B", -4.5, 6.2),
-    ("Cilo - Buzul Dağları", 37.48, 44.00, 0.48, 4135, 980, 6.1, "KD", -1.2, 6.9),
-    ("Süphan Dağı", 38.93, 42.83, 0.34, 4058, 650, 5.8, "D", -0.8, 6.8),
-    ("Kaçkar Dağları", 40.83, 41.16, 0.55, 3932, 2150, 5.9, "KB", 0.5, 4.0),
-    ("Erciyes Dağı", 38.53, 35.45, 0.34, 3917, 640, 6.2, "K", 0.8, 6.9),
-    ("Aladağlar (Demirkazık)", 37.80, 35.15, 0.45, 3756, 780, 5.7, "KB", 2.0, 7.4),
-    ("Bolkar Dağları (Medetsiz)", 37.40, 34.58, 0.50, 3524, 820, 5.6, "K", 3.2, 7.6),
-    ("Tendürek Dağı", 39.36, 43.87, 0.30, 3533, 560, 5.3, "B", 1.2, 6.6),
-    ("Munzur (Mercan) Dağları", 39.42, 39.45, 0.52, 3462, 960, 5.4, "K", 2.1, 6.9),
-    ("Hasan Dağı", 38.13, 34.17, 0.30, 3268, 540, 5.4, "KD", 3.8, 7.3),
-    ("Palandöken Dağı", 39.81, 41.29, 0.38, 3176, 620, 5.5, "GD", 1.0, 6.6),
-    ("Geyik Dağları (Orta Toros)", 36.92, 32.22, 0.58, 2877, 1120, 5.1, "GB", 6.2, 7.8),
-    ("Beydağları (Kızlar Sivrisi)", 36.60, 30.12, 0.46, 3070, 1080, 5.4, "KB", 5.8, 8.0),
-    ("Dedegöl Dağları", 37.66, 31.30, 0.38, 2992, 920, 4.9, "B", 5.4, 7.5),
-    ("Nemrut Krater Dağı (Bitlis)", 38.62, 42.24, 0.28, 2935, 1100, 5.1, "KD", 3.9, 6.8),
-    ("Giresun - Karagöl Dağları", 40.52, 38.18, 0.55, 3095, 1380, 5.3, "KB", 3.5, 4.7),
-    ("Soğanlı - Mescit Dağları", 40.55, 40.45, 0.52, 3239, 920, 5.2, "KB", 2.2, 5.4),
-    ("Allahuekber Dağları", 40.58, 42.52, 0.42, 3120, 680, 5.0, "K", 1.2, 6.1),
-    ("Bingöl Dağları", 39.35, 41.25, 0.48, 3193, 920, 4.9, "KD", 2.8, 6.7),
-    ("Hakkari Karadağ - Sat", 37.32, 44.38, 0.42, 3810, 920, 5.8, "KD", 0.5, 7.0),
-    ("Ilgaz Dağları", 41.07, 33.85, 0.48, 2587, 860, 4.8, "KB", 4.5, 5.5),
-    ("Küre Dağları", 41.72, 33.45, 0.48, 2019, 1180, 4.9, "KB", 7.2, 5.2),
-    ("Köroğlu Dağları", 40.58, 31.85, 0.52, 2499, 780, 4.6, "B", 5.6, 5.8),
-    ("Uludağ Zirve", 40.07, 29.22, 0.34, 2543, 1360, 5.8, "KD", 4.6, 5.9),
-    ("Kazdağları", 39.70, 26.83, 0.36, 1774, 1080, 6.2, "KD", 9.2, 7.1),
-    ("Bozdağlar", 38.33, 28.10, 0.42, 2159, 890, 5.1, "K", 8.8, 7.5),
-    ("Aydın Dağları", 38.00, 28.05, 0.42, 1831, 840, 4.8, "K", 10.5, 7.7),
-    ("Honaz Dağı", 37.68, 29.28, 0.32, 2571, 790, 5.1, "KB", 7.2, 7.5),
-    ("Murat Dağı", 38.95, 29.62, 0.38, 2309, 760, 4.7, "KD", 6.8, 6.7),
-    ("Amanos (Nur) Dağları", 36.75, 36.35, 0.38, 2240, 1280, 6.3, "GB", 9.8, 7.4),
-    ("Yıldız (Istranca) Dağları", 41.78, 27.62, 0.42, 1031, 980, 5.4, "KD", 9.8, 5.9),
-    ("Karacadağ (Güneydoğu)", 37.68, 39.83, 0.42, 1957, 680, 4.8, "KB", 10.8, 8.1),
-    ("Tahtalı - Binboğa Dağları", 38.18, 36.48, 0.48, 2950, 760, 5.0, "K", 4.8, 7.2),
-    ("Canik Dağları", 40.85, 36.65, 0.48, 1750, 880, 4.3, "KB", 8.8, 5.2),
-    # Özel Rüzgar, Yağış ve Ova Mikro-İklim Noktaları
-    ("Hopa Kıyı İstasyonu", 41.40, 41.43, 0.25, 18, 2245, 3.1, "KB", 14.6, 4.1),
-    ("Bozcaada Rüzgar Koridoru", 39.82, 26.03, 0.30, 35, 520, 7.4, "KD", 15.6, 7.7),
-    ("Gökçeada Rüzgar Koridoru", 40.17, 25.85, 0.30, 85, 640, 7.1, "KD", 15.2, 7.5),
-    ("Çeşme - Alaçatı Yarımadası", 38.30, 26.32, 0.32, 45, 565, 6.9, "K", 17.6, 8.2),
-    ("Bandırma - Kapıdağ", 40.36, 27.96, 0.32, 55, 680, 6.1, "KD", 14.6, 6.7),
-    ("Samandağ Rüzgar Boğazı", 36.12, 35.98, 0.28, 40, 1050, 6.6, "GB", 19.1, 7.8),
-    ("Karapınar Kurak Havza", 37.71, 33.55, 0.42, 995, 282, 3.1, "K", 11.9, 7.9),
-    ("Cihanbeyli - Tuz Gölü Batısı", 38.66, 32.92, 0.45, 960, 305, 3.0, "K", 11.8, 7.5),
-    ("Harran Ovası", 36.86, 39.03, 0.38, 375, 365, 3.3, "KB", 19.4, 8.7),
-    ("Çukurova Deltası (Karataş)", 36.57, 35.38, 0.35, 8, 690, 3.4, "GB", 19.5, 8.1),
-    ("Bafra Ovası", 41.58, 35.92, 0.28, 15, 760, 3.9, "KB", 14.4, 5.3),
-    ("Çarşamba Ovası", 41.22, 36.72, 0.28, 18, 920, 3.3, "KB", 14.5, 5.1),
-    ("Anamur Kıyı Kuytu", 36.08, 32.83, 0.28, 25, 965, 3.2, "B", 19.8, 8.4),
-    ("Datça Yarımadası", 36.73, 27.68, 0.28, 40, 690, 5.9, "KB", 19.2, 8.4),
-    ("Kangal Yüksek Plato", 39.24, 37.39, 0.40, 1540, 455, 4.9, "KB", 7.8, 6.9),
+# Özel İklim ve Rüzgar Mikro-İstasyonları
+MICRO_CLIMATE_STATIONS = [
+    ("Hopa Kıyı", 41.40, 41.43, 18, 2245, 3.1, "KB", 14.6, 4.1),
+    ("Kaçkar Zirve", 40.83, 41.16, 3932, 2150, 6.1, "KB", 0.2, 4.0),
+    ("Bozcaada", 39.82, 26.03, 35, 520, 7.4, "KD", 15.6, 7.7),
+    ("Gökçeada", 40.17, 25.85, 85, 640, 7.1, "KD", 15.2, 7.5),
+    ("Çeşme - Alaçatı", 38.30, 26.32, 45, 565, 6.9, "K", 17.6, 8.2),
+    ("Bandırma", 40.35, 27.97, 55, 680, 6.1, "KD", 14.6, 6.7),
+    ("Samandağ", 36.12, 35.98, 40, 1050, 6.6, "GB", 19.1, 7.8),
+    ("Karapınar", 37.71, 33.55, 995, 282, 3.1, "K", 11.9, 7.9),
+    ("Cihanbeyli", 38.66, 32.92, 960, 305, 3.0, "K", 11.8, 7.5),
+    ("Harran Ovası", 36.86, 39.03, 375, 365, 3.3, "KB", 19.4, 8.7),
+    ("Datça", 36.73, 27.68, 40, 690, 5.9, "KB", 19.2, 8.4),
+    ("Anamur", 36.08, 32.83, 25, 965, 3.2, "B", 19.8, 8.4),
+    ("Ağrı Dağı", 39.70, 44.30, 5137, 680, 6.8, "B", -5.2, 6.2),
+    ("Erciyes", 38.53, 35.45, 3917, 640, 6.2, "K", 0.5, 6.9),
+    ("Uludağ", 40.07, 29.22, 2543, 1360, 5.8, "KD", 4.6, 5.9),
 ]
-
-
-def point_in_poly(lat: float, lon: float, poly: list) -> bool:
-    """Ray-casting algoritması ile noktanın poligon içinde olup olmadığını kontrol eder."""
-    inside = False
-    n = len(poly)
-    j = n - 1
-    for i in range(n):
-        yi, xi = poly[i]
-        yj, xj = poly[j]
-        if ((yi > lat) != (yj > lat)) and (lon < (xj - xi) * (lat - yi) / (yj - yi + 1e-12) + xi):
-            inside = not inside
-        j = i
-    return inside
-
-
-def dist_to_segment_km(lat: float, lon: float, p1: tuple, p2: tuple) -> float:
-    """Bir noktanın doğru parçasına yaklaşık km cinsinden mesafesi."""
-    cos_lat = math.cos(math.radians(lat))
-    px, py = lon * cos_lat * 111.32, lat * 110.57
-    x1, y1 = p1[1] * cos_lat * 111.32, p1[0] * 110.57
-    x2, y2 = p2[1] * cos_lat * 111.32, p2[0] * 110.57
-    dx, dy = x2 - x1, y2 - y1
-    l2 = dx * dx + dy * dy
-    if l2 < 1e-9:
-        return math.hypot(px - x1, py - y1)
-    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
-    proj_x, proj_y = x1 + t * dx, y1 + t * dy
-    return math.hypot(px - proj_x, py - proj_y)
-
-
-# Deniz kıyısı segmentleri (Kara sınırlarını kıyı mesafesinden hariç tutmak için)
-SEA_COAST_SEGMENTS = []
-# Anadolu deniz kıyısı: Hopa (indeks 0) -> Yayladağı (indeks 92)
-for idx in range(0, 92):
-    SEA_COAST_SEGMENTS.append((ANATOLIA_POLY[idx], ANATOLIA_POLY[idx + 1]))
-# Trakya deniz kıyıları: Rumeli Kavağı -> Rezve (0..5) ve Enez -> Sarayburnu (14..len-1)
-for idx in range(0, 5):
-    SEA_COAST_SEGMENTS.append((THRACE_POLY[idx], THRACE_POLY[idx + 1]))
-for idx in range(14, len(THRACE_POLY)):
-    SEA_COAST_SEGMENTS.append((THRACE_POLY[idx], THRACE_POLY[(idx + 1) % len(THRACE_POLY)]))
-
-
-def min_sea_distance_km(lat: float, lon: float) -> float:
-    """Noktanın en yakın deniz kıyısına (Karadeniz, Marmara, Ege, Akdeniz) mesafesi (km)."""
-    best = 9999.0
-    for s1, s2 in SEA_COAST_SEGMENTS:
-        # Hızlı eksen kutusu elemesi
-        if abs(lat - 0.5 * (s1[0] + s2[0])) > 2.2 and abs(lon - 0.5 * (s1[1] + s2[1])) > 2.8:
-            continue
-        d = dist_to_segment_km(lat, lon, s1, s2)
-        if d < best:
-            best = d
-    return best
-
-
-def is_turkey_land(lat: float, lon: float) -> tuple:
-    """(is_land, lake_info_or_None) döndürür."""
-    in_land = point_in_poly(lat, lon, ANATOLIA_POLY) or point_in_poly(lat, lon, THRACE_POLY)
-    if not in_land:
-        for isl in ISLANDS_POLYS:
-            if point_in_poly(lat, lon, isl):
-                in_land = True
-                break
-    if not in_land:
-        return False, None
-    for lk in LAKES:
-        if point_in_poly(lat, lon, lk["poly"]):
-            return True, lk
-    return True, None
-
-
-def fractal_relief(lat: float, lon: float) -> float:
-    """Deterministik çok-oktavlı topoğrafik mikro-rölyef (sırt ve vadi dokusu)."""
-    v = 0.0
-    v += 0.50 * math.sin(lat * 19.3 + lon * 13.7) * math.cos(lat * 11.1 - lon * 17.9)
-    v += 0.28 * math.sin(lat * 41.7 - lon * 29.3 + 1.4) * math.sin(lat * 27.5 + lon * 35.1)
-    v += 0.14 * math.cos(lat * 83.2 + lon * 67.4 - 0.7)
-    v += 0.08 * math.sin(lat * 150.0 - lon * 128.0)
-    return v  # [-1, +1] civarı
-
 
 DIR_ANGLES = {
     "K": 0.0, "KD": 45.0, "D": 90.0, "GD": 135.0,
     "G": 180.0, "GB": 225.0, "B": 270.0, "KB": 315.0
 }
-ANGLE_DIRS = ["K", "KD", "D", "GD", "G", "GB", "B", "KB"]
 
 
-def angle_to_dir_tr(deg: float) -> str:
-    idx = int(((deg % 360.0) + 22.5) // 45.0) % 8
-    return ANGLE_DIRS[idx]
+def lonlat_to_mosaic_px(lon: float, lat: float) -> tuple:
+    """Coğrafi (lon, lat) -> Birleştirilmiş z=7 Terrarium mozaik piksel koordinatları (fx, fy)."""
+    n = 2.0 ** ZOOM
+    xtile = (lon + 180.0) / 360.0 * n
+    lat_rad = math.radians(lat)
+    ytile = (1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n
+    px = (xtile - TX_MIN) * 256.0
+    py = (ytile - TY_MIN) * 256.0
+    return px, py
 
 
-def build_reference_stations():
+def load_terrarium_mosaic() -> tuple:
+    """36 adet 256x256 PNG karosunu tek bir yüksek çözünürlüklü (2304x1024) SRTM matrisine dönüştürür."""
+    mw = (TX_MAX - TX_MIN + 1) * 256
+    mh = (TY_MAX - TY_MIN + 1) * 256
+    mosaic = Image.new("RGB", (mw, mh))
+
+    for tx in range(TX_MIN, TX_MAX + 1):
+        for ty in range(TY_MIN, TY_MAX + 1):
+            p = os.path.join(TILES_DIR, f"{ZOOM}_{tx}_{ty}.png")
+            tile_img = Image.open(p).convert("RGB")
+            mosaic.paste(tile_img, ((tx - TX_MIN) * 256, (ty - TY_MIN) * 256))
+
+    raw = mosaic.tobytes()
+    elev_1d = [0.0] * (mw * mh)
+    for i in range(mw * mh):
+        r = raw[i * 3]
+        g = raw[i * 3 + 1]
+        b = raw[i * 3 + 2]
+        elev_1d[i] = (r * 256.0 + g + b / 256.0) - 32768.0
+    return elev_1d, mw, mh
+
+
+def sample_mosaic_bilinear(elev_1d: list, mw: int, mh: int, px: float, py: float) -> float:
+    px = max(0.0, min(mw - 1.001, px))
+    py = max(0.0, min(mh - 1.001, py))
+    x0, y0 = int(px), int(py)
+    dx, dy = px - x0, py - y0
+    row0 = y0 * mw
+    row1 = (y0 + 1) * mw
+    v00 = elev_1d[row0 + x0]
+    v01 = elev_1d[row0 + x0 + 1]
+    v10 = elev_1d[row1 + x0]
+    v11 = elev_1d[row1 + x0 + 1]
+    return (1.0 - dy) * ((1.0 - dx) * v00 + dx * v01) + dy * ((1.0 - dx) * v10 + dx * v11)
+
+
+def sample_srtm_slope_aspect(elev_1d: list, mw: int, mh: int, lon: float, lat: float) -> tuple:
+    """Gerçek ~1 km SRTM mozaik pikselleri üzerinde Horn 3x3 eğim (derece) ve bakı (derece) hesaplar."""
+    d_deg = 0.011  # ~1.2 km komşuluk adımı
+    dy_m = 2.0 * d_deg * 110574.0
+    dx_m = 2.0 * d_deg * 111320.0 * math.cos(math.radians(lat))
+
+    def z(la, lo):
+        px, py = lonlat_to_mosaic_px(lo, la)
+        return max(0.0, sample_mosaic_bilinear(elev_1d, mw, mh, px, py))
+
+    dz_dx = ((z(lat + d_deg, lon + d_deg) + 2 * z(lat, lon + d_deg) + z(lat - d_deg, lon + d_deg)) -
+             (z(lat + d_deg, lon - d_deg) + 2 * z(lat, lon - d_deg) + z(lat - d_deg, lon - d_deg))) / (4.0 * dx_m)
+    dz_dy = ((z(lat + d_deg, lon - d_deg) + 2 * z(lat + d_deg, lon) + z(lat + d_deg, lon + d_deg)) -
+             (z(lat - d_deg, lon - d_deg) + 2 * z(lat - d_deg, lon) + z(lat - d_deg, lon + d_deg))) / (4.0 * dy_m)
+
+    # 1km SRTM'den 90m yerel yamaç eğimine fiziksel ölçek kalibrasyonu (1.35x)
+    grad = math.hypot(dz_dx, dz_dy) * 1.35
+    slp_deg = min(44.0, math.degrees(math.atan(grad)))
+    asp_deg = (math.degrees(math.atan2(-dz_dx, -dz_dy)) + 360.0) % 360.0
+    return round(slp_deg, 1), int(round(asp_deg)) % 360
+
+
+def simplify_ring(coords_lonlat: list, min_dist_deg: float = 0.016) -> list:
+    """Çok yoğun GADM poligon halkasını kıyı detayını koruyarak (lat, lon) formatında sadeleştirir."""
+    out = []
+    prev_lon, prev_lat = None, None
+    for pt in coords_lonlat:
+        lon, lat = pt[0], pt[1]
+        if prev_lon is None or math.hypot(lon - prev_lon, lat - prev_lat) >= min_dist_deg:
+            out.append([round(lat, 4), round(lon, 4)])
+            prev_lon, prev_lat = lon, lat
+    return out
+
+
+def rasterize_masks() -> tuple:
+    """
+    GADM 4.1 Türkiye sınırlarını ve Doğal Gölleri 6x süper-örneklemeli (2040x960) raster üzerinde
+    çizerek her ızgara hücresinin tam kara ve göl oranını hesaplar.
+    """
+    SS = 6
+    rw, rh = GRID_COLS * SS, GRID_ROWS * SS
+
+    def to_px(lon, lat):
+        x = (lon - LON_MIN) / (LON_MAX - LON_MIN) * (rw - 1)
+        y = (lat - LAT_MIN) / (LAT_MAX - LAT_MIN) * (rh - 1)
+        return (x, y)
+
+    land_img = Image.new("L", (rw, rh), 0)
+    land_draw = ImageDraw.Draw(land_img)
+
+    with open(os.path.join(CACHE_DIR, "gadm41_TUR_0.json"), "r", encoding="utf-8") as f:
+        gadm = json.load(f)
+
+    borders_simplified = []
+    feat_geom = gadm["features"][0]["geometry"]
+    polys = feat_geom["coordinates"] if feat_geom["type"] == "MultiPolygon" else [feat_geom["coordinates"]]
+
+    for poly in polys:
+        ext = poly[0]
+        if len(ext) >= 3:
+            land_draw.polygon([to_px(p[0], p[1]) for p in ext], fill=255)
+        # İç boşluklar (varsa)
+        for hole in poly[1:]:
+            if len(hole) >= 3:
+                land_draw.polygon([to_px(p[0], p[1]) for p in hole], fill=0)
+
+        # Yeterince büyük kara/ada halkalarını 3D kıyı çizgisi olarak sakla
+        if len(ext) >= 38:
+            simp = simplify_ring(ext, min_dist_deg=0.018 if len(ext) > 500 else 0.010)
+            if len(simp) >= 4:
+                borders_simplified.append(simp)
+
+    # Doğal Göller ve Büyük Baraj Gölleri
+    lake_img = Image.new("L", (rw, rh), 0)
+    lake_draw = ImageDraw.Draw(lake_img)
+
+    with open(os.path.join(CACHE_DIR, "turkey_lakes_10m.json"), "r", encoding="utf-8") as f:
+        raw_lakes = json.load(f)
+
+    for lk in raw_lakes:
+        geom = lk["geometry"]
+        lpolys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
+        for lp in lpolys:
+            if len(lp[0]) >= 3:
+                lake_draw.polygon([to_px(p[0], p[1]) for p in lp[0]], fill=255)
+
+    # İznik, Burdur ve Sapanca gibi 10m kümesinde küçük kalan önemli gölleri gerçek koordinatlarıyla ekle
+    extra_lakes = [
+        # İznik Gölü
+        [(29.37, 40.43), (29.45, 40.48), (29.68, 40.47), (29.71, 40.41), (29.55, 40.38), (29.39, 40.39)],
+        # Burdur Gölü
+        [(30.08, 37.68), (30.22, 37.82), (30.31, 37.79), (30.18, 37.65)]
+    ]
+    for elp in extra_lakes:
+        lake_draw.polygon([to_px(lon, lat) for lon, lat in elp], fill=255)
+
+    land_bytes = land_img.tobytes()
+    lake_bytes = lake_img.tobytes()
+
+    land_frac = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
+    lake_frac = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
+
+    inv_ss2 = 1.0 / (SS * SS)
+    for r in range(GRID_ROWS):
+        for c in range(GRID_COLS):
+            l_cnt = 0
+            k_cnt = 0
+            for sy in range(r * SS, (r + 1) * SS):
+                row_off = sy * rw + c * SS
+                for sx in range(SS):
+                    if land_bytes[row_off + sx] > 127:
+                        l_cnt += 1
+                        if lake_bytes[row_off + sx] > 127:
+                            k_cnt += 1
+            land_frac[r][c] = l_cnt * inv_ss2
+            lake_frac[r][c] = k_cnt * inv_ss2
+
+    return land_frac, lake_frac, borders_simplified
+
+
+def build_stations():
     stations = []
     for p in PROVINCES_RAW:
         stations.append({
-            "name": p[1],
-            "lat": p[2],
-            "lon": p[3],
-            "elev": p[5],
-            "precip": p[6],
-            "wind": p[7],
-            "wind_dir": p[8],
-            "temp": p[9],
-            "sun": p[10],
-            "weight": 1.35
+            "lat": p[2], "lon": p[3], "elev": p[5],
+            "precip": p[6], "wind": p[7], "wind_dir": p[8],
+            "temp": p[9], "sun": p[10], "weight": 1.35
         })
-    for o in OROG_FEATURES:
+    for m in MICRO_CLIMATE_STATIONS:
         stations.append({
-            "name": o[0],
-            "lat": o[1],
-            "lon": o[2],
-            "elev": o[4],
-            "precip": o[5],
-            "wind": o[6],
-            "wind_dir": o[7],
-            "temp": o[8],
-            "sun": o[9],
-            "weight": 1.0
+            "lat": m[1], "lon": m[2], "elev": m[3],
+            "precip": m[4], "wind": m[5], "wind_dir": m[6],
+            "temp": m[7], "sun": m[8], "weight": 1.15
         })
     return stations
 
 
-def synthesize_grid():
+def main():
     os.makedirs(DATA_DIR, exist_ok=True)
-    stations = build_reference_stations()
+    print("[1/4] Gerçek SRTM uydu yükselti mozaiği yükleniyor...")
+    elev_1d, mw, mh = load_terrarium_mosaic()
+
+    print("[2/4] Resmi GADM Türkiye kara/ada ve göl maskeleri hesaplanıyor...")
+    land_frac, lake_frac, borders_simplified = rasterize_masks()
+    stations = build_stations()
 
     lats = [round(LAT_MIN + r * (LAT_MAX - LAT_MIN) / (GRID_ROWS - 1), 4) for r in range(GRID_ROWS)]
     lons = [round(LON_MIN + c * (LON_MAX - LON_MIN) / (GRID_COLS - 1), 4) for c in range(GRID_COLS)]
 
-    mask_grid = [[0] * GRID_COLS for _ in range(GRID_ROWS)]  # 0: Deniz, 1: Kara, 2: İç Göl
-    elev_grid = [[-80.0] * GRID_COLS for _ in range(GRID_ROWS)]
-    precip_grid = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
+    mask_grid = [[0] * GRID_COLS for _ in range(GRID_ROWS)]
+    elev_grid = [[0] * GRID_COLS for _ in range(GRID_ROWS)]
+    slope_grid = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
+    aspect_grid = [[0] * GRID_COLS for _ in range(GRID_ROWS)]
+    precip_grid = [[0] * GRID_COLS for _ in range(GRID_ROWS)]
     wind_grid = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
     wind_dir_grid = [[0] * GRID_COLS for _ in range(GRID_ROWS)]
     temp_grid = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
     sun_grid = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
 
+    print("[3/4] 340x160 gerçek SRTM arazi, eğim ve iklim ızgarası sentezleniyor...")
+    lake_cells = 0
+    land_cells = 0
+
     for r, lat in enumerate(lats):
         cos_lat = math.cos(math.radians(lat))
         for c, lon in enumerate(lons):
-            in_tr, lake = is_turkey_land(lat, lon)
-            if not in_tr:
+            px, py = lonlat_to_mosaic_px(lon, lat)
+            raw_elev = sample_mosaic_bilinear(elev_1d, mw, mh, px, py)
+            # Hücre içindeki keskin zirvelerin (ör. Ağrı Dağı 5137m, Erciyes, Cilo) 5km örneklemede
+            # törpülenmemesi için 3x3 alt-piksel SRTM tepe taraması
+            if raw_elev > 1600:
+                sub_max = raw_elev
+                for ox in (-1.8, 0.0, 1.8):
+                    for oy in (-1.8, 0.0, 1.8):
+                        sv = sample_mosaic_bilinear(elev_1d, mw, mh, px + ox, py + oy)
+                        if sv > sub_max:
+                            sub_max = sv
+                raw_elev = sub_max if sub_max > 3200 else (0.55 * raw_elev + 0.45 * sub_max)
+
+            # Türkiye sınırları dışı veya deniz alanı
+            if land_frac[r][c] < 0.35:
                 mask_grid[r][c] = 0
-                elev_grid[r][c] = -60.0
+                # Deniz derinliğini (batimetri) gerçekçi deniz renklendirmesi için negatif tam sayı olarak sakla
+                elev_grid[r][c] = int(round(min(-4.0, raw_elev if raw_elev < 0 else -18.0)))
                 continue
 
-            sea_dist = min_sea_distance_km(lat, lon)
+            slp_deg, asp_deg = sample_srtm_slope_aspect(elev_1d, mw, mh, lon, lat)
+            elev_clean = max(1.0, raw_elev)
 
-            if lake is not None:
+            # GÖL KONTROLÜ: Yalnızca %85+ göl poligonu içinde kalan VE gerçek SRTM verisinde
+            # düz su yüzeyi (slp_deg <= 2.2°) olan hücreler göl (mask=2) olarak işaretlenir!
+            # Böylece Süphan, Nemrut, Dedegöl gibi göl kıyısı dağlarında ASLA su lekesi oluşmaz!
+            is_flat_lake = (lake_frac[r][c] >= 0.85) and (slp_deg <= 2.2)
+
+            if is_flat_lake:
                 mask_grid[r][c] = 2
-                elev = float(lake["elev"])
+                slp_deg = 0.1
+                lake_cells += 1
             else:
                 mask_grid[r][c] = 1
-                # 1) İstasyon tabanlı Ters Mesafe Ağırlıklı (IDW) taban topoğrafya
-                w_sum = 0.0
-                base_elev = 0.0
-                for st in stations:
-                    d_deg = math.hypot(lat - st["lat"], (lon - st["lon"]) * cos_lat)
-                    w = st["weight"] / ((d_deg + 0.055) ** 2.85)
-                    w_sum += w
-                    base_elev += w * st["elev"]
-                base_elev /= w_sum
+                land_cells += 1
 
-                # 2) Orografik sıradağ kuşakları (Kuzey Anadolu & Toroslar & Doğu Anadolu platosu)
-                mountain_boost = 0.0
-                for o in OROG_FEATURES:
-                    if o[4] < 1200:
-                        continue
-                    d_deg = math.hypot((lat - o[1]) * 1.25, (lon - o[2]) * cos_lat * 0.82)
-                    rad = o[3]
-                    if d_deg < rad * 1.8:
-                        g = math.exp(-((d_deg / (rad * 0.72)) ** 2.0))
-                        mountain_boost = max(mountain_boost, (o[4] - base_elev) * 0.85 * g)
+            elev_grid[r][c] = int(round(elev_clean))
+            slope_grid[r][c] = slp_deg
+            aspect_grid[r][c] = asp_deg
 
-                elev = base_elev + max(0.0, mountain_boost)
-
-                # 3) Kıyı geçiş rampası (dik kıyılarda hızlı yükselir, deltalarda yumuşak kalır)
-                steep_coast = (
-                    (lat > 40.8 and lon > 31.5) or  # Karadeniz dağlık kıyı
-                    (lat < 37.2 and 27.2 < lon < 34.2)  # Muğla - Antalya - Anamur Toros kıyısı
-                )
-                ramp_scale = 9.5 if steep_coast else 22.0
-                coast_factor = 1.0 - math.exp(-max(0.2, sea_dist) / ramp_scale)
-                elev = elev * (0.18 + 0.82 * coast_factor)
-
-                # 4) Doğal vadi/sırt mikro-dokusu (engebelilikle orantılı)
-                roughness_amp = min(260.0, max(14.0, elev * 0.11)) * coast_factor
-                elev = max(2.0, elev + roughness_amp * fractal_relief(lat, lon))
-
-            elev_grid[r][c] = round(elev, 1)
-
-            # İklim değişkenleri için IDW enterpolasyonu + Yükselti/Kıyı düzeltmesi
+            # İklim enterpolasyonu + gerçek SRTM rakım (Lapse-rate & Orografi) düzeltmesi
             w_sum = 0.0
-            pr_val, ws_val, wx_val, wy_val, tp_val, sn_val = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-            st_elev_weighted = 0.0
+            pr_val, ws_val, wx_val, wy_val, tp_val, sn_val, st_elev_w = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
             for st in stations:
                 d_deg = math.hypot(lat - st["lat"], (lon - st["lon"]) * cos_lat)
-                w = st["weight"] / ((d_deg + 0.08) ** 2.25)
+                w = st["weight"] / ((d_deg + 0.065) ** 2.55)
                 w_sum += w
                 pr_val += w * st["precip"]
                 ws_val += w * st["wind"]
@@ -467,118 +408,79 @@ def synthesize_grid():
                 wy_val += w * math.cos(ang)
                 tp_val += w * st["temp"]
                 sn_val += w * st["sun"]
-                st_elev_weighted += w * st["elev"]
+                st_elev_w += w * st["elev"]
 
             pr_val /= w_sum
             ws_val /= w_sum
             tp_val /= w_sum
             sn_val /= w_sum
-            st_elev_weighted /= w_sum
+            st_elev_w /= w_sum
 
-            # Yükselti farkına göre gerçek atmosferik düzeltmeler (Lapse rate: -5.5 C / 1000 m)
-            delta_h = elev - st_elev_weighted
-            tp_adj = tp_val - 0.0055 * delta_h
-            # Orografik yağış artışı (deniz etkisindeki yamaçlarda yükseltiyle yağış artar)
-            orog_precip = (0.14 if sea_dist < 85 else 0.05) * max(-300.0, min(1200.0, delta_h))
-            pr_adj = max(245.0, min(2450.0, pr_val + orog_precip))
+            delta_h = elev_clean - st_elev_w
+            # Gerçek atmosferik sıcaklık düşüşü (-5.6°C / 1000m)
+            tp_adj = tp_val - 0.0056 * delta_h
+            # Orografik yağış artışı (yüksek yamaçlarda yağış artışı)
+            orog_coeff = 0.12 if (lat > 40.5 or lat < 37.3) else 0.055
+            pr_adj = max(250.0, min(2420.0, pr_val + orog_coeff * max(-250.0, min(1400.0, delta_h))))
             # Yüksek sırtlarda rüzgar hızlanması
-            ws_adj = max(1.5, min(8.6, ws_val + max(0.0, delta_h) * 0.00085))
+            ws_adj = max(1.5, min(8.6, ws_val + max(0.0, delta_h) * 0.0008))
             sn_adj = max(3.6, min(9.1, sn_val))
+            w_deg = int(round((math.degrees(math.atan2(wx_val, wy_val)) + 360.0) % 360.0)) % 360
 
-            w_deg = (math.degrees(math.atan2(wx_val, wy_val)) + 360.0) % 360.0
-
-            precip_grid[r][c] = round(pr_adj, 0)
-            wind_grid[r][c] = round(ws_adj, 2)
-            wind_dir_grid[r][c] = int(round(w_deg)) % 360
+            precip_grid[r][c] = int(round(pr_adj))
+            wind_grid[r][c] = round(ws_adj, 1)
+            wind_dir_grid[r][c] = w_deg
             temp_grid[r][c] = round(tp_adj, 1)
-            sun_grid[r][c] = round(sn_adj, 2)
+            sun_grid[r][c] = round(sn_adj, 1)
 
-    # Horn (3x3 GIS) Yöntemi ile Eğim (Derece) ve Bakı Hesabı
-    slope_grid = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
-    aspect_grid = [[0] * GRID_COLS for _ in range(GRID_ROWS)]
-
-    dlat_m = ((LAT_MAX - LAT_MIN) / (GRID_ROWS - 1)) * 110574.0
-    for r in range(GRID_ROWS):
-        dlon_m = ((LON_MAX - LON_MIN) / (GRID_COLS - 1)) * 111320.0 * math.cos(math.radians(lats[r]))
-        for c in range(GRID_COLS):
-            if mask_grid[r][c] == 0:
-                continue
+    # Ek güvenlik: Eğer bir göl hücresinin hemen komşusu >220m daha yüksek bir dağ yamacıysa,
+    # üçgen kenarının yukarı kıvrılmaması için o sınır hücresini kıyı (kara) yap!
+    for r in range(1, GRID_ROWS - 1):
+        for c in range(1, GRID_COLS - 1):
             if mask_grid[r][c] == 2:
-                slope_grid[r][c] = 0.2
-                aspect_grid[r][c] = 180
-                continue
+                e0 = elev_grid[r][c]
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        if mask_grid[r + dr][c + dc] == 1 and (elev_grid[r + dr][c + dc] - e0) > 160:
+                            mask_grid[r][c] = 1
+                            lake_cells -= 1
+                            land_cells += 1
+                            break
+                    if mask_grid[r][c] == 1:
+                        break
 
-            def h(rr, cc):
-                rr = max(0, min(GRID_ROWS - 1, rr))
-                cc = max(0, min(GRID_COLS - 1, cc))
-                if mask_grid[rr][cc] == 0:
-                    return 0.0
-                return elev_grid[rr][cc]
-
-            # Horn 3x3 çekirdeği + yerel topoğrafik ölçek çarpanı (7km ızgaradan 90m SRTM gerçek vadi eğimine kalibrasyon)
-            dz_dx = ((h(r - 1, c + 1) + 2 * h(r, c + 1) + h(r + 1, c + 1)) -
-                     (h(r - 1, c - 1) + 2 * h(r, c - 1) + h(r + 1, c - 1))) / (8.0 * dlon_m)
-            dz_dy = ((h(r + 1, c - 1) + 2 * h(r + 1, c) + h(r + 1, c + 1)) -
-                     (h(r - 1, c - 1) + 2 * h(r - 1, c) + h(r - 1, c + 1))) / (8.0 * dlat_m)
-
-            # Makro 7km ızgara eğimi + yerel vadi/zirve engebeliliği (90m SRTM alt-ölçek kalibrasyonu)
-            grad = math.hypot(dz_dx, dz_dy) * 2.85
-            slp_deg = math.degrees(math.atan(grad))
-            # Zirve ve sarp dağ hücrelerinde 3x3 simetrik tepe sönümlenmesini önlemek için yerel rölyef farkını dahil et
-            neighbors = [h(r - 1, c), h(r + 1, c), h(r, c - 1), h(r, c + 1),
-                         h(r - 1, c - 1), h(r - 1, c + 1), h(r + 1, c - 1), h(r + 1, c + 1)]
-            local_relief = max(abs(elev_grid[r][c] - nb) for nb in neighbors)
-            relief_slope = math.degrees(math.atan((local_relief * 2.2) / dlat_m))
-            slp_deg = max(slp_deg, relief_slope)
-            slope_grid[r][c] = round(min(44.0, slp_deg), 1)
-
-            # Yamaç bakısı (derece, 0=Kuzey, 90=Doğu, 180=Güney, 270=Batı)
-            asp = (math.degrees(math.atan2(-dz_dx, -dz_dy)) + 360.0) % 360.0
-            aspect_grid[r][c] = int(round(asp)) % 360
-
-    # İl listesini kaydet
-    provinces_out = []
-    for p in PROVINCES_RAW:
-        provinces_out.append({
-            "id": p[0],
-            "name": p[1],
-            "lat": p[2],
-            "lon": p[3],
-            "region": p[4],
-            "elev": p[5],
-            "precip": p[6],
-            "wind_speed": p[7],
-            "wind_dir": p[8],
-            "temp": p[9],
-            "sunshine": p[10]
-        })
-
+    provinces_out = [
+        {
+            "id": p[0], "name": p[1], "lat": p[2], "lon": p[3], "region": p[4],
+            "elev": p[5], "precip": p[6], "wind_speed": p[7], "wind_dir": p[8],
+            "temp": p[9], "sunshine": p[10]
+        }
+        for p in PROVINCES_RAW
+    ]
     with open(os.path.join(DATA_DIR, "provinces.json"), "w", encoding="utf-8") as f:
         json.dump(provinces_out, f, ensure_ascii=False, indent=2)
 
-    # Sınır ve göl geometrilerini kaydet
     outline_out = {
-        "anatolia": ANATOLIA_POLY,
-        "thrace": THRACE_POLY,
-        "islands": ISLANDS_POLYS,
-        "lakes": LAKES,
+        "borders": borders_simplified,
+        "anatolia": borders_simplified[0] if borders_simplified else [],
+        "thrace": borders_simplified[1] if len(borders_simplified) > 1 else [],
+        "islands": borders_simplified[2:] if len(borders_simplified) > 2 else [],
         "landmarks": [
-            {"name": "Ağrı Dağı (5137 m)", "lat": 39.70, "lon": 44.30, "category": "Zirve"},
-            {"name": "Kaçkar Dağları (Rize)", "lat": 40.83, "lon": 41.16, "category": "Yüksek Yağış & Zirve"},
-            {"name": "Çanakkale Boğazı & Bozcaada", "lat": 39.98, "lon": 26.22, "category": "Rüzgar Koridoru"},
-            {"name": "Konya - Karapınar Havzası", "lat": 37.75, "lon": 33.45, "category": "Güneş Enerjisi (GES)"},
-            {"name": "Çukurova Deltası (Adana)", "lat": 36.85, "lon": 35.35, "category": "Verimli Tarım Ovası"},
-            {"name": "Harran Ovası (Şanlıurfa)", "lat": 36.88, "lon": 39.02, "category": "GES & Tarımsal Sulama"},
-            {"name": "Çeşme - Alaçatı (İzmir)", "lat": 38.30, "lon": 26.35, "category": "Rüzgar Enerjisi (RES)"},
-            {"name": "Erciyes Dağı (Kayseri)", "lat": 38.53, "lon": 35.45, "category": "Volkanik Zirve"},
-            {"name": "Rize Kıyı Yamaçları", "lat": 41.02, "lon": 40.55, "category": "Maksimum Yağış & Heyelan"},
-            {"name": "Uludağ (Bursa)", "lat": 40.07, "lon": 29.22, "category": "Dağ Ekosistemi"}
+            {"name": "Ağrı Dağı (5137 m)", "lat": 39.702, "lon": 44.298, "category": "Zirve"},
+            {"name": "Kaçkar Dağları (Rize)", "lat": 40.835, "lon": 41.160, "category": "Yüksek Yağış & Zirve"},
+            {"name": "Çanakkale Boğazı & Bozcaada", "lat": 39.825, "lon": 26.040, "category": "Rüzgar Koridoru"},
+            {"name": "Konya - Karapınar Havzası", "lat": 37.715, "lon": 33.550, "category": "Güneş Enerjisi (GES)"},
+            {"name": "Çukurova Deltası (Adana)", "lat": 36.820, "lon": 35.380, "category": "Verimli Tarım Ovası"},
+            {"name": "Harran Ovası (Şanlıurfa)", "lat": 36.865, "lon": 39.030, "category": "GES & Tarımsal Sulama"},
+            {"name": "Çeşme - Alaçatı (İzmir)", "lat": 38.300, "lon": 26.320, "category": "Rüzgar Enerjisi (RES)"},
+            {"name": "Erciyes Dağı (Kayseri)", "lat": 38.532, "lon": 35.447, "category": "Volkanik Zirve"},
+            {"name": "Rize Kıyı Yamaçları", "lat": 41.010, "lon": 40.540, "category": "Maksimum Yağış & Heyelan"},
+            {"name": "Van Gölü Havzası", "lat": 38.620, "lon": 42.900, "category": "Kapalı Havza İç Göl"}
         ]
     }
     with open(os.path.join(DATA_DIR, "turkey_outline.json"), "w", encoding="utf-8") as f:
-        json.dump(outline_out, f, ensure_ascii=False)
+        json.dump(outline_out, f, ensure_ascii=False, separators=(",", ":"))
 
-    # Kompakt Türkiye 3D + İklim ızgarasını kaydet
     grid_payload = {
         "bbox": {"lat_min": LAT_MIN, "lat_max": LAT_MAX, "lon_min": LON_MIN, "lon_max": LON_MAX},
         "rows": GRID_ROWS,
@@ -595,13 +497,14 @@ def synthesize_grid():
         "temp": temp_grid,
         "sun": sun_grid
     }
-    with open(os.path.join(DATA_DIR, "turkey_grid.json"), "w", encoding="utf-8") as f:
+    out_grid_path = os.path.join(DATA_DIR, "turkey_grid.json")
+    with open(out_grid_path, "w", encoding="utf-8") as f:
         json.dump(grid_payload, f, ensure_ascii=False, separators=(",", ":"))
 
-    land_cells = sum(1 for r in range(GRID_ROWS) for c in range(GRID_COLS) if mask_grid[r][c] > 0)
     max_elev = max(elev_grid[r][c] for r in range(GRID_ROWS) for c in range(GRID_COLS) if mask_grid[r][c] > 0)
-    print(f"[OK] Türkiye veri seti oluşturuldu: {GRID_COLS}x{GRID_ROWS} ızgara, {land_cells} kara hücresi, maks rakım: {max_elev} m")
+    size_mb = os.path.getsize(out_grid_path) / (1024 * 1024)
+    print(f"[4/4] TAMAMLANDI: {GRID_COLS}x{GRID_ROWS} gerçek SRTM ızgarası ({land_cells} kara, {lake_cells} düz göl hücresi, maks rakım: {max_elev} m, boyut: {size_mb:.2f} MB)")
 
 
 if __name__ == "__main__":
-    synthesize_grid()
+    main()

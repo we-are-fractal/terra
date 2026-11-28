@@ -30,6 +30,23 @@ OUTLINE = None
 ML_BUNDLE = None
 
 
+def load_dotenv():
+    """Proje kökündeki .env dosyasından ortam değişkenlerini (örn. GEMINI_API_KEY) yükler."""
+    env_path = os.path.join(ROOT_DIR, ".env")
+    if not os.path.exists(env_path):
+        return
+    with open(env_path, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+
+
 def load_datasets():
     global GRID_DATA, PROVINCES, OUTLINE, ML_BUNDLE
     with open(os.path.join(DATA_DIR, "turkey_grid.json"), "r", encoding="utf-8") as f:
@@ -427,16 +444,21 @@ def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: s
         else:
             prompt += "\nBu noktanın iklim/topoğrafya karakterini, en uygun yatırım/kullanım alanını ve dikkat edilmesi gereken riskleri Türkçe 3 kısa maddede özetle."
 
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={urllib.parse.quote(gemini_key.strip())}"
-            payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
-                res_json = json.loads(resp.read().decode("utf-8"))
-            text = res_json["candidates"][0]["content"]["parts"][0]["text"]
-            return {"mode": "gemini_live", "text": text}
-        except Exception as exc:
-            fallback_note = f"(Not: Gemini API bağlantısı kurulamadı [{exc.__class__.__name__}], yerleşik uzman motoru yanıtladı.)\n\n"
+        pref_model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+        candidate_models = list(dict.fromkeys([pref_model, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite"]))
+        last_exc = None
+        for mdl in candidate_models:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={urllib.parse.quote(gemini_key.strip())}"
+                payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=9.0) as resp:
+                    res_json = json.loads(resp.read().decode("utf-8"))
+                text = res_json["candidates"][0]["content"]["parts"][0]["text"]
+                return {"mode": "gemini_live", "model": mdl, "text": text}
+            except Exception as exc:
+                last_exc = exc
+        fallback_note = f"(Not: Gemini API geçici olarak yoğun [{last_exc.__class__.__name__}], yerleşik uzman motoru yanıtladı.)\n\n"
     else:
         fallback_note = ""
 
@@ -576,7 +598,7 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json(400, {"error": "Geçerli analiz verisi gerekli"})
                 return
             question = body.get("question", "")
-            gemini_key = body.get("gemini_api_key", "") or os.environ.get("GEMINI_API_KEY", "")
+            gemini_key = os.environ.get("GEMINI_API_KEY", "")
             reply = generate_expert_commentary(analysis, question=question, gemini_key=gemini_key)
             self._send_json(200, reply)
             return
@@ -587,6 +609,7 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
 def main():
     mimetypes.add_type("application/javascript", ".js")
     mimetypes.add_type("application/json", ".json")
+    load_dotenv()
     load_datasets()
 
     port = int(os.environ.get("PORT", "8080"))

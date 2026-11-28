@@ -406,41 +406,12 @@
     };
   }
 
-  async function generateExpertCommentBrowser(analysis, question = "", geminiKey = "") {
+  async function generateExpertCommentBrowser(analysis, question = "") {
     const loc = analysis.location;
     const m = analysis.metrics;
     const sc = analysis.ai_scores;
     const eng = analysis.engineering;
-    let fallbackNote = "";
-
-    if (geminiKey && geminiKey.trim()) {
-      let prompt =
-        `Sen TÜBİTAK 4006 Bilim Fuarı projesinde çalışan Coğrafi ve İklimsel Yapay Zeka Uzmanısın.\n` +
-        `Konum: ${loc.province} (${loc.region}), Koordinat: ${analysis.coordinates.lat}K, ${analysis.coordinates.lon}D, Arazi: ${loc.terrain_type}.\n` +
-        `Ölçümler: Yükselti ${m.elevation_m} m, Eğim ${m.slope_deg}° (%${m.slope_pct}, Bakı: ${m.aspect_name}), ` +
-        `Yıllık Yağış ${m.precip_mm} mm, Rüzgar ${m.wind_ms} m/s (${m.wind_dir_name}), Sıcaklık ${m.temp_c}°C, Güneşlenme ${m.sunshine_h} sa/gün.\n` +
-        `Makine Öğrenmesi (GBDT) Skorları: RES=${sc.res}/100, GES=${sc.ges}/100, Tarım=${sc.agri}/100, Heyelan/Erozyon Riski=${sc.risk}/100.\n`;
-      if (question.trim()) {
-        prompt += `\nKullanıcı Sorusu: ${question.trim()}\nLütfen bilimsel, anlaşılır ve Türkçe olarak 4-6 cümlede yanıtla.`;
-      } else {
-        prompt += `\nBu noktanın iklim/topoğrafya karakterini, en uygun yatırım/kullanım alanını ve dikkat edilmesi gereken riskleri Türkçe 3 kısa maddede özetle.`;
-      }
-
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey.trim())}`;
-        const resp = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const json = await resp.json();
-        const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) return { mode: "gemini_live", text };
-      } catch (_) {
-        fallbackNote = "(Not: Gemini API bağlantısı kurulamadı, yerleşik Hibrit Uzman AI yanıtladı.)\n\n";
-      }
-    }
+    const fallbackNote = "";
 
     const q = (question || "").toLowerCase().trim();
     if (q) {

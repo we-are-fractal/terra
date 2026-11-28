@@ -1,5 +1,10 @@
-.netlify
-.env
 __pycache__/
-*.py[cod]
+*.pyc
 .DS_Store
+.netlify
+.vercel
+.env
+.env.*
+!.env.example
+node_modules/
+cache_raw/
