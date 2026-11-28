@@ -432,6 +432,7 @@
       }
 
       this._startTime = performance.now();
+      this._lastFrameTime = this._startTime;
       this._animate = this._animate.bind(this);
       requestAnimationFrame(this._animate);
     }
@@ -616,17 +617,214 @@
       }
     }
 
+    _buildWindFlowField() {
+      const { bbox, rows, cols, mask, wind, wind_dir } = this.grid;
+      const total = rows * cols;
+      const u = new Float32Array(total);
+      const v = new Float32Array(total);
+      const dom = new Uint8Array(total);
+
+      // 1. Kara ve göl hücrelerinden (u, v) rüzgar vektörlerini doldur
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          if (mask[r][c] > 0) {
+            const ws = Math.max(0.5, wind[r][c]);
+            const flowRad = (((wind_dir[r][c] + 180) % 360) * Math.PI) / 180;
+            u[idx] = Math.sin(flowRad) * ws;
+            v[idx] = Math.cos(flowRad) * ws;
+            dom[idx] = 2; // 2 = kara/iç göl
+          }
+        }
+      }
+
+      // 2. Kıyı şeridinden denize doğru ~10 hücre yumuşak vektör yayılımı (rüzgar kıyıda aniden kesilmez)
+      const uTmp = new Float32Array(total);
+      const vTmp = new Float32Array(total);
+      const dTmp = new Uint8Array(total);
+      for (let pass = 0; pass < 10; pass++) {
+        uTmp.set(u);
+        vTmp.set(v);
+        dTmp.set(dom);
+        for (let r = 1; r < rows - 1; r++) {
+          for (let c = 1; c < cols - 1; c++) {
+            const idx = r * cols + c;
+            if (dom[idx] > 0) continue;
+            let su = 0, sv = 0, cnt = 0;
+            const n1 = idx - cols, n2 = idx + cols, n3 = idx - 1, n4 = idx + 1;
+            if (dom[n1] > 0) { su += u[n1]; sv += v[n1]; cnt++; }
+            if (dom[n2] > 0) { su += u[n2]; sv += v[n2]; cnt++; }
+            if (dom[n3] > 0) { su += u[n3]; sv += v[n3]; cnt++; }
+            if (dom[n4] > 0) { su += u[n4]; sv += v[n4]; cnt++; }
+            if (cnt > 0) {
+              uTmp[idx] = (su / cnt) * 0.96;
+              vTmp[idx] = (sv / cnt) * 0.96;
+              dTmp[idx] = 1; // 1 = kıyı deniz koridoru
+            }
+          }
+        }
+        u.set(uTmp);
+        v.set(vTmp);
+        dom.set(dTmp);
+      }
+
+      // 3. Organik, keskin kırılmasız akış çizgileri için 3 geçişli yumuşatma
+      for (let pass = 0; pass < 3; pass++) {
+        uTmp.set(u);
+        vTmp.set(v);
+        for (let r = 1; r < rows - 1; r++) {
+          for (let c = 1; c < cols - 1; c++) {
+            const idx = r * cols + c;
+            if (dom[idx] === 0) continue;
+            let su = u[idx] * 2.0, sv = v[idx] * 2.0, wSum = 2.0;
+            const nbrs = [idx - cols, idx + cols, idx - 1, idx + 1];
+            for (let k = 0; k < 4; k++) {
+              const ni = nbrs[k];
+              if (dom[ni] > 0) {
+                su += u[ni];
+                sv += v[ni];
+                wSum += 1.0;
+              }
+            }
+            uTmp[idx] = su / wSum;
+            vTmp[idx] = sv / wSum;
+          }
+        }
+        u.set(uTmp);
+        v.set(vTmp);
+      }
+
+      this.windU = u;
+      this.windV = v;
+      this.windDomain = dom;
+
+      // 4. Türkiye karası ve kıyı koridoru için ağırlıklı başlangıç havuzu
+      const spawns = [];
+      const dLat = (bbox.lat_max - bbox.lat_min) / (rows - 1);
+      const dLon = (bbox.lon_max - bbox.lon_min) / (cols - 1);
+      for (let r = 2; r < rows - 2; r += 2) {
+        for (let c = 2; c < cols - 2; c += 2) {
+          const idx = r * cols + c;
+          if (dom[idx] === 0) continue;
+          const lat = bbox.lat_min + r * dLat;
+          const lon = bbox.lon_min + c * dLon;
+          const spd = Math.hypot(u[idx], v[idx]);
+          const copies = dom[idx] === 2 ? (spd > 4.2 ? 3 : 2) : 1;
+          for (let k = 0; k < copies; k++) {
+            spawns.push(lat, lon);
+          }
+        }
+      }
+      this.windSpawnCoords = new Float32Array(spawns);
+    }
+
+    _sampleWindUV(lat, lon) {
+      const { bbox, rows, cols } = this.grid;
+      const rf = ((lat - bbox.lat_min) / (bbox.lat_max - bbox.lat_min)) * (rows - 1);
+      const cf = ((lon - bbox.lon_min) / (bbox.lon_max - bbox.lon_min)) * (cols - 1);
+      if (rf < 1 || rf >= rows - 2 || cf < 1 || cf >= cols - 2) {
+        return { u: 0, v: 0, speed: 0, inDomain: false };
+      }
+      const r0 = Math.floor(rf), c0 = Math.floor(cf);
+      const dr = rf - r0, dc = cf - c0;
+      const i00 = r0 * cols + c0;
+      const i01 = i00 + 1;
+      const i10 = i00 + cols;
+      const i11 = i10 + 1;
+
+      if (this.windDomain[i00] === 0 && this.windDomain[i11] === 0) {
+        return { u: 0, v: 0, speed: 0, inDomain: false };
+      }
+      const u =
+        (1 - dr) * ((1 - dc) * this.windU[i00] + dc * this.windU[i01]) +
+        dr * ((1 - dc) * this.windU[i10] + dc * this.windU[i11]);
+      const v =
+        (1 - dr) * ((1 - dc) * this.windV[i00] + dc * this.windV[i01]) +
+        dr * ((1 - dc) * this.windV[i10] + dc * this.windV[i11]);
+      return { u, v, speed: Math.hypot(u, v), inDomain: true };
+    }
+
+    _respawnWindParticle(p, prewarmRatio = 0) {
+      const sc = this.windSpawnCoords;
+      const pairCount = sc.length >> 1;
+      const pick = Math.floor(Math.random() * pairCount) * 2;
+      p.lat = sc[pick] + (Math.random() - 0.5) * 0.14;
+      p.lon = sc[pick + 1] + (Math.random() - 0.5) * 0.18;
+      p.smoothH = Math.max(0, this._sampleBaseElevNorm(p.lat, p.lon));
+      p.age = 0;
+      p.maxAge = 2.6 + Math.random() * 2.4;
+      p.sampleAccum = 0;
+      p.dying = false;
+      const s0 = this._sampleWindUV(p.lat, p.lon);
+      p.speed = s0.speed || 2.5;
+      p.pts = [{ lat: p.lat, lon: p.lon, h: p.smoothH }];
+
+      if (prewarmRatio > 0) {
+        const steps = Math.floor(prewarmRatio * 36);
+        for (let k = 0; k < steps; k++) {
+          this._advanceWindParticle(p, 0.045, true);
+          if (p.dying) break;
+        }
+      }
+    }
+
+    _advanceWindParticle(p, dt, isPrewarm = false) {
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        if (!isPrewarm) this._respawnWindParticle(p, 0);
+        return;
+      }
+
+      if (!p.dying) {
+        const s1 = this._sampleWindUV(p.lat, p.lon);
+        if (!s1.inDomain || s1.speed < 0.12) {
+          p.dying = true;
+        } else {
+          // RK2 Orta Nokta İntegrasyonu — dağ sıraları ve kıyı eğrilerinde pürüzsüz bükülme
+          const rate = 0.078 * (0.48 + Math.pow(s1.speed, 0.85) * 0.28);
+          const dirU1 = s1.u / s1.speed;
+          const dirV1 = s1.v / s1.speed;
+          const midLat = p.lat + dirV1 * rate * dt * 0.5;
+          const midLon = p.lon + (dirU1 * rate * dt * 0.5) / COS_CENTER;
+          const s2 = this._sampleWindUV(midLat, midLon);
+          const sp = s2.inDomain && s2.speed > 0.1 ? s2.speed : s1.speed;
+          const dirU = s2.inDomain && s2.speed > 0.1 ? s2.u / s2.speed : dirU1;
+          const dirV = s2.inDomain && s2.speed > 0.1 ? s2.v / s2.speed : dirV1;
+          const rate2 = 0.078 * (0.48 + Math.pow(sp, 0.85) * 0.28);
+
+          p.lat += dirV * rate2 * dt;
+          p.lon += (dirU * rate2 * dt) / COS_CENTER;
+          p.speed += (sp - p.speed) * 0.22;
+
+          const rawH = Math.max(0, this._sampleBaseElevNorm(p.lat, p.lon));
+          p.smoothH += (rawH - p.smoothH) * 0.28;
+
+          p.sampleAccum += dt;
+          if (p.sampleAccum >= 0.032) {
+            p.sampleAccum = 0;
+            p.pts.push({ lat: p.lat, lon: p.lon, h: p.smoothH });
+            if (p.pts.length > 20) p.pts.shift();
+          }
+        }
+      } else if (p.pts.length > 1) {
+        p.sampleAccum += dt;
+        if (p.sampleAccum >= 0.032) {
+          p.sampleAccum = 0;
+          p.pts.shift();
+        }
+      } else if (!isPrewarm) {
+        this._respawnWindParticle(p, 0);
+      }
+    }
+
     _initWindParticles() {
+      this._buildWindFlowField();
       this.particles = [];
-      const { bbox } = this.grid;
-      for (let i = 0; i < 200; i++) {
-        this.particles.push({
-          lat: bbox.lat_min + Math.random() * (bbox.lat_max - bbox.lat_min),
-          lon: bbox.lon_min + Math.random() * (bbox.lon_max - bbox.lon_min),
-          age: Math.floor(Math.random() * 90),
-          maxAge: 65 + Math.floor(Math.random() * 55),
-          trail: []
-        });
+      const totalParticles = 400;
+      for (let i = 0; i < totalParticles; i++) {
+        const p = {};
+        this._respawnWindParticle(p, Math.random() * 0.85);
+        this.particles.push(p);
       }
     }
 
@@ -857,7 +1055,7 @@
       window.addEventListener("resize", () => this.resize());
     }
 
-    _drawOverlay(timeSec) {
+    _drawOverlay(timeSec, dt) {
       const ctx = this.ctx2d;
       const w = this.overlay.width;
       const h = this.overlay.height;
@@ -870,48 +1068,117 @@
       const cw = this.cssWidth;
       const ch = this.cssHeight;
 
-      if (this.showWind) {
-        const { bbox, rows, cols, mask, wind, wind_dir } = this.grid;
-        ctx.lineWidth = 1.3;
-        for (const p of this.particles) {
-          p.age++;
-          const rf = ((p.lat - bbox.lat_min) / (bbox.lat_max - bbox.lat_min)) * (rows - 1);
-          const cf = ((p.lon - bbox.lon_min) / (bbox.lon_max - bbox.lon_min)) * (cols - 1);
-          const rn = Math.round(rf);
-          const cn = Math.round(cf);
+      if (this.showWind && this.particles && this.particles.length) {
+        const isWindFocus = this.activeLayer === "wind" || this.activeLayer === "ai_res";
+        const activeCount = isWindFocus ? this.particles.length : 175;
+        const lift = isWindFocus ? 0.034 : 0.026;
+        const basePeakAlpha = isWindFocus ? 0.74 : 0.36;
 
-          if (p.age > p.maxAge || rn < 1 || rn >= rows - 1 || cn < 1 || cn >= cols - 1 || mask[rn][cn] === 0) {
-            p.lat = bbox.lat_min + Math.random() * (bbox.lat_max - bbox.lat_min);
-            p.lon = bbox.lon_min + Math.random() * (bbox.lon_max - bbox.lon_min);
-            p.age = 0;
-            p.trail = [];
-            continue;
-          }
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
 
-          const ws = wind[rn][cn];
-          const flowRad = (((wind_dir[rn][cn] + 180) % 360) * Math.PI) / 180;
-          const step = 0.010 * (0.4 + ws * 0.16);
-          p.lat += Math.cos(flowRad) * step;
-          p.lon += (Math.sin(flowRad) * step) / COS_CENTER;
-
-          const wx = lonToX(p.lon);
-          const wz = latToZ(p.lat);
-          const wy = Math.max(0.01, this._sampleBaseElevNorm(p.lat, p.lon) * this.exag + 0.016);
-          const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
-          if (scr) {
-            p.trail.push(scr);
-            if (p.trail.length > 8) p.trail.shift();
-          }
-
-          if (p.trail.length >= 2) {
-            const alpha = Math.sin((p.age / p.maxAge) * Math.PI) * 0.42;
-            ctx.strokeStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
-            ctx.beginPath();
-            ctx.moveTo(p.trail[0].x, p.trail[0].y);
-            for (let k = 1; k < p.trail.length; k++) {
-              ctx.lineTo(p.trail[k].x, p.trail[k].y);
+        const strokeSmoothSlice = (pts, startIdx, endIdx) => {
+          if (endIdx - startIdx < 1) return;
+          ctx.beginPath();
+          ctx.moveTo(pts[startIdx].x, pts[startIdx].y);
+          if (endIdx - startIdx === 1) {
+            ctx.lineTo(pts[endIdx].x, pts[endIdx].y);
+          } else {
+            for (let k = startIdx + 1; k < endIdx; k++) {
+              const mx = (pts[k].x + pts[k + 1].x) * 0.5;
+              const my = (pts[k].y + pts[k + 1].y) * 0.5;
+              ctx.quadraticCurveTo(pts[k].x, pts[k].y, mx, my);
             }
-            ctx.stroke();
+            ctx.lineTo(pts[endIdx].x, pts[endIdx].y);
+          }
+          ctx.stroke();
+        };
+
+        for (let i = 0; i < activeCount; i++) {
+          const p = this.particles[i];
+          this._advanceWindParticle(p, dt, false);
+          if (p.pts.length < 3) continue;
+
+          // Tüm 3D dünya noktalarını kameranın güncel VP matrisiyle projekte et (döndürürken sıfır dağılma!)
+          const proj = [];
+          let valid = true;
+          for (let k = 0; k < p.pts.length; k++) {
+            const pt = p.pts[k];
+            const scr = projectToScreen(
+              lonToX(pt.lon),
+              pt.h * this.exag + lift,
+              latToZ(pt.lat),
+              this.vpMatrix,
+              cw,
+              ch
+            );
+            if (!scr) {
+              valid = false;
+              break;
+            }
+            proj.push(scr);
+          }
+          // Mevcut anlık baş noktasını da pürüzsüz ekle
+          if (valid && !p.dying) {
+            const headScr = projectToScreen(
+              lonToX(p.lon),
+              p.smoothH * this.exag + lift,
+              latToZ(p.lat),
+              this.vpMatrix,
+              cw,
+              ch
+            );
+            if (headScr) proj.push(headScr);
+          }
+          if (!valid || proj.length < 3) continue;
+
+          // Ekran dışı hızlı eleme
+          const lastPt = proj[proj.length - 1];
+          if (lastPt.x < -40 || lastPt.x > cw + 40 || lastPt.y < -40 || lastPt.y > ch + 40) continue;
+
+          // Yumuşak doğuş / sönümleme eğrisi
+          const fadeIn = Math.min(1, p.age / 0.55);
+          const fadeOut = Math.min(1, (p.maxAge - p.age) / 0.75);
+          const env = Math.max(0, Math.min(fadeIn, fadeOut));
+          if (env < 0.03) continue;
+
+          const spdNorm = Math.max(0, Math.min(1, (p.speed - 1.5) / 4.8));
+          const peakAlpha = env * basePeakAlpha * (0.72 + spdNorm * 0.35);
+
+          // Rüzgar hızına göre meteorolojik tonlama (Windy / nullschool estetiği)
+          let rCol = 232, gCol = 244, bCol = 252;
+          if (isWindFocus) {
+            if (p.speed >= 4.8) {
+              rCol = 254; gCol = 240; bCol = 152; // Güçlü rüzgar koridoru (sıcak altın-beyaz)
+            } else if (p.speed >= 3.1) {
+              rCol = 116; gCol = 238; bCol = 206; // Orta-yüksek akış (ferah nane-turkuaz)
+            } else {
+              rCol = 214; gCol = 234; bCol = 248; // Sakin esinti (ince sis beyazı)
+            }
+          }
+
+          const n = proj.length - 1;
+          const cut1 = Math.max(1, Math.floor(n * 0.42));
+          const cut2 = Math.max(cut1, Math.floor(n * 0.76));
+
+          // Kuyruk (ince & saydam) -> Gövde (orta) -> Baş (parlak ve tok)
+          ctx.lineWidth = isWindFocus ? 0.85 : 0.65;
+          ctx.strokeStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${(peakAlpha * 0.20).toFixed(3)})`;
+          strokeSmoothSlice(proj, 0, cut1);
+
+          ctx.lineWidth = isWindFocus ? 1.45 : 1.05;
+          ctx.strokeStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${(peakAlpha * 0.56).toFixed(3)})`;
+          strokeSmoothSlice(proj, Math.max(0, cut1 - 1), cut2);
+
+          ctx.lineWidth = isWindFocus ? 2.05 : 1.45;
+          ctx.strokeStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${peakAlpha.toFixed(3)})`;
+          strokeSmoothSlice(proj, Math.max(0, cut2 - 1), n);
+
+          if (isWindFocus && p.speed >= 3.6 && !p.dying) {
+            ctx.fillStyle = `rgba(255, 255, 255, ${(peakAlpha * 0.92).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(lastPt.x, lastPt.y, 1.2, 0, Math.PI * 2);
+            ctx.fill();
           }
         }
       }
@@ -1031,6 +1298,8 @@
 
     _animate(now) {
       requestAnimationFrame(this._animate);
+      const dt = Math.min(0.05, Math.max(0.004, (now - (this._lastFrameTime || now)) * 0.001));
+      this._lastFrameTime = now;
       if (this.paused || !this.gl) return;
 
       const timeSec = (now - this._startTime) * 0.001;
@@ -1094,7 +1363,7 @@
         gl.drawArrays(gl.LINE_STRIP, 0, strip.count);
       }
 
-      this._drawOverlay(timeSec);
+      this._drawOverlay(timeSec, dt);
     }
   }
 
