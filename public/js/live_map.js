@@ -221,13 +221,19 @@
           if (this.drawingMode) {
             this.drawPoints.push([e.lngLat.lng, e.lngLat.lat]);
             this._refreshDrawLayer();
-            if (this.callbacks.onDrawProgress) {
-              this.callbacks.onDrawProgress(this.drawPoints.length);
-            }
+            this._emitDrawProgress();
             return;
           }
           if (this.callbacks.onClick) {
             this.callbacks.onClick(e.lngLat.lat, e.lngLat.lng);
+          }
+        });
+
+        this.map.on("dblclick", (e) => {
+          if (!this.drawingMode) return;
+          e.preventDefault();
+          if (this.drawPoints.length >= 3 && this.callbacks.onDrawFinishRequest) {
+            this.callbacks.onDrawFinishRequest();
           }
         });
 
@@ -338,23 +344,48 @@
       });
     }
 
+    _emitDrawProgress() {
+      if (!this.callbacks.onDrawProgress) return;
+      let liveStats = null;
+      if (this.drawPoints.length >= 3 && window.SearchAndParcel) {
+        liveStats = window.SearchAndParcel.computePolygonStats([...this.drawPoints, this.drawPoints[0]]);
+      }
+      this.callbacks.onDrawProgress(this.drawPoints.length, liveStats);
+    }
+
     startDrawingParcel() {
       this.drawingMode = true;
       this.drawPoints = [];
-      if (this.map) this.map.getCanvas().style.cursor = "crosshair";
+      if (this.map) {
+        this.map.getCanvas().style.cursor = "crosshair";
+        this.map.doubleClickZoom?.disable();
+      }
       this._refreshDrawLayer();
+    }
+
+    undoLastDrawPoint() {
+      if (!this.drawingMode || !this.drawPoints.length) return;
+      this.drawPoints.pop();
+      this._refreshDrawLayer();
+      this._emitDrawProgress();
     }
 
     cancelDrawingParcel() {
       this.drawingMode = false;
       this.drawPoints = [];
-      if (this.map) this.map.getCanvas().style.cursor = "";
+      if (this.map) {
+        this.map.getCanvas().style.cursor = "";
+        this.map.doubleClickZoom?.enable();
+      }
       if (this.parcelRing) this.setParcelPolygon(this.parcelRing);
     }
 
     finishDrawingParcel() {
       this.drawingMode = false;
-      if (this.map) this.map.getCanvas().style.cursor = "";
+      if (this.map) {
+        this.map.getCanvas().style.cursor = "";
+        this.map.doubleClickZoom?.enable();
+      }
       if (this.drawPoints.length < 3) {
         if (this.parcelRing) this.setParcelPolygon(this.parcelRing);
         return null;

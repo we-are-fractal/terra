@@ -160,7 +160,8 @@ def generate_monthly_climate(precip_annual: float, temp_annual: float, region: s
     return {
         "months": ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"],
         "precip_mm": monthly_rain,
-        "temp_c": monthly_temp
+        "temp_c": monthly_temp,
+        "source": "regional_model"
     }
 
 
@@ -235,11 +236,18 @@ def fetch_live_open_meteo(lat: float, lon: float) -> dict:
         arch_json = json.loads(resp2.read().decode("utf-8"))
 
     daily = arch_json.get("daily", {})
-    pr_list = [x for x in daily.get("precipitation_sum", []) if x is not None]
-    tp_list = [x for x in daily.get("temperature_2m_mean", []) if x is not None]
-    ws_list = [x for x in daily.get("wind_speed_10m_mean", []) if x is not None]
-    wd_list = [x for x in daily.get("wind_direction_10m_dominant", []) if x is not None]
-    sn_list = [x for x in daily.get("sunshine_duration", []) if x is not None]
+    times = daily.get("time", [])
+    pr_raw = daily.get("precipitation_sum", [])
+    tp_raw = daily.get("temperature_2m_mean", [])
+    ws_raw_list = daily.get("wind_speed_10m_mean", [])
+    wd_raw_list = daily.get("wind_direction_10m_dominant", [])
+    sn_raw_list = daily.get("sunshine_duration", [])
+
+    pr_list = [x for x in pr_raw if x is not None]
+    tp_list = [x for x in tp_raw if x is not None]
+    ws_list = [x for x in ws_raw_list if x is not None]
+    wd_list = [x for x in wd_raw_list if x is not None]
+    sn_list = [x for x in sn_raw_list if x is not None]
 
     if not pr_list or not ws_list:
         raise ValueError("Eksik ERA5 iklim verisi")
@@ -257,6 +265,32 @@ def fetch_live_open_meteo(lat: float, lon: float) -> dict:
     sy = sum(math.cos(math.radians(d)) for d in wd_list) if wd_list else 1.0
     w_deg = int(round((math.degrees(math.atan2(sx, sy)) + 360.0) % 360.0)) % 360
 
+    # Gerçek 12 aylık ERA5 yağış & sıcaklık ortalamaları
+    m_pr_sum = [0.0] * 12
+    m_pr_yrs = [set() for _ in range(12)]
+    m_tp_sum = [0.0] * 12
+    m_tp_cnt = [0] * 12
+    for idx_d, ds in enumerate(times):
+        if len(ds) < 7:
+            continue
+        mo_i = int(ds[5:7]) - 1
+        yr_s = ds[:4]
+        if idx_d < len(pr_raw) and pr_raw[idx_d] is not None:
+            m_pr_sum[mo_i] += pr_raw[idx_d]
+            m_pr_yrs[mo_i].add(yr_s)
+        if idx_d < len(tp_raw) and tp_raw[idx_d] is not None:
+            m_tp_sum[mo_i] += tp_raw[idx_d]
+            m_tp_cnt[mo_i] += 1
+
+    monthly_live = None
+    if all(len(s) > 0 for s in m_pr_yrs) and all(c > 0 for c in m_tp_cnt):
+        monthly_live = {
+            "months": ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"],
+            "precip_mm": [round(m_pr_sum[i] / len(m_pr_yrs[i]), 1) for i in range(12)],
+            "temp_c": [round(m_tp_sum[i] / m_tp_cnt[i], 1) for i in range(12)],
+            "source": "era5_live"
+        }
+
     return {
         "elev_m": round(max(0.0, z_c), 0),
         "slope_deg": slope_deg,
@@ -265,7 +299,8 @@ def fetch_live_open_meteo(lat: float, lon: float) -> dict:
         "temp_c": temp_ann,
         "wind_ms": wind_ms,
         "wind_dir_deg": w_deg,
-        "sun_h": sun_h
+        "sun_h": sun_h,
+        "monthly_live": monthly_live
     }
 
 
@@ -317,6 +352,7 @@ def analyze_coordinate(lat: float, lon: float, prefer_online: bool = False) -> d
     sun_h = round(bilinear_sample(GRID_DATA["sun"], r_f, c_f, rows, cols), 2)
 
     data_source = "offline_grid"
+    monthly_live = None
     if prefer_online and mask_val == 1:
         try:
             live = fetch_live_open_meteo(lat, lon)
@@ -329,6 +365,7 @@ def analyze_coordinate(lat: float, lon: float, prefer_online: bool = False) -> d
             temp_c = live["temp_c"]
             if live.get("sun_h") is not None:
                 sun_h = live["sun_h"]
+            monthly_live = live.get("monthly_live")
             data_source = "online_live"
         except Exception:
             data_source = "offline_fallback"
@@ -340,7 +377,7 @@ def analyze_coordinate(lat: float, lon: float, prefer_online: bool = False) -> d
 
     # Eğitilmiş GBDT Makine Öğrenmesi Çıkarımı
     x_vec = [elev_m, slope_deg, precip_mm, wind_ms, temp_c, sun_h, south_asp, lat]
-    baseline_tr = [1132.0, 11.4, 595.0, 3.3, 13.1, 6.9, 0.0, 39.0]  # Türkiye ortalaması referans vektörü
+    baseline_tr = [1132.0, 11.4, 574.0, 3.3, 13.1, 6.9, 0.0, 39.0]  # Türkiye ortalaması referans vektörü
 
     models = ML_BUNDLE["models"]
     scores = {k: predict_gbdt(models[k], x_vec) for k in ("res", "ges", "agri", "risk")}
@@ -369,7 +406,7 @@ def analyze_coordinate(lat: float, lon: float, prefer_online: bool = False) -> d
         terrain_type = "Dik Dağlık / Vadi Yamacı"
 
     crops = recommend_crops(elev_m, slope_deg, precip_mm, temp_c, nearest_prov["region"])
-    monthly = generate_monthly_climate(precip_mm, temp_c, nearest_prov["region"], elev_m)
+    monthly = monthly_live or generate_monthly_climate(precip_mm, temp_c, nearest_prov["region"], elev_m)
 
     return {
         "in_turkey": True,
@@ -420,32 +457,64 @@ def analyze_coordinate(lat: float, lon: float, prefer_online: bool = False) -> d
     }
 
 
-def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: str = "") -> dict:
+def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: str = "", extra: dict = None) -> dict:
     """
     Hibrit AI Yorum Motoru:
-    - Eğer Gemini API anahtarı girilmişse Google Gemini üzerinden canlı uzman analizi üretir.
+    - Eğer Gemini API anahtarı girilmişse Google Gemini üzerinden tam bağlamlı canlı uzman analizi üretir.
     - Anahtar yoksa veya çevrimdışıysa yerleşik Bilimsel Karar Destek Uzman Motoru ile detaylı rapor üretir.
     """
+    extra = extra or {}
     loc = analysis["location"]
     m = analysis["metrics"]
     sc = analysis["ai_scores"]
     eng = analysis["engineering"]
+    parcel = extra.get("parcel") if isinstance(extra.get("parcel"), dict) else None
+    address = str(extra.get("address") or "")[:180]
+    compare = extra.get("compare") if isinstance(extra.get("compare"), dict) and extra["compare"].get("in_turkey") else None
+    history = extra.get("history") if isinstance(extra.get("history"), list) else []
 
     if gemini_key.strip():
-        prompt = (
-            f"Sen TÜBİTAK 4006 Bilim Fuarı projesinde çalışan Coğrafi ve İklimsel Yapay Zeka Uzmanısın.\n"
-            f"Konum: {loc['province']} ({loc['region']}), Koordinat: {analysis['coordinates']['lat']}K, {analysis['coordinates']['lon']}D, Arazi: {loc['terrain_type']}.\n"
-            f"Ölçümler: Yükselti {m['elevation_m']} m, Eğim {m['slope_deg']}° (%{m['slope_pct']}, Bakı: {m['aspect_name']}), "
-            f"Yıllık Yağış {m['precip_mm']} mm, Rüzgar {m['wind_ms']} m/s ({m['wind_dir_name']}), Sıcaklık {m['temp_c']}°C, Güneşlenme {m['sunshine_h']} sa/gün.\n"
-            f"Makine Öğrenmesi (GBDT) Skorları: RES={sc['res']}/100, GES={sc['ges']}/100, Tarım={sc['agri']}/100, Heyelan/Erozyon Riski={sc['risk']}/100.\n"
-        )
+        addr_part = f" · Adres: {address}" if address else ""
+        lines = [
+            "Sen TÜBİTAK 4006 Bilim Fuarı projesinde çalışan Coğrafi ve İklimsel Yapay Zeka Uzmanısın.",
+            f"Konum: {loc['province']} ({loc['region']}){addr_part}, Koordinat: {analysis['coordinates']['lat']}K, {analysis['coordinates']['lon']}D, Arazi: {loc['terrain_type']}.",
+            f"Ölçümler: Yükselti {m['elevation_m']} m, Eğim {m['slope_deg']}° (%{m['slope_pct']}, Bakı: {m['aspect_name']}), Yıllık Yağış {m['precip_mm']} mm, Rüzgar {m['wind_ms']} m/s ({m['wind_dir_name']}), Sıcaklık {m['temp_c']}°C, Güneşlenme {m['sunshine_h']} sa/gün.",
+            f"Makine Öğrenmesi (GBDT) Skorları: RES={sc['res']}/100, GES={sc['ges']}/100, Tarım={sc['agri']}/100, Heyelan/Erozyon Riski={sc['risk']}/100."
+        ]
+        if isinstance(analysis.get("xai"), dict):
+            xai_parts = []
+            for k, lbl in (("ges", "GES"), ("res", "RES"), ("risk", "Risk")):
+                items = analysis["xai"].get(k) or []
+                if items:
+                    txt_i = ", ".join(f"{it['label']} {'+' if it['impact'] >= 0 else ''}{it['impact']}" for it in items[:2])
+                    xai_parts.append(f"{lbl}[{txt_i}]")
+            if xai_parts:
+                lines.append("XAI Başlıca Etkenler: " + " | ".join(xai_parts))
+        if parcel:
+            lines.append(
+                f"Parsel & 2035 Timestral-5M Özeti: Alan {parcel.get('area_donum')} dönüm, GES {parcel.get('ges_kwp')} kWp (~{parcel.get('ges_mwh_yr')} MWh/yıl, {parcel.get('households_eq')} hane, {parcel.get('co2_saved_tons')} ton CO2/yıl), "
+                f"Yağmur suyu hasadı {parcel.get('rainwater_tons')} ton/yıl, 2035 medyan sıcaklık {parcel.get('temp_2035')}°C, 2035 yağış {parcel.get('precip_2035')} mm."
+            )
+        if compare:
+            cl, cm, csc = compare["location"], compare["metrics"], compare["ai_scores"]
+            lines.append(
+                f"Kıyaslanan 2. Nokta: {cl['province']} ({cl['region']}, {cm['elevation_m']} m, eğim {cm['slope_deg']}°, yağış {cm['precip_mm']} mm, rüzgar {cm['wind_ms']} m/s) · GES={csc['ges']}, RES={csc['res']}, Tarım={csc['agri']}, Risk={csc['risk']}."
+            )
+        if history:
+            recent = "\n".join(
+                f"{'Kullanıcı' if h.get('role') == 'user' else 'Uzman'}: {str(h.get('text', ''))[:220]}"
+                for h in history[-4:]
+            )
+            lines.append(f"Önceki Sohbet Bağlamı:\n{recent}")
+
         if question.strip():
-            prompt += f"\nKullanıcı Sorusu: {question.strip()}\nLütfen bilimsel, anlaşılır ve Türkçe olarak 4-6 cümlede yanıtla."
+            lines.append(f"\nKullanıcı Sorusu: {question.strip()}\nLütfen verilen gerçek ölçümlere, parsel ve 2035 verilerine dayanarak bilimsel, somut ve Türkçe 4-6 cümlede yanıtla.")
         else:
-            prompt += "\nBu noktanın iklim/topoğrafya karakterini, en uygun yatırım/kullanım alanını ve dikkat edilmesi gereken riskleri Türkçe 3 kısa maddede özetle."
+            lines.append("\nBu noktanın iklim/topoğrafya karakterini, en uygun yatırım/kullanım alanını (varsa 2035 etkisini) ve dikkat edilmesi gereken riskleri Türkçe 3 kısa maddede (• ile başlayarak) özetle.")
+        prompt = "\n".join(lines)
 
         pref_model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-        candidate_models = list(dict.fromkeys([pref_model, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite"]))
+        candidate_models = list(dict.fromkeys([pref_model, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]))
         last_exc = None
         for mdl in candidate_models:
             try:
@@ -470,6 +539,30 @@ def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: s
 
     q_lower = question.lower().strip()
     if q_lower:
+        if compare and any(w in q_lower for w in ["kıyas", "karşılaş", "hangisi", "fark", "iki"]):
+            cl, csc = compare["location"], compare["ai_scores"]
+            ges_w = f"{loc['province']} ({sc['ges']})" if sc["ges"] >= csc["ges"] else f"{cl['province']} ({csc['ges']})"
+            res_w = f"{loc['province']} ({sc['res']})" if sc["res"] >= csc["res"] else f"{cl['province']} ({csc['res']})"
+            agr_w = f"{loc['province']} ({sc['agri']})" if sc["agri"] >= csc["agri"] else f"{cl['province']} ({csc['agri']})"
+            saf_w = f"{loc['province']} ({sc['risk']})" if sc["risk"] <= csc["risk"] else f"{cl['province']} ({csc['risk']})"
+            txt = (
+                f"{fallback_note}**Konum Kıyaslama Özeti ({loc['province']} vs {cl['province']}):**\n"
+                f"• **Güneş Enerjisi (GES):** **{ges_w}** öne çıkıyor ({loc['province']}: {sc['ges']}/100 · {cl['province']}: {csc['ges']}/100).\n"
+                f"• **Rüzgar (RES) & Tarım:** RES tarafında **{res_w}**, tarımsal uygunlukta **{agr_w}** daha avantajlı.\n"
+                f"• **Afet Güvenliği:** Daha düşük heyelan/erozyon riskiyle **{saf_w}** daha güvenli zemine sahiptir."
+            )
+            return {"mode": "hybrid_expert", "text": txt}
+
+        if parcel and any(w in q_lower for w in ["2035", "gelecek", "kuraklık", "iklim değiş", "timestral", "projeksiyon"]):
+            t_rng = parcel.get("temp_2035_range")
+            rng_txt = f" (P10–P90: {t_rng[0]}°C – {t_rng[1]}°C)" if isinstance(t_rng, list) and len(t_rng) == 2 else ""
+            txt = (
+                f"{fallback_note}**2035 İklim Projeksiyonu ({loc['province']}):** Mistral AI **Timestral-5M** modeline göre 2035 medyan sıcaklığı **{parcel.get('temp_2035')}°C**{rng_txt}, "
+                f"yıllık medyan yağış **{parcel.get('precip_2035')} mm** ve yeşil örtü indeksi **{parcel.get('veg_current')} → {parcel.get('veg_2035')}** yönünde öngörülmektedir. "
+                f"Bu parselde yılda ~**{parcel.get('rainwater_tons')} ton** yağmur suyu hasadı ve damla sulama planlaması uzun vadeli kuraklık dayanımını güçlendirir."
+            )
+            return {"mode": "hybrid_expert", "text": txt}
+
         if any(w in q_lower for w in ["rüzgar", "res", "türbin"]):
             verdict = "yüksek verimli ticari RES yatırımı için uygundur" if sc["res"] >= 65 else (
                 "orta ölçekli/hibrit rüzgar türbinleri için değerlendirilebilir" if sc["res"] >= 42 else "düşük rüzgar hızı veya topoğrafik kısıtlar nedeniyle büyük RES için önerilmez"
@@ -482,21 +575,29 @@ def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: s
             )
             return {"mode": "hybrid_expert", "text": txt}
 
-        if any(w in q_lower for w in ["güneş", "ges", "panel", "solar"]):
+        if any(w in q_lower for w in ["güneş", "ges", "panel", "solar", "kapasite", "karbon"]):
+            parcel_note = (
+                f" Seçili **{parcel.get('area_donum')} dönüm** parselde yaklaşık **{parcel.get('ges_kwp')} kWp** kurulu güç (~**{parcel.get('ges_mwh_yr')} MWh/yıl**, **{parcel.get('households_eq')} hane** eşdeğeri ve yılda **{parcel.get('co2_saved_tons')} ton CO₂** tasarrufu) öngörülür."
+                if parcel else ""
+            )
             txt = (
                 f"{fallback_note}**Güneş Enerjisi (GES) Analizi ({loc['province']}):** Günlük ortalama **{m['sunshine_h']} saat** güneşlenme ve yıllık **{m['precip_mm']} mm** yağış rejimiyle "
                 f"GES uygunluk skoru **{sc['ges']}/100** olarak hesaplanmıştır. Paneller **{eng['optimal_pv_tilt_deg']}°** sabit güney eğimle yerleştirildiğinde "
                 f"yıllık tahmini **{eng['est_pv_kwh_kwp']} kWh/kWp** elektrik üretimi beklenir. Yamaç bakısının **{m['aspect_name']}** ve eğimin **{m['slope_deg']}°** olması "
-                f"{'panel yerleşimi için idealdir.' if m['slope_deg'] < 10 else 'tesviye ve kazık çakma maliyeti doğurabilir.'}"
+                f"{'panel yerleşimi için idealdir.' if m['slope_deg'] < 10 else 'tesviye ve kazık çakma maliyeti doğurabilir.'}{parcel_note}"
             )
             return {"mode": "hybrid_expert", "text": txt}
 
-        if any(w in q_lower for w in ["tarım", "ürün", "ekim", "bitki", "toprak", "ağaç"]):
+        if any(w in q_lower for w in ["tarım", "ürün", "ekim", "bitki", "toprak", "ağaç", "su"]):
             crops_str = ", ".join(eng["recommended_crops"])
+            rain_note = (
+                f" **{parcel.get('area_donum')} dönüm** alanda yıllık ~**{parcel.get('rainwater_tons')} ton** yağmur suyu hasadı (su dengesi %{parcel.get('water_balance_pct')}) mümkündür."
+                if parcel else ""
+            )
             txt = (
                 f"{fallback_note}**Tarımsal Uygunluk Analizi ({loc['province']}):** **{m['elevation_m']} m** rakım, **{m['temp_c']}°C** ortalama sıcaklık ve **{m['precip_mm']} mm** yağış "
                 f"koşullarında tarımsal uygunluk skoru **{sc['agri']}/100** olarak tahmin edilmiştir. Bu mikro-iklim için önerilen başlıca ürünler: **{crops_str}**. "
-                f"{'Eğim yüksek olduğu için eğime dik sürüm veya teraslama şarttır.' if m['slope_deg'] >= 10 else 'Düşük eğim makineli tarım ve damla sulama için elverişlidir.'}"
+                f"{'Eğim yüksek olduğu için eğime dik sürüm veya teraslama şarttır.' if m['slope_deg'] >= 10 else 'Düşük eğim makineli tarım ve damla sulama için elverişlidir.'}{rain_note}"
             )
             return {"mode": "hybrid_expert", "text": txt}
 
@@ -515,10 +616,14 @@ def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: s
         if sc["risk"] >= 58 else
         f"Heyelan ve şiddetli erozyon riski **{sc['risk']}/100** ile kontrol edilebilir düzeydedir."
     )
+    proj_note = (
+        f" Timestral-5M 2035 medyanı **{parcel.get('temp_2035')}°C** ve **{parcel.get('precip_2035')} mm** düzeyindedir."
+        if parcel and parcel.get("temp_2035") is not None else ""
+    )
     summary = (
         f"{fallback_note}• **Topoğrafik ve İklimsel Karakter:** {loc['province']} ({loc['region']}) sınırlarındaki bu nokta **{m['elevation_m']} m** rakımda, "
         f"**{loc['terrain_type']}** karakterindedir. Türkiye ortalamasına (1132 m, 574 mm) kıyasla "
-        f"**{'daha yüksek' if m['elevation_m'] > 1132 else 'daha alçak'}** rakımlı ve **{'daha yağışlı' if m['precip_mm'] > 574 else 'daha kurak/az yağışlı'}** ({m['precip_mm']} mm/yıl) bir yapı gösterir.\n"
+        f"**{'daha yüksek' if m['elevation_m'] > 1132 else 'daha alçak'}** rakımlı ve **{'daha yağışlı' if m['precip_mm'] > 574 else 'daha kurak/az yağışlı'}** ({m['precip_mm']} mm/yıl) bir yapı gösterir.{proj_note}\n"
         f"• **Yapay Zeka Yatırım & Üretim Önerisi:** GBDT modellerimize göre sahanın en güçlü potansiyeli **{best_sector[0]} ({best_sector[1]}/100)** alanındadır. "
         f"GES kurulumunda **{eng['optimal_pv_tilt_deg']}°** panel açısıyla ~**{eng['est_pv_kwh_kwp']} kWh/kWp**, tarımda ise **{', '.join(eng['recommended_crops'][:3])}** öne çıkmaktadır.\n"
         f"• **Mühendislik ve Afet Riski Notu:** {risk_note}"
@@ -559,6 +664,7 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
                 "algorithm": ML_BUNDLE["algorithm"],
                 "dataset_size": ML_BUNDLE["dataset_size"],
                 "feature_labels_tr": ML_BUNDLE["feature_labels_tr"],
+                "benchmark_validation": ML_BUNDLE.get("benchmark_validation", []),
                 "models": {
                     k: {
                         "title": v["title"],
@@ -597,9 +703,18 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
             if not analysis or not analysis.get("in_turkey"):
                 self._send_json(400, {"error": "Geçerli analiz verisi gerekli"})
                 return
-            question = body.get("question", "")
+            question = str(body.get("question", "") or "").strip()
+            if len(question) > 400:
+                self._send_json(400, {"error": "Soru en fazla 400 karakter olabilir."})
+                return
+            extra = {
+                "parcel": body.get("parcel"),
+                "address": body.get("address"),
+                "compare": body.get("compare"),
+                "history": body.get("history")
+            }
             gemini_key = os.environ.get("GEMINI_API_KEY", "")
-            reply = generate_expert_commentary(analysis, question=question, gemini_key=gemini_key)
+            reply = generate_expert_commentary(analysis, question=question, gemini_key=gemini_key, extra=extra)
             self._send_json(200, reply)
             return
 

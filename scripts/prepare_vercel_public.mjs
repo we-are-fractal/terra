@@ -6,7 +6,7 @@ const ASSETS = [
   ["data/turkey_grid.json", "a3486a6e7cf290bcbf203fc0b9efc69849d1a91400e008ae9d33f24a1fe3f33a"],
   ["data/timestral_5m_q8.bin", "892a9b6996e1ea7d3b343cacd1c30231163f738280ed6ddb5a2ff1b9d7c89535"],
   ["data/timestral_5m_meta.json", "a48f050d8218dbdd1bd4dfe123bddfb5950dc16da0d10fda36a51761341562ff"],
-  ["data/ml_models.json", "b41c04e832c9847a555b2a16004c41edae20350787f8a64d14b4ffdba27b0934"],
+  ["data/ml_models.json", "6dd23fa8bce2e4da64a82008c1b83843473ea5d02f10b2d7876441e5127ceb9e"],
   ["data/provinces.json", "7d71055c1baff5a9ddb1c226c12da7621e14aed166c19aa36266115cf3f3baf6"],
   ["data/turkey_outline.json", "24546ab6f850de48b9e383f822c2cf9f4f30f478278fbb9a34456f7c0009ad2c"],
   ["img/og-preview.png", "e040484d9e0298b131ea5f8ef940996a7df01b0103416dddb3702894641b95c8"],

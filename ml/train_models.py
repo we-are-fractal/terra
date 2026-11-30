@@ -124,20 +124,6 @@ def build_regression_tree(X: list, residuals: list, indices: list, depth: int, m
 
     for f_idx in col_indices:
         sorted_idx = sorted(indices, key=lambda idx: X[idx][f_idx])
-        left_sum = 0.0
-        # Hızlı kuantum aday bölme noktaları (32 dilim)
-        step = max(1, (n - 2 * min_samples_leaf) // 32)
-        for pos in range(min_samples_leaf - 1, n - min_samples_leaf):
-            left_sum += residuals[sorted_idx[pos]]
-            if (pos - (min_samples_leaf - 1)) % step != 0:
-                continue
-            v_curr = X[sorted_idx[pos]][f_idx]
-            v_next = X[sorted_idx[pos + 1]][f_idx]
-            if v_curr == v_next:
-                continue
-            # İlk turda kümülatif toplamı tam hesaplamak için:
-            pass
-
         # Tam kümülatif tarama (hızlı O(N))
         left_sum = sum(residuals[sorted_idx[k]] for k in range(min_samples_leaf - 1))
         for pos in range(min_samples_leaf - 1, n - min_samples_leaf):
@@ -252,6 +238,129 @@ def cross_validate_gbdt(X: list, y: list, k_folds: int = 5) -> dict:
     }
 
 
+def spatial_cross_validate_gbdt(X: list, y: list, lons: list, n_blocks: int = 5) -> dict:
+    """
+    Mekansal Blok Çapraz Doğrulama (Spatial Block CV):
+    Türkiye'yi boylam şeritlerine (5 coğrafi bölge bloku) ayırarak komşu pikseller arası
+    mekansal otokorelasyon sızıntısı olmadan genelleme başarımını ölçer.
+    """
+    n = len(X)
+    sorted_lons = sorted(lons)
+    cuts = [sorted_lons[int(n * i / n_blocks)] for i in range(1, n_blocks)]
+
+    def block_of(lon_val: float) -> int:
+        for b_idx, c in enumerate(cuts):
+            if lon_val < c:
+                return b_idx
+        return n_blocks - 1
+
+    blocks = [block_of(lv) for lv in lons]
+    oof_preds = [0.0] * n
+    for b in range(n_blocks):
+        val_set = {i for i in range(n) if blocks[i] == b}
+        X_tr = [X[i] for i in range(n) if i not in val_set]
+        y_tr = [y[i] for i in range(n) if i not in val_set]
+        model = train_gbdt(X_tr, y_tr, n_estimators=32, lr=0.15, max_depth=4, min_samples_leaf=10, seed=300 + b)
+        for i in val_set:
+            oof_preds[i] = predict_gbdt(model, X[i])
+
+    y_mean = sum(y) / n
+    ss_tot = sum((y[i] - y_mean) ** 2 for i in range(n))
+    ss_res = sum((y[i] - oof_preds[i]) ** 2 for i in range(n))
+    mae = sum(abs(y[i] - oof_preds[i]) for i in range(n)) / n
+    rmse = math.sqrt(ss_res / n)
+    r2 = 1.0 - (ss_res / (ss_tot + 1e-9))
+    return {
+        "spatial_r2": round(r2, 4),
+        "spatial_rmse": round(rmse, 2),
+        "spatial_mae": round(mae, 2),
+        "spatial_blocks": n_blocks
+    }
+
+
+def evaluate_benchmark_sites(grid: dict, trained_models: dict) -> list:
+    """
+    Türkiye'deki bilinen gerçek tesis ve coğrafi referans sahalarında model çıktılarının
+    fiziksel/literatür beklentileriyle tutarlılığını doğrular.
+    """
+    benchmarks = [
+        {
+            "name": "Konya Karapınar (Avrupa'nın en büyük GES sahası)",
+            "lat": 37.71, "lon": 33.55,
+            "target_model": "ges", "target_label": "GES Skoru",
+            "expected": ">= 80", "op": ">=", "threshold": 80.0
+        },
+        {
+            "name": "Çanakkale Bozcaada / Gelibolu (RES koridoru)",
+            "lat": 39.83, "lon": 26.05,
+            "target_model": "res", "target_label": "RES Skoru",
+            "expected": ">= 68", "op": ">=", "threshold": 68.0
+        },
+        {
+            "name": "Rize Çamlıhemşin / Kaçkar (Yüksek heyelan kuşağı)",
+            "lat": 41.00, "lon": 41.05,
+            "target_model": "risk", "target_label": "Afet Riski",
+            "expected": ">= 65", "op": ">=", "threshold": 65.0
+        },
+        {
+            "name": "Adana Çukurova Ovası (1. sınıf tarım havzası)",
+            "lat": 36.98, "lon": 35.33,
+            "target_model": "agri", "target_label": "Tarım Skoru",
+            "expected": ">= 80", "op": ">=", "threshold": 80.0
+        },
+        {
+            "name": "Ağrı Dağı Yüksek Alpin Kuşağı (Tarıma elverişsiz)",
+            "lat": 39.70, "lon": 44.30,
+            "target_model": "agri", "target_label": "Tarım Skoru",
+            "expected": "<= 25", "op": "<=", "threshold": 25.0
+        }
+    ]
+
+    bbox = grid["bbox"]
+    rows, cols = grid["rows"], grid["cols"]
+    results = []
+    for bm in benchmarks:
+        rf = clamp((bm["lat"] - bbox["lat_min"]) / (bbox["lat_max"] - bbox["lat_min"]) * (rows - 1), 0, rows - 1)
+        cf = clamp((bm["lon"] - bbox["lon_min"]) / (bbox["lon_max"] - bbox["lon_min"]) * (cols - 1), 0, cols - 1)
+        rn, cn = int(round(rf)), int(round(cf))
+        if grid["mask"][rn][cn] == 0:
+            best_d, best_rc = 999, (rn, cn)
+            for dr in range(-4, 5):
+                for dc in range(-4, 5):
+                    rr, cc = rn + dr, cn + dc
+                    if 0 <= rr < rows and 0 <= cc < cols and grid["mask"][rr][cc] > 0:
+                        d = dr * dr + dc * dc
+                        if d < best_d:
+                            best_d, best_rc = d, (rr, cc)
+            rn, cn = best_rc
+
+        aspect_deg = grid["aspect"][rn][cn]
+        south_asp = round(-math.cos(math.radians(aspect_deg)), 3)
+        x = [
+            grid["elev"][rn][cn],
+            grid["slope"][rn][cn],
+            grid["precip"][rn][cn],
+            grid["wind"][rn][cn],
+            grid["temp"][rn][cn],
+            grid["sun"][rn][cn],
+            south_asp,
+            grid["lats"][rn]
+        ]
+        pred = round(predict_gbdt(trained_models[bm["target_model"]], x), 1)
+        passed = pred >= bm["threshold"] if bm["op"] == ">=" else pred <= bm["threshold"]
+        results.append({
+            "name": bm["name"],
+            "lat": bm["lat"],
+            "lon": bm["lon"],
+            "model": bm["target_model"],
+            "metric": bm["target_label"],
+            "predicted": pred,
+            "expected": bm["expected"],
+            "passed": passed
+        })
+    return results
+
+
 def main():
     grid_path = os.path.join(DATA_DIR, "turkey_grid.json")
     with open(grid_path, "r", encoding="utf-8") as f:
@@ -274,18 +383,23 @@ def main():
             aspect_deg = grid["aspect"][r][c]
             south_asp = round(-math.cos(math.radians(aspect_deg)), 3)  # 180° (Güney) -> +1.0, 0° (Kuzey) -> -1.0
             lat = grid["lats"][r]
-            land_samples.append([elev, slope, precip, wind, temp, sun, south_asp, lat])
+            lon = grid["lons"][c]
+            land_samples.append(([elev, slope, precip, wind, temp, sun, south_asp, lat], lon))
 
     # Eğitim için 2200 örneklem seç (tüm Türkiye hücrelerinden dengeli + uç topoğrafya varyasyonları)
     rng.shuffle(land_samples)
-    X_data = land_samples[:min(2200, len(land_samples))]
+    selected = land_samples[:min(2200, len(land_samples))]
+    X_data = [item[0] for item in selected]
+    X_lons = [item[1] for item in selected]
 
     # Ekstrem vadi/yamaç durumlarını da temsil etmek için sentetik mikro-topoğrafya örnekleri ekle
     while len(X_data) < 2400:
-        base_x = list(rng.choice(land_samples))
+        base_pair = rng.choice(land_samples)
+        base_x = list(base_pair[0])
         base_x[1] = round(clamp(base_x[1] * rng.uniform(0.3, 1.9), 0.2, 42.0), 1)  # Farklı yerel eğimler
         base_x[6] = round(rng.uniform(-1.0, 1.0), 3)  # Farklı bakılar
         X_data.append(base_x)
+        X_lons.append(base_pair[1])
 
     targets = {"res": [], "ges": [], "agri": [], "risk": []}
     for x in X_data:
@@ -305,12 +419,17 @@ def main():
         "feature_names": FEATURE_NAMES,
         "feature_labels_tr": FEATURE_LABELS_TR,
         "dataset_size": len(X_data),
-        "models": {}
+        "models": {},
+        "benchmark_validation": []
     }
 
+    trained_models = {}
     for key, title, desc in model_specs:
         cv_metrics = cross_validate_gbdt(X_data, targets[key], k_folds=5)
+        spatial_metrics = spatial_cross_validate_gbdt(X_data, targets[key], X_lons, n_blocks=5)
+        cv_metrics.update(spatial_metrics)
         final_model = train_gbdt(X_data, targets[key], n_estimators=40, lr=0.14, max_depth=4, min_samples_leaf=10, seed=4006)
+        trained_models[key] = final_model
         export_bundle["models"][key] = {
             "title": title,
             "description": desc,
@@ -320,7 +439,15 @@ def main():
             "feature_importances": final_model["feature_importances"],
             "trees": final_model["trees"]
         }
-        print(f"[ML] {title}: R²={cv_metrics['r2']:.4f}, RMSE={cv_metrics['rmse']:.2f}, MAE={cv_metrics['mae']:.2f}")
+        print(
+            f"[ML] {title}: 5-Fold R²={cv_metrics['r2']:.4f} (MAE={cv_metrics['mae']:.2f}) | "
+            f"Spatial Block R²={cv_metrics['spatial_r2']:.4f} (MAE={cv_metrics['spatial_mae']:.2f})"
+        )
+
+    export_bundle["benchmark_validation"] = evaluate_benchmark_sites(grid, trained_models)
+    for bm in export_bundle["benchmark_validation"]:
+        status = "PASS" if bm["passed"] else "WARN"
+        print(f"[BENCHMARK:{status}] {bm['name']} -> {bm['metric']}={bm['predicted']} (beklenen {bm['expected']})")
 
     out_path = os.path.join(DATA_DIR, "ml_models.json")
     with open(out_path, "w", encoding="utf-8") as f:

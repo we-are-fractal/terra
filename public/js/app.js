@@ -1,14 +1,19 @@
 /**
- * TÜR-3D İKLİM AI — Ana Uygulama Denetleyicisi
+ * TÜR·3D İKLİM AI — Ana Uygulama Denetleyicisi
  * TÜBİTAK 4006 Bilim Fuarı Projesi
- * (3D Kabartma + 3D Uydu/Sokak Hibrit + Adres/Bina/Koordinat Arama + Arazi Gelişimi & Yapay Zeka)
+ * (3D Kabartma + 3D Uydu/Parsel Hibrit + MCDA & 2035 Senaryo + 3D Kesit + Timestral-5M + Tam Bağlamlı AI)
  */
 (async function () {
   const state = {
     mode: "webgl", // "webgl" | "live"
+    activeTab: "tabAiScores",
+    activeLayer: "elev",
     compareMode: false,
     primaryAnalysis: null,
     secondaryAnalysis: null,
+    transectData: null,
+    hoveredTransectIdx: -1,
+    transectGeom: null,
     currentAddress: null,
     parcelDonum: 10,
     customParcelRing: null,
@@ -22,38 +27,107 @@
     provinces: null,
     outline: null,
     mlBundle: null,
+    baseAiGrids: null,
     aiGrids: null,
     terrain3D: null,
-    liveMap: null
+    liveMap: null,
+    scenario: { deltaTempC: 0, deltaPrecipPct: 0 },
+    mcda: { active: false, layerKey: "ai_ges", threshold: 78, maxSlope: 12 },
+    aiAbortCtrl: null,
+    aiCache: new Map(),
+    aiLoadedForKey: null,
+    chatMessages: [],
+    searchActiveIdx: -1
   };
 
   const isLocalBackend = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
-  // Veri Setlerini Yükle
-  let gridRes, provRes, outRes, mlRes;
-  try {
-    [gridRes, provRes, outRes, mlRes] = await Promise.all([
-      fetch("data/turkey_grid.json"),
-      fetch("data/provinces.json"),
-      fetch("data/turkey_outline.json"),
-      fetch("data/ml_models.json")
-    ]);
-  } catch (_) {
-    return;
+  const FEATURED_SCENARIOS = [
+    { name: "Konya Karapınar — GES Sahası", lat: 37.71, lon: 33.55, layer: "ai_ges" },
+    { name: "Çanakkale Bozcaada — RES Koridoru", lat: 39.83, lon: 26.05, layer: "ai_res" },
+    { name: "Rize Kaçkar — Heyelan Riski", lat: 41.00, lon: 41.05, layer: "ai_risk" },
+    { name: "Adana Çukurova — Tarım Havzası", lat: 36.98, lon: 35.33, layer: "ai_agri" }
+  ];
+
+  // PWA Service Worker Kaydı (Çevrimdışı Fuar Modu)
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
   }
 
-  state.grid = await gridRes.json();
-  state.provinces = await provRes.json();
-  state.outline = await outRes.json();
-  state.mlBundle = await mlRes.json();
-  state.aiGrids = window.MLPredictor.buildAiGrids(state.grid, state.mlBundle);
+  // Uygulama İçi Bildirim (Toast — tarayıcı alert() kullanılmaz)
+  const toastRegion = document.getElementById("toastRegion");
+  function showToast(message, variant = "info", durationMs = 3600) {
+    if (!toastRegion) return;
+    const item = document.createElement("div");
+    item.className = `toast-item ${variant === "warn" ? "toast-warn" : variant === "error" ? "toast-error" : ""}`;
+    item.textContent = message;
+    toastRegion.appendChild(item);
+    requestAnimationFrame(() => item.classList.add("is-visible"));
+    setTimeout(() => {
+      item.classList.remove("is-visible");
+      setTimeout(() => item.remove(), 220);
+    }, durationMs);
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // Güvenli Zengin Metin (kalın + italik + temiz satır biçimi)
+  function formatRichText(text) {
+    return escapeHtml(text)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, "$1<em>$2</em>");
+  }
+
+  // İlk Veri Yükleme Akışı
+  const bootOverlay = document.getElementById("bootOverlay");
+  const bootMessage = document.getElementById("bootMessage");
+  const btnBootRetry = document.getElementById("btnBootRetry");
+
+  async function loadCoreDatasets() {
+    bootMessage.textContent = "3D Türkiye topoğrafya ve GBDT modelleri hazırlanıyor...";
+    btnBootRetry.classList.add("hidden");
+    try {
+      const [gridRes, provRes, outRes, mlRes] = await Promise.all([
+        fetch("data/turkey_grid.json"),
+        fetch("data/provinces.json"),
+        fetch("data/turkey_outline.json"),
+        fetch("data/ml_models.json")
+      ]);
+      if (!gridRes.ok || !provRes.ok || !outRes.ok || !mlRes.ok) {
+        throw new Error("Veri dosyaları alınamadı");
+      }
+      state.grid = await gridRes.json();
+      state.provinces = await provRes.json();
+      state.outline = await outRes.json();
+      state.mlBundle = await mlRes.json();
+      state.baseAiGrids = window.MLPredictor.buildAiGrids(state.grid, state.mlBundle);
+      state.aiGrids = state.baseAiGrids;
+      return true;
+    } catch (err) {
+      bootMessage.textContent = "Veri setleri yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.";
+      btnBootRetry.classList.remove("hidden");
+      return false;
+    }
+  }
+
+  btnBootRetry?.addEventListener("click", () => window.location.reload());
+
+  const loadedOk = await loadCoreDatasets();
+  if (!loadedOk) return;
 
   function sampleGridElev(lat, lon) {
     const s = window.MLPredictor.quickHoverSample(state.grid, state.provinces, lat, lon);
     return s ? s.elev : 0;
   }
 
-  // Lejant Güncelleyici
   function updateLegendUI(pal) {
     document.getElementById("legendTitle").textContent = pal.title;
     document.getElementById("legendGradient").style.background = pal.css;
@@ -61,7 +135,6 @@
     ticksEl.innerHTML = pal.ticks.map((t) => `<span>${t}</span>`).join("");
   }
 
-  // Hover İmleç Bilgisi (Yalnızca Türkiye Karası Üzerindeyken Sakin Gösterim)
   function handleHover(lat, lon) {
     const wrap = document.getElementById("hoverHud");
     const hud = document.getElementById("hoverCoords");
@@ -75,6 +148,21 @@
     hud.textContent = `${sample.province} · ${kind}`;
   }
 
+  // URL Deep-Link Senkronizasyonu
+  function syncUrlState() {
+    if (!state.primaryAnalysis || !window.history?.replaceState) return;
+    const params = new URLSearchParams();
+    params.set("lat", state.primaryAnalysis.coordinates.lat.toFixed(4));
+    params.set("lon", state.primaryAnalysis.coordinates.lon.toFixed(4));
+    if (state.activeLayer !== "elev") params.set("layer", state.activeLayer);
+    if (state.mode === "live") params.set("mode", "live");
+    if (state.secondaryAnalysis) {
+      params.set("lat2", state.secondaryAnalysis.coordinates.lat.toFixed(4));
+      params.set("lon2", state.secondaryAnalysis.coordinates.lon.toFixed(4));
+    }
+    window.history.replaceState(null, "", `?${params.toString()}`);
+  }
+
   // 3D WebGL Motorunu Başlat
   state.terrain3D = new window.TurkeyTerrain3D(
     document.getElementById("terrainCanvas"),
@@ -86,29 +174,79 @@
     {
       onLegendChange: updateLegendUI,
       onHover: handleHover,
-      onClick: (lat, lon) => selectPoint(lat, lon, { resetCustomParcel: true })
+      onClick: (lat, lon) => selectPoint(lat, lon, { resetCustomParcel: true }),
+      onError: (msg) => showToast(msg, "error", 6000)
     }
   );
 
+  // Rüzgar checkbox'ını reduced-motion başlangıç durumuyla eşitle
+  const chkWindAnim = document.getElementById("chkWindAnim");
+  if (chkWindAnim && state.terrain3D) {
+    chkWindAnim.checked = state.terrain3D.showWind;
+  }
+
   // Canlı 3D Uydu & Sokak/Parsel Haritasını Hazırla
+  async function finishCustomParcelDrawing() {
+    const ring = state.liveMap.finishDrawingParcel();
+    document.getElementById("drawBanner").classList.add("hidden");
+    if (!ring) {
+      showToast("Arazi oluşturmak için haritada en az 3 köşe noktasına tıklayın.", "warn");
+      return;
+    }
+    state.customParcelRing = ring;
+    selectParcelSize.value = "custom";
+    const pStats = window.SearchAndParcel.computePolygonStats(ring, sampleGridElev);
+    await selectPoint(pStats.center_lat, pStats.center_lon, {
+      resetCustomParcel: false,
+      openParcelTab: true
+    });
+    showToast(`Özel parsel oluşturuldu (${pStats.area_donum.toLocaleString("tr-TR")} dönüm).`);
+  }
+
   state.liveMap = new window.LiveTerrainMap("liveMapContainer", state.outline, {
     onHover: handleHover,
     onClick: (lat, lon) => selectPoint(lat, lon, { resetCustomParcel: true }),
-    onDrawProgress: (count) => {
+    onDrawFinishRequest: finishCustomParcelDrawing,
+    onDrawProgress: (count, liveStats) => {
+      const areaTxt = liveStats
+        ? ` · <strong>${liveStats.area_donum.toLocaleString("tr-TR")} dönüm</strong> (${liveStats.perimeter_m} m)`
+        : "";
       document.getElementById("drawStatusText").innerHTML =
-        `<strong>Arazi Çiziliyor:</strong> ${count} köşe işaretlendi ${count >= 3 ? "· Tamamla butonuna basabilirsiniz" : "(en az 3 köşe seçin)"}`;
+        `<strong>Arazi Çiziliyor:</strong> ${count} köşe${areaTxt} ${count >= 3 ? "· Çift tık veya Tamamla" : "(en az 3 köşe)"}`;
     }
   });
 
-  // Hızlı Konum Seçiciyi Doldur
+  // Hızlı Konum & TÜBİTAK Senaryo Seçiciyi Doldur
+  function setActiveLayerUI(layerKey) {
+    state.activeLayer = layerKey;
+    document.querySelectorAll(".layer-pill").forEach((p) => {
+      const isAct = p.dataset.layer === layerKey;
+      p.classList.toggle("active", isAct);
+      p.setAttribute("aria-selected", String(isAct));
+    });
+    state.terrain3D.setLayer(layerKey);
+    syncUrlState();
+  }
+
   function populateLocationDropdown() {
     const sel = document.getElementById("selectLocation");
+
+    const grpDemo = document.createElement("optgroup");
+    grpDemo.label = "TÜBİTAK 4006 Örnek Senaryoları";
+    for (const sc of FEATURED_SCENARIOS) {
+      const opt = document.createElement("option");
+      opt.value = `${sc.lat},${sc.lon},${sc.layer}`;
+      opt.textContent = sc.name;
+      grpDemo.appendChild(opt);
+    }
+    sel.appendChild(grpDemo);
+
     const grpLandmarks = document.createElement("optgroup");
     grpLandmarks.label = "Önemli Coğrafi Noktalar";
     for (const lm of state.outline.landmarks) {
       const opt = document.createElement("option");
       opt.value = `${lm.lat},${lm.lon}`;
-      opt.textContent = `${lm.name}`;
+      opt.textContent = lm.name;
       grpLandmarks.appendChild(opt);
     }
     sel.appendChild(grpLandmarks);
@@ -126,10 +264,11 @@
 
     sel.addEventListener("change", () => {
       if (!sel.value) return;
-      const [latS, lonS] = sel.value.split(",");
+      const [latS, lonS, layerKey] = sel.value.split(",");
       const lat = parseFloat(latS);
       const lon = parseFloat(lonS);
-      if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, 5.8);
+      if (layerKey) setActiveLayerUI(layerKey);
+      if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, 5.4);
       else state.liveMap.flyTo(lat, lon, 11.5);
       selectPoint(lat, lon, { resetCustomParcel: true });
     });
@@ -145,7 +284,6 @@
   const floatingLayersBar = document.getElementById("floatingLayersBar");
   const lblStreetToggle = document.getElementById("lblStreetToggle");
   const legendBox = document.getElementById("legendBox");
-
   const parcelToolbar = document.getElementById("parcelToolbar");
 
   function switchToWebGLMode() {
@@ -154,7 +292,9 @@
     document.getElementById("drawBanner").classList.add("hidden");
     parcelToolbar.classList.add("hidden");
     btnWebGL.classList.add("active");
+    btnWebGL.setAttribute("aria-pressed", "true");
     btnLive.classList.remove("active");
+    btnLive.setAttribute("aria-pressed", "false");
     liveContainer.classList.add("hidden");
     terrainCanvasEl.classList.remove("hidden");
     overlayCanvasEl.classList.remove("hidden");
@@ -163,6 +303,7 @@
     legendBox.classList.remove("hidden");
     state.terrain3D.paused = false;
     state.terrain3D.resize();
+    syncUrlState();
   }
 
   async function switchToLiveMode(targetZoomLatLon = null) {
@@ -176,10 +317,7 @@
       if (!ok) {
         liveContainer.classList.add("hidden");
         liveContainer.style.visibility = "visible";
-        alert(
-          "Canlı 3D uydu sunucusuna şu an ulaşılamıyor (Çevrimdışı ortam).\n" +
-          "3D Harita üzerinde koordinat ve arazi analiziniz kesintisiz devam ediyor!"
-        );
+        showToast("Uydu sunucusuna şu an ulaşılamıyor (çevrimdışı ortam). 3D Harita kesintisiz çalışıyor.", "warn", 4600);
         return false;
       }
 
@@ -195,8 +333,11 @@
 
       liveContainer.style.visibility = "visible";
       btnLive.classList.add("active");
+      btnLive.setAttribute("aria-pressed", "true");
       btnWebGL.classList.remove("active");
+      btnWebGL.setAttribute("aria-pressed", "false");
       state.liveMap.resize();
+      syncUrlState();
     }
 
     if (state.primaryAnalysis) {
@@ -223,12 +364,10 @@
     switchToLiveMode(focus);
   });
 
-  // Sokak İsimleri Göster/Gizle
   document.getElementById("chkStreetLabels").addEventListener("change", (e) => {
     state.liveMap.setStreetLabelsVisible(e.target.checked);
   });
 
-  // "Araziye Yakınlaş (Sokak/Uydu)" Butonu
   document.getElementById("btnInspectParcel").addEventListener("click", async () => {
     if (!state.primaryAnalysis) return;
     const { lat, lon } = state.primaryAnalysis.coordinates;
@@ -238,7 +377,7 @@
     }
   });
 
-  // Parsel Büyüklüğü Seçici
+  // Parsel Büyüklüğü & Özel Çizim Araçları
   const selectParcelSize = document.getElementById("selectParcelSize");
   selectParcelSize.addEventListener("change", () => {
     if (selectParcelSize.value === "custom") return;
@@ -250,7 +389,6 @@
     }
   });
 
-  // Özel Arazi Sınırı Çizme Aracı
   document.getElementById("btnDrawParcel").addEventListener("click", async () => {
     const focus = state.primaryAnalysis
       ? { lat: state.primaryAnalysis.coordinates.lat, lon: state.primaryAnalysis.coordinates.lon, zoom: 16.2 }
@@ -259,8 +397,12 @@
     if (!ok) return;
     document.getElementById("drawBanner").classList.remove("hidden");
     document.getElementById("drawStatusText").innerHTML =
-      "<strong>Arazi Çizimi:</strong> Haritada arazinin köşelerine sırayla tıklayın (en az 3 köşe).";
+      "<strong>Arazi Çizimi:</strong> Haritada köşelere tıklayın (en az 3 köşe).";
     state.liveMap.startDrawingParcel();
+  });
+
+  document.getElementById("btnUndoDraw").addEventListener("click", () => {
+    state.liveMap.undoLastDrawPoint();
   });
 
   document.getElementById("btnCancelDraw").addEventListener("click", () => {
@@ -268,21 +410,7 @@
     document.getElementById("drawBanner").classList.add("hidden");
   });
 
-  document.getElementById("btnFinishDraw").addEventListener("click", async () => {
-    const ring = state.liveMap.finishDrawingParcel();
-    document.getElementById("drawBanner").classList.add("hidden");
-    if (!ring) {
-      alert("Arazi oluşturmak için haritada en az 3 köşe noktasına tıklamalısınız.");
-      return;
-    }
-    state.customParcelRing = ring;
-    selectParcelSize.value = "custom";
-    const pStats = window.SearchAndParcel.computePolygonStats(ring, sampleGridElev);
-    await selectPoint(pStats.center_lat, pStats.center_lon, {
-      resetCustomParcel: false,
-      openParcelTab: true
-    });
-  });
+  document.getElementById("btnFinishDraw").addEventListener("click", finishCustomParcelDrawing);
 
   function getActiveParcelRing() {
     if (state.customParcelRing && state.customParcelRing.length >= 4) {
@@ -298,8 +426,55 @@
     state.liveMap.setParcelPolygon(ring);
   }
 
+  // Paylaş, PDF Rapor ve GeoJSON Dışa Aktarım
+  document.getElementById("btnShareLink").addEventListener("click", async () => {
+    syncUrlState();
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      showToast("Konum paylaşım bağlantısı panoya kopyalandı.");
+    } catch (_) {
+      showToast("Bağlantı adres çubuğunda güncellendi.", "warn");
+    }
+  });
+
+  document.getElementById("btnPrintReport").addEventListener("click", async () => {
+    if (!state.primaryAnalysis) return;
+    const metaEl = document.getElementById("printReportMeta");
+    const nowStr = new Date().toLocaleString("tr-TR");
+    const { lat, lon } = state.primaryAnalysis.coordinates;
+    metaEl.textContent = `${state.primaryAnalysis.location.province} (${lat.toFixed(4)}°K, ${lon.toFixed(4)}°D) · Oluşturma: ${nowStr}`;
+
+    // PDF raporunda tüm sekmelerin ve detayların eksiksiz çıkmasını sağla
+    if (!state.aiLoadedForKey) {
+      await requestAiCommentary(state.primaryAnalysis, "", { isInitial: true });
+    }
+    document.querySelectorAll(".clean-disclosure").forEach((d) => { d.open = true; });
+    drawDevelopmentChart();
+    drawClimagram(state.primaryAnalysis.monthly);
+    if (state.transectData) drawTransectChart();
+    setTimeout(() => window.print(), 120);
+  });
+
+  document.getElementById("btnExportGeoJson").addEventListener("click", () => {
+    if (!state.primaryAnalysis) return;
+    const ring = getActiveParcelRing();
+    const gj = window.SearchAndParcel.buildParcelGeoJSON(ring, state.primaryAnalysis, state.devData);
+    if (!gj) return;
+    const blob = new Blob([JSON.stringify(gj, null, 2)], { type: "application/geo+json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = state.primaryAnalysis.location.province.toLowerCase().replace(/[^a-z0-9]+/gi, "-");
+    a.href = url;
+    a.download = `tur3d-parsel-${slug}.geojson`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast("Parsel GeoJSON dosyası indirildi.");
+  });
+
   // =========================================================================
-  // AKILLI ARAMA ÇUBUĞU (ADRES, SOKAK, BİNA, KÖY, KOORDİNAT)
+  // AKILLI ARAMA ÇUBUĞU (KLAVYE GEZİNİMLİ)
   // =========================================================================
   const inputSearch = document.getElementById("inputSearch");
   const btnSearchClear = document.getElementById("btnSearchClear");
@@ -307,18 +482,36 @@
   let searchDebounce = null;
   let lastSearchResults = [];
 
+  function closeSearchDropdown() {
+    searchDropdown.classList.add("hidden");
+    inputSearch.setAttribute("aria-expanded", "false");
+    state.searchActiveIdx = -1;
+  }
+
+  function updateSearchActiveHighlight() {
+    const nodes = searchDropdown.querySelectorAll(".search-item[data-idx]");
+    nodes.forEach((el, i) => {
+      const act = i === state.searchActiveIdx;
+      el.classList.toggle("is-active", act);
+      el.setAttribute("aria-selected", String(act));
+      if (act) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   function renderSearchDropdown(items) {
     lastSearchResults = items;
+    state.searchActiveIdx = -1;
     if (!items.length) {
       searchDropdown.innerHTML = `<div class="search-item"><span class="search-item-sub">Sonuç bulunamadı. Sokak/ilçe adı veya '39.92, 32.85' gibi koordinat deneyin.</span></div>`;
       searchDropdown.classList.remove("hidden");
+      inputSearch.setAttribute("aria-expanded", "true");
       return;
     }
 
     searchDropdown.innerHTML = items
       .map(
         (it, idx) => `
-        <div class="search-item" data-idx="${idx}" role="option">
+        <div class="search-item" data-idx="${idx}" role="option" aria-selected="false">
           <div class="search-item-top">
             <span class="search-item-title">${escapeHtml(it.title)}</span>
             <span class="search-item-badge">${escapeHtml(it.badge)}</span>
@@ -328,6 +521,7 @@
       )
       .join("");
     searchDropdown.classList.remove("hidden");
+    inputSearch.setAttribute("aria-expanded", "true");
 
     searchDropdown.querySelectorAll(".search-item[data-idx]").forEach((el) => {
       el.addEventListener("click", () => {
@@ -338,7 +532,7 @@
   }
 
   async function applySearchResult(item) {
-    searchDropdown.classList.add("hidden");
+    closeSearchDropdown();
     inputSearch.value = item.title;
     btnSearchClear.classList.remove("hidden");
 
@@ -350,7 +544,6 @@
       if (selectParcelSize.value === "custom") selectParcelSize.value = "10";
     }
 
-    // Eğer sokak, bina, parsel veya doğrudan koordinat arandıysa otomatik olarak 3D Uydu & Arazi sokak görünümüne yakınlaş!
     if (item.isParcelLevel) {
       const switched = await switchToLiveMode({ lat: item.lat, lon: item.lon, zoom: item.zoom || 16.4 });
       if (!switched) {
@@ -376,7 +569,7 @@
     btnSearchClear.classList.toggle("hidden", !val);
     clearTimeout(searchDebounce);
     if (!val) {
-      searchDropdown.classList.add("hidden");
+      closeSearchDropdown();
       return;
     }
     searchDebounce = setTimeout(async () => {
@@ -389,10 +582,32 @@
     }, 260);
   });
 
+  inputSearch.addEventListener("keydown", (e) => {
+    if (searchDropdown.classList.contains("hidden") || !lastSearchResults.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      state.searchActiveIdx = (state.searchActiveIdx + 1) % lastSearchResults.length;
+      updateSearchActiveHighlight();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      state.searchActiveIdx = (state.searchActiveIdx - 1 + lastSearchResults.length) % lastSearchResults.length;
+      updateSearchActiveHighlight();
+    } else if (e.key === "Enter" && state.searchActiveIdx >= 0) {
+      e.preventDefault();
+      applySearchResult(lastSearchResults[state.searchActiveIdx]);
+    } else if (e.key === "Escape") {
+      closeSearchDropdown();
+    }
+  });
+
   document.getElementById("searchForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const val = inputSearch.value.trim();
     if (!val) return;
+    if (state.searchActiveIdx >= 0 && lastSearchResults[state.searchActiveIdx]) {
+      applySearchResult(lastSearchResults[state.searchActiveIdx]);
+      return;
+    }
     const items = await window.SearchAndParcel.searchLocations(
       val,
       state.provinces,
@@ -408,13 +623,13 @@
   btnSearchClear.addEventListener("click", () => {
     inputSearch.value = "";
     btnSearchClear.classList.add("hidden");
-    searchDropdown.classList.add("hidden");
+    closeSearchDropdown();
     inputSearch.focus();
   });
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".search-wrapper")) {
-      searchDropdown.classList.add("hidden");
+      closeSearchDropdown();
     }
   });
 
@@ -422,7 +637,7 @@
   document.getElementById("locCoords").addEventListener("click", () => {
     if (!state.primaryAnalysis) return;
     const { lat, lon } = state.primaryAnalysis.coordinates;
-    navigator.clipboard?.writeText(`${lat}, ${lon}`);
+    navigator.clipboard?.writeText(`${lat}, ${lon}`).catch(() => {});
     const el = document.getElementById("locCoords");
     const prev = el.textContent;
     el.textContent = "Kopyalandı";
@@ -432,7 +647,7 @@
   });
 
   // =========================================================================
-  // KOORDİNAT ANALİZİ, TERS ADRESLEME VE ARAZİ GELİŞİM GRAFİĞİ
+  // KOORDİNAT ANALİZİ, KIYASLAMA KESİTİ VE ARAZİ GELİŞİMİ
   // =========================================================================
   async function fetchPointAnalysis(lat, lon, preferOnline) {
     if (isLocalBackend) {
@@ -455,17 +670,47 @@
     );
   }
 
+  function updatePresetQuestionsUI() {
+    const bar = document.getElementById("presetQuestionsBar");
+    if (!bar) return;
+    const hasCompare = Boolean(state.secondaryAnalysis);
+    const items = hasCompare
+      ? [
+          ["Bu iki konumdan hangisi GES, RES ve tarım açısından daha avantajlı?", "Hangisi daha iyi?"],
+          ["2035 Timestral iklim projeksiyonuna göre kuraklık riski nedir?", "2035 kuraklık?"],
+          ["Seçili parselde GES kapasitesi ve CO₂ tasarrufu nasıl?", "GES & karbon?"],
+          ["Heyelan ve erozyon riskine karşı hangi önlemler alınmalı?", "Afet önlemi?"]
+        ]
+      : [
+          ["Bu noktaya rüzgar türbini (RES) kurulursa verimli olur mu?", "RES uygun mu?"],
+          ["Seçili parselde güneş paneli (GES) kapasitesi, açı ve CO₂ tasarrufu nasıl?", "GES & karbon?"],
+          ["2035 Timestral iklim projeksiyonuna göre bu arazide hangi tarım ürünleri seçilmeli?", "2035 & tarım?"],
+          ["Heyelan ve erozyon riskine karşı hangi mühendislik önlemleri alınmalı?", "Afet önlemi?"]
+        ];
+    bar.innerHTML = items
+      .map(([q, lbl]) => `<button type="button" class="preset-q" data-q="${escapeHtml(q)}">${escapeHtml(lbl)}</button>`)
+      .join("");
+    bar.querySelectorAll(".preset-q").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const q = btn.dataset.q;
+        document.getElementById("inputAiQuestion").value = q;
+        if (state.primaryAnalysis) {
+          activateTab("tabAiExpert");
+          requestAiCommentary(state.primaryAnalysis, q);
+        }
+      });
+    });
+  }
+
   async function selectPoint(lat, lon, opts = {}) {
     const preferOnline = state.mode === "live";
     const result = await fetchPointAnalysis(lat, lon, preferOnline);
     if (!result || !result.in_turkey) {
-      const wrap = document.getElementById("hoverHud");
-      wrap.classList.remove("is-idle");
-      document.getElementById("hoverCoords").textContent = "Türkiye kara sınırları içinde bir nokta seçin";
+      showToast("Lütfen Türkiye kara sınırları içinde bir nokta seçin.", "warn", 2600);
       return;
     }
 
-    if (state.compareMode && state.primaryAnalysis && !opts.openParcelTab) {
+    if ((state.compareMode || opts.asSecondary) && state.primaryAnalysis && !opts.openParcelTab) {
       state.secondaryAnalysis = result;
       state.terrain3D.setCompareMarker({
         lat: result.coordinates.lat,
@@ -476,13 +721,9 @@
         { lat: state.primaryAnalysis.coordinates.lat, lon: state.primaryAnalysis.coordinates.lon },
         { lat: result.coordinates.lat, lon: result.coordinates.lon }
       );
-      renderComparisonTable();
-      activateTab("tabAiExpert");
-      const det = document.getElementById("detailsClimateCompare");
-      if (det) {
-        det.open = true;
-        drawClimagram(state.primaryAnalysis.monthly);
-      }
+      updateComparisonAndTransect();
+      updatePresetQuestionsUI();
+      syncUrlState();
       return;
     }
 
@@ -494,6 +735,13 @@
     }
 
     state.primaryAnalysis = result;
+    state.chatMessages = [];
+    state.aiLoadedForKey = null;
+    if (state.aiAbortCtrl) {
+      state.aiAbortCtrl.abort();
+      state.aiAbortCtrl = null;
+    }
+
     state.terrain3D.setSelectedMarker(result.coordinates.lat, result.coordinates.lon, result.metrics.elevation_m);
     state.liveMap.setMarkers(
       { lat: result.coordinates.lat, lon: result.coordinates.lon },
@@ -504,6 +752,9 @@
     updateParcelOverlayOnMap();
 
     renderAnalysisUI(result);
+    if (state.secondaryAnalysis) {
+      updateComparisonAndTransect();
+    }
     if (opts.openParcelTab) {
       activateTab("tabParcelDev");
     }
@@ -514,6 +765,7 @@
       state.currentAddress = opts.presetAddress;
       addrEl.textContent = opts.presetAddress;
     } else {
+      state.currentAddress = null;
       addrEl.textContent = `${result.location.province} merkeze ${result.location.distance_to_center_km} km`;
       window.SearchAndParcel.reverseGeocode(result.coordinates.lat, result.coordinates.lon).then((addr) => {
         if (state.primaryAnalysis !== result) return;
@@ -525,7 +777,19 @@
     }
 
     refreshLandDevelopmentUI(result);
-    requestAiCommentary(result, "");
+
+    // Tembel AI Yükleme: Yalnızca AI Danışman sekmesi aktifse Gemini/uzman çağrısı yap
+    if (state.activeTab === "tabAiExpert") {
+      requestAiCommentary(result, "", { isInitial: true });
+    } else {
+      renderChatThread([
+        {
+          role: "assistant",
+          text: "Uzman değerlendirmesi bu sekmeye geçtiğinizde seçili arazi ve 2035 verileriyle hazırlanır."
+        }
+      ]);
+    }
+    syncUrlState();
   }
 
   async function refreshLandDevelopmentUI(analysis) {
@@ -541,7 +805,8 @@
 
     if (badgeEl) {
       if (dev.timestral?.active) {
-        badgeEl.textContent = `${dev.timestral.modelId} · P10–P90 Olasılıksal Bant`;
+        const msTxt = dev.timestral.elapsedMs ? ` · ${dev.timestral.elapsedMs} ms` : "";
+        badgeEl.textContent = `${dev.timestral.modelId} · P10–P90 Bandı${msTxt}`;
       } else {
         badgeEl.textContent = "İklimsel Trend Projeksiyonu";
       }
@@ -557,11 +822,12 @@
     document.getElementById("statRainHarvest").textContent = `${st.rainwater_tons.toLocaleString("tr-TR")} ton`;
     document.getElementById("statRainSub").textContent = `Su dengesi %${st.water_balance_pct}`;
 
+    document.getElementById("statCarbonImpact").textContent = `~${st.households_eq.toLocaleString("tr-TR")} hane · ${st.co2_saved_tons.toLocaleString("tr-TR")} t CO₂/yıl`;
     document.getElementById("statFrostGdd").textContent = `${st.frost_days} gün · GDD ${st.gdd_annual.toLocaleString("tr-TR")}`;
     document.getElementById("statDeltaElev").textContent = `~${st.delta_elev_m} m · ${st.grading_class.split("—")[0].trim()}`;
-    document.getElementById("statDecadeTrend").textContent = `${st.temp_2035 ?? ""} °C (Yeşil: ${st.veg_current}→${st.veg_2035})`;
+    document.getElementById("statDecadeTrend").textContent = `${st.temp_2035 ?? ""}°C (Yeşil: ${st.veg_current}→${st.veg_2035})`;
 
-    document.getElementById("devSummaryText").innerHTML = formatMarkdownBold(dev.summary_text);
+    document.getElementById("devSummaryText").innerHTML = formatRichText(dev.summary_text);
     state.hoveredDevIdx = -1;
     document.getElementById("devChartTooltip")?.classList.add("hidden");
     drawDevelopmentChart();
@@ -579,6 +845,194 @@
     tipEl.style.top = `${Math.round(topPx)}px`;
   }
 
+  // =========================================================================
+  // 3D YÜKSELTİ & YAĞIŞ KESİT GRAFİĞİ (TRANSECT) + KIYASLAMA TABLOSU
+  // =========================================================================
+  function updateComparisonAndTransect() {
+    const panel = document.getElementById("comparePanel");
+    if (!state.primaryAnalysis || !state.secondaryAnalysis) {
+      panel.classList.add("hidden");
+      state.transectData = null;
+      state.terrain3D.setTransectPath(null);
+      return;
+    }
+
+    const p1 = state.primaryAnalysis;
+    const p2 = state.secondaryAnalysis;
+    const transect = window.MLPredictor.sampleElevationTransect(
+      state.grid,
+      p1.coordinates,
+      p2.coordinates,
+      64
+    );
+    state.transectData = transect;
+    state.terrain3D.setTransectPath(transect.points);
+
+    document.getElementById("compareTitle").textContent = `1. ${p1.location.province} ↔ 2. ${p2.location.province}`;
+    document.getElementById("transectMeta").textContent =
+      `Mesafe: ${transect.distance_km.toLocaleString("tr-TR")} km · Zirve: ${transect.max_elev.toLocaleString("tr-TR")} m · Tırmanış: +${transect.elev_gain.toLocaleString("tr-TR")} m`;
+
+    panel.classList.remove("hidden");
+    renderComparisonTable();
+    requestAnimationFrame(() => drawTransectChart());
+  }
+
+  function drawTransectChart() {
+    if (!state.transectData) return;
+    const canvas = document.getElementById("transectCanvas");
+    const ctx = canvas.getContext("2d");
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth || 360;
+    const h = canvas.clientHeight || 114;
+    if (w < 40) return;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const pts = state.transectData.points;
+    const padL = 34, padR = 12, padT = 14, padB = 20;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxE = Math.max(400, state.transectData.max_elev * 1.12);
+    const maxP = Math.max(800, ...pts.map((p) => p.precip)) * 1.15;
+
+    const xAt = (i) => padL + (i / (pts.length - 1)) * plotW;
+    const yElev = (e) => padT + plotH - (e / maxE) * plotH;
+    const yPrec = (pr) => padT + plotH - (pr / maxP) * plotH;
+
+    // Yatay kılavuzlar
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 2; i++) {
+      const y = padT + (plotH * i) / 2;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+    }
+
+    // Yükselti dolgusu
+    ctx.beginPath();
+    ctx.moveTo(xAt(0), padT + plotH);
+    for (let i = 0; i < pts.length; i++) {
+      ctx.lineTo(xAt(i), yElev(pts[i].elev));
+    }
+    ctx.lineTo(xAt(pts.length - 1), padT + plotH);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+    grad.addColorStop(0, "rgba(245, 158, 11, 0.34)");
+    grad.addColorStop(1, "rgba(245, 158, 11, 0.03)");
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Yükselti çizgisi
+    ctx.strokeStyle = "#fbbf24";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      if (i === 0) ctx.moveTo(xAt(i), yElev(pts[i].elev));
+      else ctx.lineTo(xAt(i), yElev(pts[i].elev));
+    }
+    ctx.stroke();
+
+    // Orografik yağış kesikli eğrisi
+    ctx.strokeStyle = "rgba(96, 165, 250, 0.85)";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      if (i === 0) ctx.moveTo(xAt(i), yPrec(pts[i].precip));
+      else ctx.lineTo(xAt(i), yPrec(pts[i].precip));
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Hover imleç çizgisi
+    if (state.hoveredTransectIdx >= 0 && state.hoveredTransectIdx < pts.length) {
+      const hi = state.hoveredTransectIdx;
+      const hx = xAt(hi);
+      const hy = yElev(pts[hi].elev);
+      ctx.strokeStyle = "rgba(248, 250, 252, 0.38)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, padT);
+      ctx.lineTo(hx, padT + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(hx, hy, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Eksen yazıları
+    ctx.fillStyle = "#fbbf24";
+    ctx.font = "600 10px 'IBM Plex Mono', monospace";
+    ctx.textAlign = "left";
+    ctx.fillText(`${Math.round(maxE)}m`, 2, padT + 7);
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText("0m", 2, padT + plotH);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText("1. Nokta", padL, h - 5);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillText(`2. Nokta (${state.transectData.distance_km} km)`, w - padR, h - 5);
+
+    state.transectGeom = { w, h, padL, padR, padT, plotW, plotH, pts, xAt, yElev };
+  }
+
+  const transectCanvasEl = document.getElementById("transectCanvas");
+  const transectTooltipEl = document.getElementById("transectTooltip");
+
+  transectCanvasEl.addEventListener("mousemove", (e) => {
+    if (!state.transectGeom) return;
+    const rect = transectCanvasEl.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const { w, h, padL, padR, plotW, pts, xAt, yElev } = state.transectGeom;
+    if (mx < padL - 6 || mx > w - padR + 6) {
+      state.hoveredTransectIdx = -1;
+      transectTooltipEl.classList.add("hidden");
+      drawTransectChart();
+      return;
+    }
+    const idx = Math.max(0, Math.min(pts.length - 1, Math.round(((mx - padL) / plotW) * (pts.length - 1))));
+    if (state.hoveredTransectIdx !== idx) {
+      state.hoveredTransectIdx = idx;
+      drawTransectChart();
+    }
+    const pt = pts[idx];
+    transectTooltipEl.innerHTML = `
+      <div class="ct-head">
+        <span class="ct-year">${pt.dist_km} km</span>
+        <span class="ct-tag ct-obs">${pt.isSea ? "Deniz" : "Kesit"}</span>
+      </div>
+      <div class="ct-row ct-temp-highlight">
+        <span class="ct-lbl">Yükselti</span>
+        <strong class="ct-val">${pt.elev} m</strong>
+      </div>
+      <div class="ct-row">
+        <span class="ct-lbl">Yağış / Eğim</span>
+        <strong class="ct-val">${pt.precip} mm · ${pt.slope}°</strong>
+      </div>
+    `;
+    transectTooltipEl.classList.remove("hidden");
+    positionChartTooltip(transectTooltipEl, w, h, xAt(idx), yElev(pt.elev));
+  });
+
+  transectCanvasEl.addEventListener("mouseleave", () => {
+    if (state.hoveredTransectIdx !== -1) {
+      state.hoveredTransectIdx = -1;
+      transectTooltipEl.classList.add("hidden");
+      drawTransectChart();
+    }
+  });
+
+  // =========================================================================
+  // 2016–2035 TIMESTRAL GRAFİĞİ
+  // =========================================================================
   function drawDevelopmentChart() {
     if (!state.devData) return;
     const canvas = document.getElementById("devChartCanvas");
@@ -754,7 +1208,12 @@
         ctx.fill();
       }
 
-      if (i === 0 || i === lastHist || i === series.length - 1 || i % 3 === 0) {
+      const isEdgeOrSplit = i === 0 || i === lastHist || i === series.length - 1;
+      const isSpacedTick =
+        i % 3 === 0 &&
+        Math.abs(i - lastHist) > 1 &&
+        Math.abs(i - (series.length - 1)) > 1;
+      if (isEdgeOrSplit || isSpacedTick) {
         ctx.fillStyle = isHovered ? "#ffffff" : series[i].projected ? "#fde68a" : "#cbd5e1";
         ctx.font = "500 10px 'IBM Plex Mono', monospace";
         ctx.textAlign = "center";
@@ -775,7 +1234,6 @@
     state.devChartGeom = { w, h, padL, padR, padT, padB, points };
   }
 
-  // Gelişim Grafiği Yuvarlakları (Noktalar) Üzerinde Sıcaklık & Veri İpucu (Hover Tooltip)
   const devCanvasEl = document.getElementById("devChartCanvas");
   const devTooltipEl = document.getElementById("devChartTooltip");
 
@@ -872,53 +1330,199 @@
 
   document.querySelectorAll(".dev-metric-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".dev-metric-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      document.querySelectorAll(".dev-metric-btn").forEach((b) => {
+        const isAct = b === btn;
+        b.classList.toggle("active", isAct);
+        b.setAttribute("aria-selected", String(isAct));
+      });
       state.activeDevMetric = btn.dataset.devmetric;
       drawDevelopmentChart();
     });
   });
 
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  // =========================================================================
+  // TAM BAĞLAMLI, YARIŞ-GÜVENLİ & SOHBET GEÇMİŞLİ AI DANIŞMAN
+  // =========================================================================
+  function renderChatThread(messages) {
+    const threadEl = document.getElementById("aiChatThread");
+    const clearBtn = document.getElementById("btnClearChat");
+    if (!threadEl) return;
+    threadEl.innerHTML = messages
+      .map((msg, i) => {
+        if (msg.role === "user") {
+          return `<div class="ai-msg ai-msg-user">${escapeHtml(msg.text)}</div>`;
+        }
+        const divCls = i > 0 ? " ai-msg-divider" : "";
+        return `<div class="ai-msg ai-msg-assistant${divCls}">${formatRichText(msg.text)}</div>`;
+      })
+      .join("");
+    clearBtn?.classList.toggle("hidden", messages.length <= 1);
   }
 
-  function formatMarkdownBold(text) {
-    return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  function buildAiExtraContext() {
+    const st = state.devData?.stats;
+    return {
+      parcel: st
+        ? {
+            area_donum: st.area_donum,
+            area_m2: st.area_m2,
+            ges_kwp: st.ges_kwp,
+            ges_mwh_yr: st.ges_mwh_yr,
+            households_eq: st.households_eq,
+            co2_saved_tons: st.co2_saved_tons,
+            rainwater_tons: st.rainwater_tons,
+            water_balance_pct: st.water_balance_pct,
+            temp_2035: st.temp_2035,
+            temp_2035_range: st.temp_2035_range,
+            precip_2035: st.precip_2035,
+            veg_current: st.veg_current,
+            veg_2035: st.veg_2035,
+            timestral_active: Boolean(state.devData?.timestral?.active)
+          }
+        : null,
+      address: state.currentAddress || "",
+      compare: state.secondaryAnalysis || null,
+      history: state.chatMessages.slice(-4)
+    };
   }
 
-  async function requestAiCommentary(analysis, question) {
-    const bodyEl = document.getElementById("aiReportBody");
+  async function requestAiCommentary(analysis, question, opts = {}) {
     const badgeEl = document.getElementById("aiEngineBadge");
-    bodyEl.textContent = "Arazi verileri değerlendiriliyor...";
+    const cleanQ = (question || "").trim();
+    const cacheKey = `${analysis.coordinates.lat.toFixed(3)},${analysis.coordinates.lon.toFixed(3)}`;
 
+    if (opts.isInitial && !cleanQ && state.aiCache.has(cacheKey)) {
+      const cached = state.aiCache.get(cacheKey);
+      state.aiLoadedForKey = cacheKey;
+      state.chatMessages = [{ role: "assistant", text: cached.text }];
+      badgeEl.textContent = cached.mode === "gemini_live" ? "Gemini Canlı AI" : "Uzman AI";
+      renderChatThread(state.chatMessages);
+      return;
+    }
+
+    if (state.aiAbortCtrl) {
+      state.aiAbortCtrl.abort();
+    }
+    const ctrl = new AbortController();
+    state.aiAbortCtrl = ctrl;
+
+    const extra = buildAiExtraContext();
+
+    if (cleanQ) {
+      state.chatMessages.push({ role: "user", text: cleanQ });
+    } else {
+      state.chatMessages = [];
+    }
+    const pendingList = [...state.chatMessages, { role: "assistant", text: "Arazi ve 2035 verileri değerlendiriliyor..." }];
+    renderChatThread(pendingList);
+
+    let reply = null;
     try {
       const res = await fetch("/api/ai-comment", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ analysis, question })
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          analysis,
+          question: cleanQ,
+          ...extra
+        })
       });
       if (res.ok) {
-        const data = await res.json();
-        badgeEl.textContent = data.mode === "gemini_live" ? "Gemini Canlı AI" : "Uzman AI";
-        bodyEl.innerHTML = formatMarkdownBold(data.text);
-        return;
+        reply = await res.json();
+      } else if (res.status === 429) {
+        showToast("AI istek sınırına ulaşıldı; yerleşik uzman motoru yanıtladı.", "warn");
       }
-    } catch (_) {
-      // Çevrimdışıysa tarayıcı içi uzman motoruna geç
+    } catch (err) {
+      if (err?.name === "AbortError") return;
     }
 
-    const data = await window.MLPredictor.generateExpertCommentBrowser(analysis, question);
-    badgeEl.textContent = "Uzman AI";
-    bodyEl.innerHTML = formatMarkdownBold(data.text);
+    // Yarış durumu koruması: Kullanıcı bu arada başka bir noktaya geçtiyse sonucu yoksay
+    if (state.primaryAnalysis !== analysis) return;
+
+    if (!reply) {
+      reply = await window.MLPredictor.generateExpertCommentBrowser(analysis, cleanQ, extra);
+    }
+    if (state.primaryAnalysis !== analysis) return;
+
+    badgeEl.textContent = reply.mode === "gemini_live" ? "Gemini Canlı AI" : "Uzman AI";
+    state.chatMessages.push({ role: "assistant", text: reply.text });
+    if (state.chatMessages.length > 10) {
+      state.chatMessages = state.chatMessages.slice(-10);
+    }
+    if (!cleanQ) {
+      state.aiLoadedForKey = cacheKey;
+      state.aiCache.set(cacheKey, reply);
+      if (state.aiCache.size > 40) {
+        const firstKey = state.aiCache.keys().next().value;
+        state.aiCache.delete(firstKey);
+      }
+    }
+    renderChatThread(state.chatMessages);
+  }
+
+  // =========================================================================
+  // ANALİZ ARAYÜZÜ, SENARYO DELTALARI & KLİMAGRAM
+  // =========================================================================
+  function renderScoresAndScenario(data) {
+    const { ai_scores: baseSc, engineering: eng } = data;
+    const isScenarioActive = state.scenario.deltaTempC !== 0 || state.scenario.deltaPrecipPct !== 0;
+    const scenRes = isScenarioActive
+      ? window.MLPredictor.predictScenarioPoint(data, state.mlBundle, state.scenario.deltaTempC, state.scenario.deltaPrecipPct)
+      : null;
+
+    const sc = scenRes ? scenRes.scores : baseSc;
+    const deltas = scenRes ? scenRes.deltas : null;
+
+    const stripEl = document.getElementById("scenarioStrip");
+    const stripTxt = document.getElementById("scenarioStripText");
+    if (isScenarioActive) {
+      const signP = state.scenario.deltaPrecipPct > 0 ? "+" : "";
+      stripTxt.textContent = `2035 Senaryosu: +${state.scenario.deltaTempC.toFixed(1)}°C · %${signP}${state.scenario.deltaPrecipPct} yağış`;
+      stripEl.classList.remove("hidden");
+    } else {
+      stripEl.classList.add("hidden");
+    }
+
+    const updateDeltaBadge = (id, deltaVal, invertColor = false) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (!deltas || Math.abs(deltaVal) < 0.2) {
+        el.classList.add("hidden");
+        return;
+      }
+      const sign = deltaVal > 0 ? "+" : "";
+      el.textContent = `${sign}${deltaVal}`;
+      const good = invertColor ? deltaVal < 0 : deltaVal > 0;
+      el.className = `score-delta ${good ? "delta-pos" : "delta-neg"}`;
+    };
+
+    document.getElementById("scoreGes").innerHTML = `${sc.ges}<span>/100</span>`;
+    document.getElementById("barGes").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.ges / 100))})`;
+    document.getElementById("metaGes").textContent = `Panel açısı ${eng.optimal_pv_tilt_deg}° Güney · ~${eng.est_pv_kwh_kwp.toLocaleString("tr-TR")} kWh/kWp`;
+    updateDeltaBadge("deltaGes", deltas?.ges || 0, false);
+
+    document.getElementById("scoreRes").innerHTML = `${sc.res}<span>/100</span>`;
+    document.getElementById("barRes").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.res / 100))})`;
+    document.getElementById("metaRes").textContent = `80m kule güç yoğunluğu ~${eng.wind_power_80m_wm2} W/m²`;
+    updateDeltaBadge("deltaRes", deltas?.res || 0, false);
+
+    document.getElementById("scoreAgri").innerHTML = `${sc.agri}<span>/100</span>`;
+    document.getElementById("barAgri").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.agri / 100))})`;
+    document.getElementById("cropTags").innerHTML = eng.recommended_crops
+      .map((cr) => `<span class="crop-tag">${escapeHtml(cr)}</span>`)
+      .join("");
+    updateDeltaBadge("deltaAgri", deltas?.agri || 0, false);
+
+    document.getElementById("scoreRisk").innerHTML = `${sc.risk}<span>/100</span>`;
+    document.getElementById("barRisk").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.risk / 100))})`;
+    const riskLvl = sc.risk >= 68 ? "Yüksek Risk (Önlem Şart)" : sc.risk >= 38 ? "Orta Risk" : "Düşük Risk";
+    document.getElementById("metaRisk").textContent = riskLvl;
+    updateDeltaBadge("deltaRisk", deltas?.risk || 0, true);
   }
 
   function renderAnalysisUI(data) {
-    const { location: loc, metrics: m, ai_scores: sc, engineering: eng, coordinates: c } = data;
+    const { location: loc, metrics: m, coordinates: c } = data;
 
     document.getElementById("badgeRegion").textContent = loc.region;
     document.getElementById("badgeTerrain").textContent = loc.terrain_type;
@@ -927,9 +1531,16 @@
     document.getElementById("locTitle").textContent = `${loc.province} (${distNote})`;
     document.getElementById("locCoords").textContent = `${c.lat.toFixed(3)}°K, ${c.lon.toFixed(3)}°D`;
 
+    const srcEl = document.getElementById("dataSourceTag");
+    if (srcEl) {
+      const isLive = data.data_source === "online_live";
+      srcEl.textContent = isLive ? "Canlı 90m SRTM" : "340×160 DEM";
+      srcEl.classList.toggle("is-live", isLive);
+    }
+
     document.getElementById("valElev").textContent = m.elevation_m.toLocaleString("tr-TR");
     const elevBand = m.elevation_m < 400 ? "Alçak Rakım" : m.elevation_m < 1200 ? "Orta Rakım" : "Yüksek Rakım";
-    document.getElementById("subElev").textContent = `${elevBand} · TR ort. 1.132 m`;
+    document.getElementById("subElev").textContent = `${elevBand} · TR 1.132 m`;
 
     document.getElementById("valSlopeDeg").textContent = `${m.slope_deg}°`;
     const shortAspect = m.aspect_name.split("(")[0].trim();
@@ -948,26 +1559,13 @@
     document.getElementById("subWindDir").textContent = `${windLocal} · ${m.wind_kmh} km/sa`;
     document.getElementById("windArrow").style.transform = `rotate(${(m.wind_dir_deg + 180) % 360}deg)`;
 
-    document.getElementById("scoreGes").innerHTML = `${sc.ges}<span>/100</span>`;
-    document.getElementById("barGes").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.ges / 100))})`;
-    document.getElementById("metaGes").textContent = `Panel açısı ${eng.optimal_pv_tilt_deg}° Güney · ~${eng.est_pv_kwh_kwp.toLocaleString("tr-TR")} kWh/kWp`;
-
-    document.getElementById("scoreRes").innerHTML = `${sc.res}<span>/100</span>`;
-    document.getElementById("barRes").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.res / 100))})`;
-    document.getElementById("metaRes").textContent = `80m kule güç yoğunluğu ~${eng.wind_power_80m_wm2} W/m²`;
-
-    document.getElementById("scoreAgri").innerHTML = `${sc.agri}<span>/100</span>`;
-    document.getElementById("barAgri").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.agri / 100))})`;
-    document.getElementById("cropTags").innerHTML = eng.recommended_crops
-      .map((cr) => `<span class="crop-tag">${cr}</span>`)
-      .join("");
-
-    document.getElementById("scoreRisk").innerHTML = `${sc.risk}<span>/100</span>`;
-    document.getElementById("barRisk").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.risk / 100))})`;
-    const riskLvl = sc.risk >= 68 ? "Yüksek Risk (Önlem Şart)" : sc.risk >= 38 ? "Orta Risk" : "Düşük Risk";
-    document.getElementById("metaRisk").textContent = riskLvl;
-
+    renderScoresAndScenario(data);
     renderXaiFactors();
+
+    const climSrcEl = document.getElementById("climSourceLabel");
+    if (climSrcEl) {
+      climSrcEl.textContent = data.monthly?.source === "era5_live" ? "ERA5 Gerçek Aylık" : "Bölgesel profil";
+    }
     const det = document.getElementById("detailsClimateCompare");
     if (det?.open) {
       drawClimagram(data.monthly);
@@ -988,7 +1586,7 @@
       .map((item) => {
         const cls = item.impact >= 0 ? "xai-pos" : "xai-neg";
         const sign = item.impact >= 0 ? "+" : "";
-        return `<div class="xai-item"><span>${item.label}</span><span class="${cls}">${sign}${item.impact} puan</span></div>`;
+        return `<div class="xai-item"><span>${escapeHtml(item.label)}</span><span class="${cls}">${sign}${item.impact} puan</span></div>`;
       })
       .join("");
   }
@@ -1164,36 +1762,45 @@
   });
 
   function renderComparisonTable() {
-    if (!state.primaryAnalysis) return;
+    if (!state.primaryAnalysis || !state.secondaryAnalysis) return;
     const p1 = state.primaryAnalysis;
     const p2 = state.secondaryAnalysis;
     const table = document.getElementById("comparisonTable");
 
-    const col1Title = `1. ${p1.location.province}`;
-    const col2Title = p2 ? `2. ${p2.location.province}` : "Türkiye Ort.";
-
     const rows = [
-      ["Yükselti", `${p1.metrics.elevation_m} m`, p2 ? `${p2.metrics.elevation_m} m` : `${p1.turkey_averages.elevation_m} m`],
-      ["Eğim", `${p1.metrics.slope_deg}°`, p2 ? `${p2.metrics.slope_deg}°` : `${p1.turkey_averages.slope_deg}°`],
-      ["Yıllık Yağış", `${p1.metrics.precip_mm} mm`, p2 ? `${p2.metrics.precip_mm} mm` : `${p1.turkey_averages.precip_mm} mm`],
-      ["Rüzgar Hızı", `${p1.metrics.wind_ms} m/s`, p2 ? `${p2.metrics.wind_ms} m/s` : `${p1.turkey_averages.wind_ms} m/s`],
-      ["Yıllık Sıcaklık", `${p1.metrics.temp_c}°C`, p2 ? `${p2.metrics.temp_c}°C` : `${p1.turkey_averages.temp_c}°C`],
-      ["AI GES / RES", `${p1.ai_scores.ges} / ${p1.ai_scores.res}`, p2 ? `${p2.ai_scores.ges} / ${p2.ai_scores.res}` : "64 / 42"],
-      ["AI Tarım / Risk", `${p1.ai_scores.agri} / ${p2 ? p2.ai_scores.risk : p1.ai_scores.risk}`, p2 ? `${p2.ai_scores.agri} / ${p2.ai_scores.risk}` : "58 / 36"]
+      ["Yükselti", `${p1.metrics.elevation_m} m`, `${p2.metrics.elevation_m} m`],
+      ["Eğim", `${p1.metrics.slope_deg}°`, `${p2.metrics.slope_deg}°`],
+      ["Yıllık Yağış", `${p1.metrics.precip_mm} mm`, `${p2.metrics.precip_mm} mm`],
+      ["Rüzgar Hızı", `${p1.metrics.wind_ms} m/s`, `${p2.metrics.wind_ms} m/s`],
+      ["Yıllık Sıcaklık", `${p1.metrics.temp_c}°C`, `${p2.metrics.temp_c}°C`],
+      ["AI GES / RES", `${p1.ai_scores.ges} / ${p1.ai_scores.res}`, `${p2.ai_scores.ges} / ${p2.ai_scores.res}`],
+      ["AI Tarım / Risk", `${p1.ai_scores.agri} / ${p1.ai_scores.risk}`, `${p2.ai_scores.agri} / ${p2.ai_scores.risk}`]
     ];
-    rows[6] = ["AI Tarım / Risk", `${p1.ai_scores.agri} / ${p1.ai_scores.risk}`, p2 ? `${p2.ai_scores.agri} / ${p2.ai_scores.risk}` : "58 / 36"];
 
     table.innerHTML =
-      `<div class="comp-row comp-head"><span>Parametre</span><span>${col1Title}</span><span>${col2Title}</span></div>` +
+      `<div class="comp-row comp-head"><span>Parametre</span><span>1. ${escapeHtml(p1.location.province)}</span><span>2. ${escapeHtml(p2.location.province)}</span></div>` +
       rows.map(([k, v1, v2]) => `<div class="comp-row"><span>${k}</span><strong>${v1}</strong><span>${v2}</span></div>`).join("");
   }
 
+  // =========================================================================
+  // SEKMELER, KATMANLAR, ARAÇLAR POPOVER, MCDA VE 2035 SENARYOSU
+  // =========================================================================
   function activateTab(tabId) {
-    document.querySelectorAll(".dock-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
+    state.activeTab = tabId;
+    document.querySelectorAll(".dock-tab").forEach((b) => {
+      const isAct = b.dataset.tab === tabId;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-selected", String(isAct));
+    });
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === tabId));
+
     if (tabId === "tabParcelDev" && state.devData) {
       drawDevelopmentChart();
     } else if (tabId === "tabAiExpert" && state.primaryAnalysis) {
+      const key = `${state.primaryAnalysis.coordinates.lat.toFixed(3)},${state.primaryAnalysis.coordinates.lon.toFixed(3)}`;
+      if (state.aiLoadedForKey !== key) {
+        requestAiCommentary(state.primaryAnalysis, "", { isInitial: true });
+      }
       const det = document.getElementById("detailsClimateCompare");
       if (det?.open) drawClimagram(state.primaryAnalysis.monthly);
     }
@@ -1217,13 +1824,10 @@
   });
 
   document.querySelectorAll(".layer-pill").forEach((pill) => {
-    pill.addEventListener("click", () => {
-      document.querySelectorAll(".layer-pill").forEach((p) => p.classList.remove("active"));
-      pill.classList.add("active");
-      state.terrain3D.setLayer(pill.dataset.layer);
-    });
+    pill.addEventListener("click", () => setActiveLayerUI(pill.dataset.layer));
   });
 
+  // Kabartma & Güneş Mevsimi
   const sliderExag = document.getElementById("sliderExag");
   sliderExag.addEventListener("input", () => {
     const v = parseFloat(sliderExag.value);
@@ -1231,7 +1835,15 @@
     state.terrain3D.setExaggeration(v);
   });
 
-  document.getElementById("chkWindAnim").addEventListener("change", (e) => {
+  const sliderSunSeason = document.getElementById("sliderSunSeason");
+  sliderSunSeason.addEventListener("input", () => {
+    const v = parseFloat(sliderSunSeason.value);
+    const lbl = v <= -0.35 ? "21 Ara (Kış)" : v >= 0.35 ? "21 Haz (Yaz)" : "Ekinoks";
+    document.getElementById("lblSunSeason").textContent = lbl;
+    state.terrain3D.setSunSeason(v);
+  });
+
+  chkWindAnim.addEventListener("change", (e) => {
     state.terrain3D.showWind = e.target.checked;
   });
 
@@ -1243,6 +1855,112 @@
     state.terrain3D.resetCamera();
   });
 
+  // Çok Kriterli Saha Filtresi (MCDA)
+  const chkMcdaFilter = document.getElementById("chkMcdaFilter");
+  const mcdaControls = document.getElementById("mcdaControls");
+  const selectMcdaLayer = document.getElementById("selectMcdaLayer");
+  const sliderMcdaScore = document.getElementById("sliderMcdaScore");
+  const sliderMcdaSlope = document.getElementById("sliderMcdaSlope");
+
+  function refreshMcdaFilter() {
+    state.mcda.active = chkMcdaFilter.checked;
+    state.mcda.layerKey = selectMcdaLayer.value;
+    state.mcda.threshold = parseInt(sliderMcdaScore.value, 10);
+    state.mcda.maxSlope = parseInt(sliderMcdaSlope.value, 10);
+
+    document.getElementById("lblMcdaScore").textContent = String(state.mcda.threshold);
+    document.getElementById("lblMcdaSlope").textContent = `${state.mcda.maxSlope}°`;
+    mcdaControls.classList.toggle("hidden", !state.mcda.active);
+
+    if (!state.mcda.active) {
+      state.terrain3D.setSuitabilityFilter(null);
+      return;
+    }
+
+    if (state.activeLayer !== state.mcda.layerKey) {
+      setActiveLayerUI(state.mcda.layerKey);
+    }
+    state.terrain3D.setSuitabilityFilter({
+      active: true,
+      layerKey: state.mcda.layerKey,
+      threshold: state.mcda.threshold,
+      maxSlope: state.mcda.maxSlope,
+      direction: "gte"
+    });
+
+    const res = window.MLPredictor.findTopSites(state.grid, state.provinces, state.aiGrids, {
+      layerKey: state.mcda.layerKey,
+      threshold: state.mcda.threshold,
+      maxSlope: state.mcda.maxSlope,
+      direction: "gte",
+      limit: 5
+    });
+
+    document.getElementById("mcdaSummary").textContent = `Türkiye karasının %${res.matchPct}'i kriteri sağlıyor`;
+    const listEl = document.getElementById("mcdaTopList");
+    if (!res.sites.length) {
+      listEl.innerHTML = `<div class="mcda-summary">Kriteri sağlayan alan yok; eşiği biraz düşürün.</div>`;
+      return;
+    }
+    listEl.innerHTML = res.sites
+      .map(
+        (s, idx) => `
+        <button type="button" class="mcda-chip" data-lat="${s.lat}" data-lon="${s.lon}">
+          <span>${idx + 1}. ${escapeHtml(s.province)} (${s.bestSlope}°)</span>
+          <strong>${s.bestScore}/100</strong>
+        </button>`
+      )
+      .join("");
+    listEl.querySelectorAll(".mcda-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const lat = parseFloat(btn.dataset.lat);
+        const lon = parseFloat(btn.dataset.lon);
+        state.terrain3D.flyTo(lat, lon, 4.9);
+        selectPoint(lat, lon, { resetCustomParcel: true });
+      });
+    });
+  }
+
+  chkMcdaFilter.addEventListener("change", refreshMcdaFilter);
+  selectMcdaLayer.addEventListener("change", refreshMcdaFilter);
+  sliderMcdaScore.addEventListener("input", refreshMcdaFilter);
+  sliderMcdaSlope.addEventListener("input", refreshMcdaFilter);
+
+  // 2035 İklim Senaryosu (What-If)
+  const sliderScenTemp = document.getElementById("sliderScenTemp");
+  const sliderScenPrecip = document.getElementById("sliderScenPrecip");
+  const btnResetScenario = document.getElementById("btnResetScenario");
+
+  function applyClimateScenario() {
+    const dt = parseFloat(sliderScenTemp.value) || 0;
+    const dp = parseInt(sliderScenPrecip.value, 10) || 0;
+    state.scenario = { deltaTempC: dt, deltaPrecipPct: dp };
+
+    document.getElementById("lblScenTemp").textContent = `+${dt.toFixed(1)}°C`;
+    document.getElementById("lblScenPrecip").textContent = `${dp > 0 ? "+" : ""}%${dp}`;
+    const isActive = dt !== 0 || dp !== 0;
+    btnResetScenario.classList.toggle("hidden", !isActive);
+
+    state.aiGrids = isActive
+      ? window.MLPredictor.buildAiGrids(state.grid, state.mlBundle, state.scenario)
+      : state.baseAiGrids;
+    state.terrain3D.setAiGrids(state.aiGrids);
+
+    if (state.mcda.active) refreshMcdaFilter();
+    if (state.primaryAnalysis) renderScoresAndScenario(state.primaryAnalysis);
+  }
+
+  function resetClimateScenario() {
+    sliderScenTemp.value = "0";
+    sliderScenPrecip.value = "0";
+    applyClimateScenario();
+  }
+
+  sliderScenTemp.addEventListener("input", applyClimateScenario);
+  sliderScenPrecip.addEventListener("input", applyClimateScenario);
+  btnResetScenario.addEventListener("click", resetClimateScenario);
+  document.getElementById("btnClearScenarioStrip").addEventListener("click", resetClimateScenario);
+
   document.getElementById("selectXaiModel").addEventListener("change", renderXaiFactors);
 
   // Karşılaştırma Modu
@@ -1252,60 +1970,101 @@
   function setCompareMode(on) {
     state.compareMode = on;
     btnCompare.classList.toggle("active-compare", on);
-    btnCompare.textContent = on ? "Kıyaslamayı Kapat" : "2. Nokta Seç";
+    btnCompare.setAttribute("aria-pressed", String(on));
+    btnCompare.textContent = on ? "Kıyaslama Açık" : "Kıyasla";
     compareBanner.classList.toggle("hidden", !on);
     if (!on) {
       state.secondaryAnalysis = null;
       state.terrain3D.setCompareMarker(null);
+      state.terrain3D.setTransectPath(null);
       if (state.primaryAnalysis) {
         state.liveMap.setMarkers(
           { lat: state.primaryAnalysis.coordinates.lat, lon: state.primaryAnalysis.coordinates.lon },
           null
         );
       }
-      renderComparisonTable();
+      updateComparisonAndTransect();
+      updatePresetQuestionsUI();
+      syncUrlState();
     }
   }
 
   btnCompare.addEventListener("click", () => setCompareMode(!state.compareMode));
   document.getElementById("btnClearCompare").addEventListener("click", () => setCompareMode(false));
+  document.getElementById("btnCloseComparePanel").addEventListener("click", () => setCompareMode(false));
 
-  // Yapay Zekaya Soru Sorma
+  // Yapay Zekaya Soru Sorma & Sohbet Temizleme
   document.getElementById("formAiAsk").addEventListener("submit", (e) => {
     e.preventDefault();
     const input = document.getElementById("inputAiQuestion");
-    if (!state.primaryAnalysis || !input.value.trim()) return;
-    requestAiCommentary(state.primaryAnalysis, input.value.trim());
+    const q = input.value.trim();
+    if (!state.primaryAnalysis || !q) return;
+    input.value = "";
+    requestAiCommentary(state.primaryAnalysis, q);
   });
 
-  document.querySelectorAll(".preset-q").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const q = btn.dataset.q;
-      document.getElementById("inputAiQuestion").value = q;
-      if (state.primaryAnalysis) requestAiCommentary(state.primaryAnalysis, q);
-    });
+  document.getElementById("btnClearChat").addEventListener("click", () => {
+    if (!state.primaryAnalysis) return;
+    state.chatMessages = [];
+    state.aiLoadedForKey = null;
+    requestAiCommentary(state.primaryAnalysis, "", { isInitial: true });
   });
 
-  // TÜBİTAK 4006 Modalı
+  updatePresetQuestionsUI();
+
+  // TÜBİTAK 4006 Modalı (5-Fold + Mekansal Blok CV + Gerçek Saha Doğrulaması)
+  const modal = document.getElementById("tubitakModal");
   function populateTubitakModal() {
     const metricsEl = document.getElementById("modalModelMetrics");
+    const bmEl = document.getElementById("modalBenchmarkTable");
     const fiEl = document.getElementById("modalFeatureImportances");
     const labels = state.mlBundle.feature_labels_tr;
 
     metricsEl.innerHTML =
       Object.values(state.mlBundle.models)
-        .map(
-          (m) => `
+        .map((m) => {
+          const sp = m.metrics.spatial_r2 != null ? ` · Mekansal R² = ${m.metrics.spatial_r2.toFixed(4)}` : "";
+          return `
           <div class="m-stat">
-            <strong>${m.title}</strong>
-            <span>R² = ${m.metrics.r2.toFixed(4)} · MAE = ${m.metrics.mae} · RMSE = ${m.metrics.rmse}</span>
-          </div>`
-        )
+            <strong>${escapeHtml(m.title)}</strong>
+            <span>5-Fold R² = ${m.metrics.r2.toFixed(4)} (MAE ${m.metrics.mae})${sp}</span>
+          </div>`;
+        })
         .join("") +
       `<div class="m-stat m-stat-wide">
-        <strong>⏳ Zaman Serisi Gelecek Modeli: Mistral AI Timestral-5M (mistralai/Timestral-5M)</strong>
+        <strong>Zaman Serisi Gelecek Modeli: Mistral AI Timestral-5M (mistralai/Timestral-5M)</strong>
         <span>5.21M Parametre · 8 Katman Time/Variate Transformer · 32'lik Yama (DHF) · 21 Olasılıksal Kantil (P01–P99)</span>
       </div>`;
+
+    const benchmarks = state.mlBundle.benchmark_validation || [];
+    if (bmEl && benchmarks.length) {
+      bmEl.innerHTML =
+        `<div class="bm-row bm-head"><span>Referans Saha</span><span>Tahmin</span><span>Beklenen</span><span>Durum</span></div>` +
+        benchmarks
+          .map(
+            (b) => `
+          <button type="button" class="bm-row" data-lat="${b.lat}" data-lon="${b.lon}" data-layer="ai_${b.model}">
+            <span>${escapeHtml(b.name)}</span>
+            <span class="bm-num">${b.metric}: ${b.predicted}</span>
+            <span class="bm-num">${escapeHtml(b.expected)}</span>
+            <span class="bm-badge ${b.passed ? "bm-pass" : "bm-warn"}">${b.passed ? "DOĞRULANDI" : "SINIRDA"}</span>
+          </button>`
+          )
+          .join("");
+
+      bmEl.querySelectorAll("button.bm-row").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          modal.classList.add("hidden");
+          const lat = parseFloat(btn.dataset.lat);
+          const lon = parseFloat(btn.dataset.lon);
+          const layer = btn.dataset.layer;
+          if (state.mode !== "webgl") switchToWebGLMode();
+          setActiveLayerUI(layer);
+          state.terrain3D.flyTo(lat, lon, 5.1);
+          selectPoint(lat, lon, { resetCustomParcel: true });
+        });
+      });
+    }
 
     fiEl.innerHTML = Object.values(state.mlBundle.models)
       .map((m) => {
@@ -1314,12 +2073,12 @@
           .slice(0, 4);
         return `
           <div class="fi-card">
-            <h4>${m.title}</h4>
+            <h4>${escapeHtml(m.title)}</h4>
             ${sortedFi
               .map(
                 ([fk, val]) => `
                 <div class="fi-bar-row">
-                  <span>${labels[fk] || fk}</span>
+                  <span>${escapeHtml(labels[fk] || fk)}</span>
                   <div class="fi-track"><div class="fi-fill" style="transform:scaleX(${Math.min(1, (val * 1.4) / 100).toFixed(3)})"></div></div>
                   <strong>%${val.toFixed(1)}</strong>
                 </div>`
@@ -1331,13 +2090,58 @@
   }
   populateTubitakModal();
 
-  const modal = document.getElementById("tubitakModal");
   document.getElementById("btnTubitakModal").addEventListener("click", () => modal.classList.remove("hidden"));
   document.getElementById("btnCloseModal").addEventListener("click", () => modal.classList.add("hidden"));
   modal.addEventListener("click", (e) => {
     if (e.target === modal) modal.classList.add("hidden");
   });
 
-  // İlk Açılışta Örnek Başlangıç Noktası (Ankara Merkez) Analizini Göster
-  await selectPoint(39.93, 32.86, { resetCustomParcel: true });
+  // Global ESC Kısayolu (Modal, Popover, Çizim, Arama)
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!modal.classList.contains("hidden")) {
+      modal.classList.add("hidden");
+      return;
+    }
+    const pop = document.getElementById("webglControls");
+    if (pop?.open) {
+      pop.open = false;
+      return;
+    }
+    if (state.liveMap?.drawingMode) {
+      state.liveMap.cancelDrawingParcel();
+      document.getElementById("drawBanner").classList.add("hidden");
+      return;
+    }
+    closeSearchDropdown();
+  });
+
+  // URL Parametrelerinden veya Varsayılan Ankara Merkez'den Başlat
+  const urlParams = new URLSearchParams(window.location.search);
+  const initLat = parseFloat(urlParams.get("lat"));
+  const initLon = parseFloat(urlParams.get("lon"));
+  const initLayer = urlParams.get("layer");
+  const initLat2 = parseFloat(urlParams.get("lat2"));
+  const initLon2 = parseFloat(urlParams.get("lon2"));
+
+  if (initLayer && document.querySelector(`.layer-pill[data-layer="${initLayer}"]`)) {
+    setActiveLayerUI(initLayer);
+  }
+
+  const startLat = Number.isFinite(initLat) ? initLat : 39.93;
+  const startLon = Number.isFinite(initLon) ? initLon : 32.86;
+  await selectPoint(startLat, startLon, { resetCustomParcel: true });
+
+  if (Number.isFinite(initLat2) && Number.isFinite(initLon2)) {
+    setCompareMode(true);
+    await selectPoint(initLat2, initLon2, { asSecondary: true });
+  }
+
+  if (urlParams.get("mode") === "live") {
+    await switchToLiveMode({ lat: startLat, lon: startLon, zoom: 14.5 });
+  }
+
+  // Başlangıç Yükleme Ekranını Yumuşakça Kaldır
+  bootOverlay?.classList.add("is-done");
+  setTimeout(() => bootOverlay?.classList.add("hidden"), 260);
 })();

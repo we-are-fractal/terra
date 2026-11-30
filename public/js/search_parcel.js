@@ -622,6 +622,8 @@
     const gesKwp = Math.round(areaDonum * 72 * usableSlopeFactor);
     const gesMwhYear = Math.round((gesKwp * analysis.engineering.est_pv_kwh_kwp) / 1000 * 10) / 10;
     const householdsEq = Math.max(1, Math.round(gesMwhYear / 3.2));
+    // Türkiye elektrik şebekesi ortalama emisyon faktörü (~0.44 ton CO2 / MWh)
+    const co2SavedTons = Math.max(1, Math.round(gesMwhYear * 0.44));
     const rainwaterTons = Math.round(areaM2 * (m.precip_mm / 1000.0) * 0.72);
 
     let gradingClass = "Düz / Minimal Tesviye (Düşük Maliyet)";
@@ -634,7 +636,7 @@
 
     const summaryText =
       `**Mistral AI Timestral-5M** (21 kantilli olasılıksal zaman serisi modeli) 192 aylık geçmiş seriyi analiz ederek **2035** yılı için medyan sıcaklığı **${p2035.temp}°C** *(P10–P90 güven aralığı: ${p2035.temp_q[0]}°C – ${p2035.temp_q[4]}°C)* ve medyan yağışı **${p2035.precip} mm** *(${p2035.precip_q[0]}–${p2035.precip_q[4]} mm)* olarak öngörmektedir. ` +
-      `**${areaDonum.toFixed(1)} dönüm (${areaM2.toLocaleString("tr-TR")} m²)** arazide GES kurulumuyla **${gesKwp.toLocaleString("tr-TR")} kWp** (~**${gesMwhYear.toLocaleString("tr-TR")} MWh/yıl**) üretim veya yılda **${rainwaterTons.toLocaleString("tr-TR")} ton** yağmur suyu hasadı mümkündür.`;
+      `**${areaDonum.toFixed(1)} dönüm (${areaM2.toLocaleString("tr-TR")} m²)** arazide GES kurulumuyla **${gesKwp.toLocaleString("tr-TR")} kWp** (~**${gesMwhYear.toLocaleString("tr-TR")} MWh/yıl**, **${householdsEq.toLocaleString("tr-TR")} hane** eşdeğeri ve yılda **${co2SavedTons.toLocaleString("tr-TR")} ton CO₂** tasarrufu) veya yılda **${rainwaterTons.toLocaleString("tr-TR")} ton** yağmur suyu hasadı mümkündür.`;
 
     return {
       source_mode: sourceMode,
@@ -648,6 +650,7 @@
         ges_kwp: gesKwp,
         ges_mwh_yr: gesMwhYear,
         households_eq: householdsEq,
+        co2_saved_tons: co2SavedTons,
         rainwater_tons: rainwaterTons,
         frost_days: frostDays,
         gdd_annual: gddAnnual,
@@ -657,9 +660,54 @@
         grading_class: gradingClass,
         veg_current: Math.round(recentVeg),
         veg_2035: p2035.veg_index,
-        temp_2035: p2035.temp
+        temp_2035: p2035.temp,
+        temp_2035_range: [p2035.temp_q[0], p2035.temp_q[4]],
+        precip_2035: p2035.precip
       },
       summary_text: summaryText
+    };
+  }
+
+  function buildParcelGeoJSON(ringLonLat, analysis, devData) {
+    if (!ringLonLat || ringLonLat.length < 3) return null;
+    const closed =
+      ringLonLat[0][0] === ringLonLat[ringLonLat.length - 1][0] &&
+      ringLonLat[0][1] === ringLonLat[ringLonLat.length - 1][1]
+        ? ringLonLat
+        : [...ringLonLat, ringLonLat[0]];
+    const st = devData?.stats || computePolygonStats(closed);
+    return {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {
+            source: "TÜR·3D İKLİM AI (TÜBİTAK 4006)",
+            province: analysis?.location?.province || "",
+            region: analysis?.location?.region || "",
+            terrain_type: analysis?.location?.terrain_type || "",
+            area_m2: st.area_m2,
+            area_donum: st.area_donum,
+            perimeter_m: st.perimeter_m,
+            elevation_m: analysis?.metrics?.elevation_m ?? null,
+            slope_deg: analysis?.metrics?.slope_deg ?? null,
+            precip_mm: analysis?.metrics?.precip_mm ?? null,
+            wind_ms: analysis?.metrics?.wind_ms ?? null,
+            ai_ges: analysis?.ai_scores?.ges ?? null,
+            ai_res: analysis?.ai_scores?.res ?? null,
+            ai_agri: analysis?.ai_scores?.agri ?? null,
+            ai_risk: analysis?.ai_scores?.risk ?? null,
+            ges_kwp: st.ges_kwp ?? null,
+            ges_mwh_yr: st.ges_mwh_yr ?? null,
+            co2_saved_tons: st.co2_saved_tons ?? null,
+            temp_2035: st.temp_2035 ?? null
+          },
+          geometry: {
+            type: "Polygon",
+            coordinates: [closed]
+          }
+        }
+      ]
     };
   }
 
@@ -669,6 +717,7 @@
     reverseGeocode,
     makeSquareParcelPolygon,
     computePolygonStats,
-    computeLandDevelopmentAndStats
+    computeLandDevelopmentAndStats,
+    buildParcelGeoJSON
   };
 })();

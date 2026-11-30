@@ -18,16 +18,16 @@
 ## Özellikler
 
 - **Hibrit 3D Harita Motoru:**
-  - **3D Harita (WebGL):** AWS Terrarium SRTM (`z=7`) gerçek yükselti verisi ve GADM 4.1 resmi Türkiye sınırlarından üretilmiş, çevrimdışı da çalışabilen 340×160 çözünürlüklü (~108.000 üçgen) özel WebGL 3D kabartma harita ve 7 etkileşimli katman (*Fiziki, Eğim, Yağış, Rüzgar, GES, RES, Afet*).
-  - **Uydu ve Parsel Görünümü (MapLibre GL):** Sokak, bina ve parsel düzeyinde 3D uydu yakınlaştırması, dönüm seçimi ve harita üzerinde çokgen arazi sınırı çizimi.
+  - **3D Harita (WebGL):** AWS Terrarium SRTM (`z=7`) gerçek yükselti verisi ve GADM 4.1 resmi Türkiye sınırlarından üretilmiş, çevrimdışı PWA olarak da çalışabilen 340×160 çözünürlüklü (~108.000 üçgen) özel WebGL 3D kabartma harita ve 9 etkileşimli katman (*Fiziki, Eğim, Sıcaklık, Yağış, Rüzgar, GES, RES, Tarım, Afet*), mevsimsel güneş açısı, çok kriterli saha filtresi (MCDA), 2035 iklim senaryosu ve 3D yükselti kesiti.
+  - **Uydu ve Parsel Görünümü (MapLibre GL):** Sokak, bina ve parsel düzeyinde 3D uydu yakınlaştırması, dönüm seçimi, geri al (Undo) destekli çokgen arazi sınırı çizimi ve GeoJSON dışa aktarımı.
 - **Anlık Nokta ve Arazi Analizi:** Haritada tıklanan veya aranan herhangi bir koordinat/adres için **yükselti (`m`)**, **eğim (`°` ve `%`)**, **yamaç bakısı**, **yıllık ortalama yağış (`mm`)** ve **hakim rüzgar hızı/yönü (`m/s`, `km/sa`)** hesabı.
-- **Açıklanabilir Makine Öğrenmesi (GBDT + XAI):** Python ile eğitilmiş ve 5-katlı çapraz doğrulamadan (5-Fold CV) geçirilmiş 4 ayrı *Gradient Boosted Decision Trees* modeli:
-  - **Güneş Enerjisi (GES):** $R^2 = 0.9796$
-  - **Rüzgar Enerjisi (RES):** $R^2 = 0.9803$
-  - **Tarımsal Üretim Uygunluğu:** $R^2 = 0.9899$
-  - **Heyelan ve Erozyon Afet Riski:** $R^2 = 0.9846$
+- **Açıklanabilir Makine Öğrenmesi (GBDT + XAI + Mekansal Doğrulama):** Python ile eğitilmiş, 5-Katlı Çapraz Doğrulama (5-Fold CV), Mekansal Blok CV (Spatial Block CV) ve 5 gerçek Türkiye referans sahasında doğrulanmış 4 ayrı *Gradient Boosted Decision Trees* modeli:
+  - **Güneş Enerjisi (GES):** 5-Fold $R^2 = 0.9767$ · Mekansal $R^2 = 0.9594$
+  - **Rüzgar Enerjisi (RES):** 5-Fold $R^2 = 0.9798$ · Mekansal $R^2 = 0.9573$
+  - **Tarımsal Üretim Uygunluğu:** 5-Fold $R^2 = 0.9901$ · Mekansal $R^2 = 0.9870$
+  - **Heyelan ve Erozyon Afet Riski:** 5-Fold $R^2 = 0.9865$ · Mekansal $R^2 = 0.9695$
 - **Mistral AI `Timestral-5M` ile 2035 İklim Projeksiyonu:** 192 aylık geçmiş seriyi 32'lik yamalarla analiz ederek 2025–2035 dönemi için 21 olasılıksal kantil (`P10–P90` güven bandı) üreten tarayıcı içi Web Worker çıkarım motoru ve etkileşimli grafik nokta ipuçları.
-- **Üretken Yapay Zeka Danışmanı:** Sunucu taraflı `GEMINI_API_KEY` ortam değişkeni ile çalışan canlı Gemini uzman değerlendirmesi ve çevrimdışı yedek uzman motoru.
+- **Tam Bağlamlı Üretken Yapay Zeka Danışmanı:** Parsel kapasitesi, 2035 Timestral tahminleri, XAI faktörleri ve kıyaslama bağlamını bilen sohbet geçmişli canlı Gemini uzman değerlendirmesi ve çevrimdışı yedek uzman motoru.
 
 ---
 

@@ -162,7 +162,7 @@
     slope: {
       title: "Arazi Eğimi (Derece °)",
       css: "linear-gradient(90deg, #10b981, #a3e635, #facc15, #f97316, #ef4444, #a855f7)",
-      ticks: ["0° Düz", "5°", "12°", "20°", "30°+ Dik"],
+      ticks: ["0°", "5°", "12°", "20°", "30°+"],
       stops: [
         [0, [0.07, 0.72, 0.50]],
         [4, [0.55, 0.86, 0.25]],
@@ -175,7 +175,7 @@
     precip: {
       title: "Yıllık Ortalama Yağış (mm/yıl)",
       css: "linear-gradient(90deg, #f59e0b, #fde047, #34d399, #0ea5e9, #2563eb, #4338ca)",
-      ticks: ["250 mm", "500 mm", "850 mm", "1400 mm", "2200+ mm"],
+      ticks: ["250", "500", "850", "1400", "2200+"],
       stops: [
         [260, [0.93, 0.58, 0.12]],
         [400, [0.96, 0.84, 0.28]],
@@ -186,9 +186,9 @@
       ]
     },
     wind: {
-      title: "Yıllık Ortalama Rüzgar Hızı (10m - m/s)",
+      title: "Yıllık Ortalama Rüzgar Hızı (m/s)",
       css: "linear-gradient(90deg, #1e3a8a, #0284c7, #06b6d4, #10b981, #facc15, #f43f5e)",
-      ticks: ["1.8 m/s", "3.0 m/s", "4.5 m/s", "6.0 m/s", "7.5+ m/s"],
+      ticks: ["1.8", "3.0", "4.5", "6.0", "7.5+"],
       stops: [
         [1.8, [0.14, 0.26, 0.56]],
         [2.8, [0.05, 0.52, 0.78]],
@@ -199,9 +199,9 @@
       ]
     },
     ai_ges: {
-      title: "AI Güneş Enerjisi (GES) Uygunluk Skoru (0-100)",
+      title: "AI Güneş Enerjisi (GES · 0–100)",
       css: "linear-gradient(90deg, #1e293b, #3b82f6, #10b981, #facc15, #f97316, #ef4444)",
-      ticks: ["20 Düşük", "45", "65 İyi", "80", "95 Çok Yüksek"],
+      ticks: ["20", "45", "65", "80", "95+"],
       stops: [
         [20, [0.18, 0.28, 0.48]],
         [45, [0.14, 0.58, 0.78]],
@@ -212,9 +212,9 @@
       ]
     },
     ai_res: {
-      title: "AI Rüzgar Enerjisi (RES) Uygunluk Skoru (0-100)",
+      title: "AI Rüzgar Enerjisi (RES · 0–100)",
       css: "linear-gradient(90deg, #1e293b, #2563eb, #06b6d4, #34d399, #fde047, #ec4899)",
-      ticks: ["15 Düşük", "35", "55 Orta", "75 İyi", "92+ İdeal"],
+      ticks: ["15", "35", "55", "75", "92+"],
       stops: [
         [12, [0.15, 0.22, 0.38]],
         [32, [0.15, 0.42, 0.82]],
@@ -224,10 +224,36 @@
         [94, [0.94, 0.26, 0.62]]
       ]
     },
+    temp: {
+      title: "Yıllık Ortalama Sıcaklık (°C)",
+      css: "linear-gradient(90deg, #1d4ed8, #0ea5e9, #10b981, #eab308, #f97316, #dc2626)",
+      ticks: ["2°", "7°", "12°", "16°", "20°+"],
+      stops: [
+        [2, [0.16, 0.36, 0.82]],
+        [6.5, [0.09, 0.62, 0.88]],
+        [10.5, [0.16, 0.72, 0.56]],
+        [14.0, [0.92, 0.76, 0.16]],
+        [17.5, [0.96, 0.48, 0.12]],
+        [20.5, [0.86, 0.18, 0.18]]
+      ]
+    },
+    ai_agri: {
+      title: "AI Tarımsal Uygunluk (0–100)",
+      css: "linear-gradient(90deg, #334155, #92400e, #ca8a04, #65a30d, #10b981, #34d399)",
+      ticks: ["15", "38", "60", "80", "95+"],
+      stops: [
+        [12, [0.22, 0.27, 0.34]],
+        [32, [0.58, 0.34, 0.14]],
+        [52, [0.80, 0.62, 0.12]],
+        [70, [0.44, 0.68, 0.16]],
+        [84, [0.08, 0.72, 0.50]],
+        [95, [0.24, 0.86, 0.62]]
+      ]
+    },
     ai_risk: {
-      title: "AI Heyelan ve Erozyon Afet Riski (0-100)",
+      title: "AI Heyelan & Erozyon Riski (0–100)",
       css: "linear-gradient(90deg, #059669, #84cc16, #eab308, #f97316, #dc2626, #7f1d1d)",
-      ticks: ["10 Güvenli", "30", "50 Orta", "70 Yüksek", "90+ Kritik"],
+      ticks: ["10", "30", "50", "70", "90+"],
       stops: [
         [8, [0.06, 0.62, 0.42]],
         [25, [0.52, 0.80, 0.18]],
@@ -274,6 +300,7 @@
     varying vec3 vWorldPos;
 
     uniform vec3 uEye;
+    uniform vec3 uSunDir;
     uniform float uTime;
     uniform float uIsNaturalElev;
 
@@ -290,9 +317,9 @@
       float elevM = vMeta.z;
       float slopeDeg = vMeta.w;
 
-      // Klasik kartografik Kuzeybatı güneş açısı + gökyüzü dolgu ışığı
-      vec3 sunDir = normalize(vec3(-0.56, 0.68, -0.47));
-      vec3 fillDir = normalize(vec3(0.48, 0.52, 0.70));
+      // Dinamik mevsimsel güneş açısı + gökyüzü dolgu ışığı
+      vec3 sunDir = normalize(uSunDir);
+      vec3 fillDir = normalize(vec3(-uSunDir.x * 0.7, 0.55, -uSunDir.z * 0.6 + 0.35));
       vec3 viewDir = normalize(uEye - vWorldPos);
 
       // 1) DENİZ YÜZEYİ (Gerçek batimetri derinlik geçişli)
@@ -396,9 +423,17 @@
 
       this.activeLayer = "elev";
       this.exag = 1.9;
-      this.showWind = true;
+      const prefersReduced =
+        typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.showWind = !prefersReduced;
       this.showLabels = true;
       this.paused = false;
+      this.tabHidden = document.hidden;
+      this.sunSeason = 0; // -1: 21 Aralık Kış · 0: Klasik Ekinoks · +1: 21 Haziran Yaz
+      this.sunDir = new Float32Array([-0.56, 0.68, -0.47]);
+      this.suitabilityFilter = null;
+      this.bufTransect = null;
+      this.transectCount = 0;
 
       this.cam = {
         target: [0.0, 0.10, 0.06],
@@ -417,6 +452,7 @@
       this.invVPMatrix = null;
 
       this._initGL();
+      if (!this.gl) return;
       this._buildTerrainMesh();
       this._buildBorderLines();
       this._initWindParticles();
@@ -430,6 +466,13 @@
         });
         this._ro.observe(this.canvas.parentElement);
       }
+
+      document.addEventListener("visibilitychange", () => {
+        this.tabHidden = document.hidden;
+        if (!document.hidden) {
+          this._lastFrameTime = performance.now();
+        }
+      });
 
       this._startTime = performance.now();
       this._lastFrameTime = this._startTime;
@@ -460,16 +503,39 @@
     _initGL() {
       const gl = this.canvas.getContext("webgl", { antialias: true, alpha: false });
       if (!gl) {
-        alert("Tarayıcınızda WebGL desteği bulunamadı.");
+        if (this.callbacks.onError) {
+          this.callbacks.onError("Tarayıcınızda WebGL desteği bulunamadı; Uydu görünümünü kullanabilirsiniz.");
+        }
         return;
       }
       this.gl = gl;
+      this.hasUint32Idx = Boolean(gl.getExtension("OES_element_index_uint"));
       gl.enable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
       this.progTerrain = this._createProgram(VERT_SRC, FRAG_SRC);
       this.progLine = this._createProgram(LINE_VERT, LINE_FRAG);
+
+      // Uniform ve attribute konumlarını bir kez önbelleğe al (60 FPS sıfır lookup maliyeti)
+      this.locTerrain = {
+        uVP: gl.getUniformLocation(this.progTerrain, "uVP"),
+        uExag: gl.getUniformLocation(this.progTerrain, "uExag"),
+        uEye: gl.getUniformLocation(this.progTerrain, "uEye"),
+        uSunDir: gl.getUniformLocation(this.progTerrain, "uSunDir"),
+        uTime: gl.getUniformLocation(this.progTerrain, "uTime"),
+        uIsNaturalElev: gl.getUniformLocation(this.progTerrain, "uIsNaturalElev"),
+        aPos: gl.getAttribLocation(this.progTerrain, "aPos"),
+        aNormal: gl.getAttribLocation(this.progTerrain, "aNormal"),
+        aColor: gl.getAttribLocation(this.progTerrain, "aColor"),
+        aMeta: gl.getAttribLocation(this.progTerrain, "aMeta")
+      };
+      this.locLine = {
+        uVP: gl.getUniformLocation(this.progLine, "uVP"),
+        uExag: gl.getUniformLocation(this.progLine, "uExag"),
+        uLineColor: gl.getUniformLocation(this.progLine, "uLineColor"),
+        aLinePos: gl.getAttribLocation(this.progLine, "aLinePos")
+      };
     }
 
     _sampleBaseElevNorm(lat, lon) {
@@ -530,7 +596,6 @@
         for (let c = 0; c < cols; c++) {
           const idx = r * cols + c;
           if (mask[r][c] === 2 || mask[r][c] === 0) {
-            // Deniz ve iç göl yüzeyleri tam yatay ayna düzlemindedir
             normArr[idx * 3 + 0] = 0.0;
             normArr[idx * 3 + 1] = 1.0;
             normArr[idx * 3 + 2] = 0.0;
@@ -552,7 +617,9 @@
       }
 
       const numQuads = (rows - 1) * (cols - 1);
-      const indices = new Uint16Array(numQuads * 6);
+      const use32 = nVerts > 65535 && this.hasUint32Idx;
+      const indices = use32 ? new Uint32Array(numQuads * 6) : new Uint16Array(numQuads * 6);
+      this.indexType = use32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
       let ptr = 0;
       for (let r = 0; r < rows - 1; r++) {
         for (let c = 0; c < cols - 1; c++) {
@@ -829,18 +896,23 @@
     }
 
     setLayer(layerKey) {
-      if (!LAYER_PALETTES[layerKey]) return;
+      if (!LAYER_PALETTES[layerKey] || !this.gl) return;
       this.activeLayer = layerKey;
       const pal = LAYER_PALETTES[layerKey];
-      const { rows, cols, mask, precip, temp } = this.grid;
+      const { rows, cols, mask, precip, temp, slope } = this.grid;
 
       let source2D = this.grid.elev;
       if (layerKey === "slope") source2D = this.grid.slope;
+      else if (layerKey === "temp") source2D = this.grid.temp;
       else if (layerKey === "precip") source2D = this.grid.precip;
       else if (layerKey === "wind") source2D = this.grid.wind;
       else if (layerKey === "ai_ges") source2D = this.aiGrids.ai_ges;
       else if (layerKey === "ai_res") source2D = this.aiGrids.ai_res;
+      else if (layerKey === "ai_agri") source2D = this.aiGrids.ai_agri;
       else if (layerKey === "ai_risk") source2D = this.aiGrids.ai_risk;
+
+      const flt = this.suitabilityFilter && this.suitabilityFilter.active ? this.suitabilityFilter : null;
+      const fltGrid = flt ? this.aiGrids[flt.layerKey] || this.aiGrids.ai_ges : null;
 
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
@@ -851,8 +923,7 @@
             this.colorArr[idx * 3 + 2] = 0.26;
           } else {
             let rgb = lerpColor(pal.stops, source2D[r][c]);
-            // Fiziki topoğrafya katmanında nemli orman kuşaklarına (Karadeniz/kıyılar) doğal bitki örtüsü yeşili,
-            // kurak havzalara (Konya/Harran/Iğdır) doğal step beji tonu harmanla!
+            // Fiziki topoğrafya katmanında nemli orman kuşaklarına doğal yeşil, kurak havzalara step beji harmanla
             if (layerKey === "elev" && source2D[r][c] < 2100) {
               const lush = Math.max(0, Math.min(1, (precip[r][c] - 580) / 1100));
               const arid = Math.max(0, Math.min(1, (430 - precip[r][c]) / 180)) * (temp[r][c] > 9 ? 1 : 0.4);
@@ -869,6 +940,21 @@
                 rgb[2] * (1 - arid * 0.32) + steppeTint[2] * (arid * 0.32)
               ];
             }
+
+            // Çok kriterli saha filtresi (MCDA) aktifse koşulu sağlamayan hücreleri bazalt tonuna kıs
+            if (flt && mask[r][c] === 1 && fltGrid) {
+              const sc = fltGrid[r][c];
+              const okScore = flt.direction === "lte" ? sc <= flt.threshold : sc >= flt.threshold;
+              const okSlope = slope[r][c] <= flt.maxSlope;
+              if (!okScore || !okSlope) {
+                rgb = [
+                  rgb[0] * 0.22 + 0.08,
+                  rgb[1] * 0.22 + 0.10,
+                  rgb[2] * 0.22 + 0.13
+                ];
+              }
+            }
+
             this.colorArr[idx * 3 + 0] = rgb[0];
             this.colorArr[idx * 3 + 1] = rgb[1];
             this.colorArr[idx * 3 + 2] = rgb[2];
@@ -882,6 +968,55 @@
       if (this.callbacks.onLegendChange) {
         this.callbacks.onLegendChange(pal);
       }
+    }
+
+    setAiGrids(nextAiGrids) {
+      this.aiGrids = nextAiGrids;
+      this.setLayer(this.activeLayer);
+    }
+
+    setSuitabilityFilter(filterOrNull) {
+      this.suitabilityFilter = filterOrNull && filterOrNull.active ? { ...filterOrNull } : null;
+      this.setLayer(this.activeLayer);
+    }
+
+    setSunSeason(seasonNorm) {
+      // -1: 21 Aralık Kış (alçak güney güneşi) · 0: Klasik kartografik · +1: 21 Haziran Yaz (yüksek güneş)
+      this.sunSeason = Math.max(-1, Math.min(1, Number(seasonNorm) || 0));
+      if (Math.abs(this.sunSeason) < 0.05) {
+        this.sunDir[0] = -0.56;
+        this.sunDir[1] = 0.68;
+        this.sunDir[2] = -0.47;
+        return;
+      }
+      const elevRad = ((46 + this.sunSeason * 24) * Math.PI) / 180; // 22° (Kış) .. 70° (Yaz)
+      const azRad = ((-125 + this.sunSeason * 35) * Math.PI) / 180;
+      const cosE = Math.cos(elevRad);
+      this.sunDir[0] = Math.cos(azRad) * cosE;
+      this.sunDir[1] = Math.sin(elevRad);
+      this.sunDir[2] = Math.sin(azRad) * cosE;
+    }
+
+    setTransectPath(pointsOrNull) {
+      if (!this.gl) return;
+      const gl = this.gl;
+      if (this.bufTransect) {
+        gl.deleteBuffer(this.bufTransect);
+        this.bufTransect = null;
+        this.transectCount = 0;
+      }
+      if (!pointsOrNull || pointsOrNull.length < 2) return;
+      const verts = new Float32Array(pointsOrNull.length * 3);
+      for (let i = 0; i < pointsOrNull.length; i++) {
+        const pt = pointsOrNull[i];
+        verts[i * 3 + 0] = lonToX(pt.lon);
+        verts[i * 3 + 1] = Math.max(0.008, this._sampleBaseElevNorm(pt.lat, pt.lon)) + 0.012;
+        verts[i * 3 + 2] = latToZ(pt.lat);
+      }
+      this.bufTransect = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufTransect);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      this.transectCount = pointsOrNull.length;
     }
 
     setExaggeration(val) {
@@ -988,29 +1123,64 @@
     }
 
     _bindEvents() {
-      let dragging = false;
+      const pointers = new Map();
       let dragMode = "orbit";
-      let lastX = 0, lastY = 0;
       let movedDist = 0;
+      let prevPinchDist = null;
+      let prevPinchMid = null;
+      let wasMultiTouch = false;
 
+      this.canvas.style.touchAction = "none";
       this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
       this.canvas.addEventListener("pointerdown", (e) => {
-        dragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
-        movedDist = 0;
-        dragMode = e.button === 2 || e.shiftKey ? "pan" : "orbit";
-        this.canvas.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
+        try {
+          this.canvas.setPointerCapture(e.pointerId);
+        } catch (_) {}
+
+        if (pointers.size === 1) {
+          movedDist = 0;
+          wasMultiTouch = false;
+          dragMode = e.button === 2 || e.shiftKey ? "pan" : "orbit";
+        } else if (pointers.size === 2) {
+          wasMultiTouch = true;
+          const pts = [...pointers.values()];
+          prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+          prevPinchMid = [(pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5];
+        }
       });
 
       this.canvas.addEventListener("pointermove", (e) => {
-        if (dragging) {
-          const dx = e.clientX - lastX;
-          const dy = e.clientY - lastY;
-          lastX = e.clientX;
-          lastY = e.clientY;
+        if (pointers.has(e.pointerId)) {
+          const prev = pointers.get(e.pointerId);
+          const dx = e.clientX - prev.x;
+          const dy = e.clientY - prev.y;
+          prev.x = e.clientX;
+          prev.y = e.clientY;
           movedDist += Math.hypot(dx, dy);
+
+          if (pointers.size >= 2) {
+            const pts = [...pointers.values()];
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+            const mid = [(pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5];
+            if (prevPinchDist) {
+              const scale = prevPinchDist / dist;
+              this.cam.goalDist = Math.max(2.8, Math.min(19.5, this.cam.goalDist * scale));
+            }
+            if (prevPinchMid) {
+              const mdx = mid[0] - prevPinchMid[0];
+              const mdy = mid[1] - prevPinchMid[1];
+              const panScale = this.cam.dist * 0.0016;
+              const cosY = Math.cos(this.cam.yaw);
+              const sinY = Math.sin(this.cam.yaw);
+              this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - mdx * cosY * panScale));
+              this.cam.goalTarget[2] = Math.max(-3.6, Math.min(3.6, this.cam.goalTarget[2] - (mdy * cosY - mdx * sinY * 0.3) * panScale));
+            }
+            prevPinchDist = dist;
+            prevPinchMid = mid;
+            return;
+          }
 
           if (dragMode === "orbit") {
             this.cam.goalYaw -= dx * 0.0055;
@@ -1031,16 +1201,24 @@
         }
       });
 
-      this.canvas.addEventListener("pointerup", (e) => {
-        if (!dragging) return;
-        dragging = false;
-        if (movedDist < 6 && e.button === 0) {
+      const handlePointerEnd = (e) => {
+        if (!pointers.has(e.pointerId)) return;
+        const endedBtn = pointers.get(e.pointerId).button;
+        pointers.delete(e.pointerId);
+        if (pointers.size < 2) {
+          prevPinchDist = null;
+          prevPinchMid = null;
+        }
+        if (pointers.size === 0 && !wasMultiTouch && movedDist < 7 && (endedBtn === 0 || e.pointerType === "touch")) {
           const hit = this._raycastScreen(e.clientX, e.clientY);
           if (hit && this.callbacks.onClick) {
             this.callbacks.onClick(hit.lat, hit.lon);
           }
         }
-      });
+      };
+
+      this.canvas.addEventListener("pointerup", handlePointerEnd);
+      this.canvas.addEventListener("pointercancel", handlePointerEnd);
 
       this.canvas.addEventListener(
         "wheel",
@@ -1300,7 +1478,7 @@
       requestAnimationFrame(this._animate);
       const dt = Math.min(0.05, Math.max(0.004, (now - (this._lastFrameTime || now)) * 0.001));
       this._lastFrameTime = now;
-      if (this.paused || !this.gl) return;
+      if (this.paused || this.tabHidden || !this.gl) return;
 
       const timeSec = (now - this._startTime) * 0.001;
       const lerp = 0.14;
@@ -1325,42 +1503,52 @@
       this.invVPMatrix = mat4Invert(this.vpMatrix);
 
       const gl = this.gl;
+      const lt = this.locTerrain;
+      const ll = this.locLine;
+
       gl.clearColor(0.025, 0.06, 0.12, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
       gl.useProgram(this.progTerrain);
-      gl.uniformMatrix4fv(gl.getUniformLocation(this.progTerrain, "uVP"), false, this.vpMatrix);
-      gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uExag"), this.exag);
-      gl.uniform3fv(gl.getUniformLocation(this.progTerrain, "uEye"), eye);
-      gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uTime"), timeSec);
-      gl.uniform1f(gl.getUniformLocation(this.progTerrain, "uIsNaturalElev"), this.activeLayer === "elev" ? 1.0 : 0.0);
+      gl.uniformMatrix4fv(lt.uVP, false, this.vpMatrix);
+      gl.uniform1f(lt.uExag, this.exag);
+      gl.uniform3fv(lt.uEye, eye);
+      gl.uniform3fv(lt.uSunDir, this.sunDir);
+      gl.uniform1f(lt.uTime, timeSec);
+      gl.uniform1f(lt.uIsNaturalElev, this.activeLayer === "elev" ? 1.0 : 0.0);
 
-      const bindAttr = (buf, name, size) => {
-        const loc = gl.getAttribLocation(this.progTerrain, name);
+      const bindAttr = (buf, loc, size) => {
         if (loc < 0) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
       };
-      bindAttr(this.bufPos, "aPos", 3);
-      bindAttr(this.bufNorm, "aNormal", 3);
-      bindAttr(this.bufColor, "aColor", 3);
-      bindAttr(this.bufMeta, "aMeta", 4);
+      bindAttr(this.bufPos, lt.aPos, 3);
+      bindAttr(this.bufNorm, lt.aNormal, 3);
+      bindAttr(this.bufColor, lt.aColor, 3);
+      bindAttr(this.bufMeta, lt.aMeta, 4);
 
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufIdx);
-      gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
+      gl.drawElements(gl.TRIANGLES, this.indexCount, this.indexType || gl.UNSIGNED_SHORT, 0);
 
       gl.useProgram(this.progLine);
-      gl.uniformMatrix4fv(gl.getUniformLocation(this.progLine, "uVP"), false, this.vpMatrix);
-      gl.uniform1f(gl.getUniformLocation(this.progLine, "uExag"), this.exag);
-      gl.uniform4f(gl.getUniformLocation(this.progLine, "uLineColor"), 0.85, 0.94, 1.0, 0.46);
+      gl.uniformMatrix4fv(ll.uVP, false, this.vpMatrix);
+      gl.uniform1f(ll.uExag, this.exag);
+      gl.uniform4f(ll.uLineColor, 0.85, 0.94, 1.0, 0.46);
 
-      const locLine = gl.getAttribLocation(this.progLine, "aLinePos");
-      gl.enableVertexAttribArray(locLine);
+      gl.enableVertexAttribArray(ll.aLinePos);
       for (const strip of this.borderStrips) {
         gl.bindBuffer(gl.ARRAY_BUFFER, strip.buf);
-        gl.vertexAttribPointer(locLine, 3, gl.FLOAT, false, 0, 0);
+        gl.vertexAttribPointer(ll.aLinePos, 3, gl.FLOAT, false, 0, 0);
         gl.drawArrays(gl.LINE_STRIP, 0, strip.count);
+      }
+
+      // Kıyaslama modunda iki nokta arası 3D topoğrafik kesit hattı
+      if (this.bufTransect && this.transectCount >= 2) {
+        gl.uniform4f(ll.uLineColor, 0.98, 0.75, 0.14, 0.95);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufTransect);
+        gl.vertexAttribPointer(ll.aLinePos, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.LINE_STRIP, 0, this.transectCount);
       }
 
       this._drawOverlay(timeSec, dt);

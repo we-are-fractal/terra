@@ -1,0 +1,29 @@
+{
+  "name": "TÜR·3D İKLİM — Türkiye 3D Topoğrafya ve İklim Karar Destek Sistemi",
+  "short_name": "TÜR·3D İKLİM",
+  "description": "TÜBİTAK 4006: Gerçek SRTM 3D Türkiye haritası, GBDT makine öğrenmesi, Mistral Timestral-5M 2035 projeksiyonu ve AI danışmanı.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0f14",
+  "theme_color": "#0b0f14",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "favicon-32.png",
+      "sizes": "32x32",
+      "type": "image/png"
+    }
+  ]
+}
