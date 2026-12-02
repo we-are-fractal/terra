@@ -3057,15 +3057,384 @@ button:active:not(:disabled) {
   color: var(--text-muted);
 }
 
+/* 4 Sekmeli Simülasyon Stüdyosu (Yağmur · Deprem · Yangın · Jeoloji) */
+.sim-studio-tabs.sim-studio-tabs-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.sim-fire-btn {
+  background: #9a3412;
+  border-color: rgba(251, 146, 60, 0.78);
+  color: #fff7ed;
+}
+
+.sim-fire-btn:hover {
+  background: #c2410c;
+  border-color: #fdba74;
+}
+
+.sim-rain-help-btn {
+  background: #0c4a6e;
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #e0f2fe;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  padding: 7px 8px;
+  white-space: nowrap;
+}
+
+.sim-rain-help-btn:hover {
+  background: #0369a1;
+  border-color: #7dd3fc;
+}
+
+/* Canlı Türkiye Depremleri Çekmecesi */
+.live-quake-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-quake-btn {
+  flex: 1;
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+  font-weight: 600;
+}
+
+.live-quake-btn:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.live-quake-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 158px;
+  overflow-y: auto;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.live-quake-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+  padding: 0 2px 3px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.live-quake-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  padding: 5px 7px;
+  color: #f8fafc;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s var(--ease-out-quart), border-color 0.14s var(--ease-out-quart);
+}
+
+.live-quake-row:hover {
+  background: var(--bg-card-hover);
+  border-color: #38bdf8;
+}
+
+.live-quake-mag {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.20);
+  color: #7dd3fc;
+  flex-shrink: 0;
+}
+
+.live-quake-mag.is-med {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde68a;
+}
+
+.live-quake-mag.is-hi {
+  background: rgba(225, 29, 72, 0.28);
+  color: #fda4af;
+}
+
+.live-quake-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-quake-time {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Tsunami Kıyı Uyarı Kartı */
+.tsunami-alert-box {
+  background: rgba(8, 51, 68, 0.72);
+  border: 1px solid rgba(34, 211, 238, 0.56);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  line-height: 1.44;
+  color: #cffafe;
+}
+
+.tsunami-alert-box strong {
+  color: #67e8f9;
+  font-family: var(--font-mono);
+}
+
+.tsunami-coast-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.tsunami-coast-chips span {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  background: rgba(6, 78, 99, 0.75);
+  border: 1px solid rgba(103, 232, 249, 0.35);
+  border-radius: 5px;
+  padding: 2px 6px;
+  color: #ecfeff;
+}
+
+/* TBDY 2018 Yapı Kırılganlığı (Fragility) Dağılım Çubuğu */
+.fragility-block {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 7px;
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fragility-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.fragility-select {
+  background: var(--bg-card);
+  color: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fragility-bar {
+  display: flex;
+  width: 100%;
+  height: 11px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #1e293b;
+  border: 1px solid var(--border-hairline);
+}
+
+.frag-seg {
+  height: 100%;
+  transition: width 0.24s var(--ease-out-quart);
+}
+
+.frag-none { background: #10b981; }
+.frag-slight { background: #84cc16; }
+.frag-mod { background: #facc15; }
+.frag-heavy { background: #f97316; }
+.frag-col { background: #dc2626; }
+
+.fragility-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+/* Gece/Gündüz Atmosfer Çipleri & Ses Düğmesi */
+.atmos-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.atmos-chip {
+  flex: 1;
+  padding: 4px 5px;
+  font-size: 11.5px;
+}
+
+.atmos-chip.is-active {
+  background: #064e3b;
+  border-color: rgba(52, 211, 153, 0.72);
+  color: #ffffff;
+}
+
+.audio-toggle-btn {
+  min-width: 34px;
+  padding-left: 8px;
+  padding-right: 8px;
+  text-align: center;
+}
+
+.audio-toggle-btn.is-active {
+  background: #064e3b;
+  border-color: var(--accent-emerald-light);
+  color: #ffffff;
+}
+
+/* Rehberli 3D Sinematik Turlar Açılır Menüsü & Altyazı Çubuğu */
+.tour-popover-panel {
+  width: 276px;
+}
+
+.tour-item-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease-out-quart), border-color 0.15s var(--ease-out-quart);
+}
+
+.tour-item-btn:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--accent-emerald-light);
+}
+
+.tour-item-btn strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.tour-item-btn span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.tour-hud-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 76px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 32px));
+  z-index: 18;
+  background: rgba(11, 16, 23, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(52, 211, 153, 0.50);
+  border-radius: 12px;
+  padding: 10px 13px;
+  box-shadow: var(--shadow-floating);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tour-hud-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tour-hud-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #064e3b;
+  color: #a7f3d0;
+  flex-shrink: 0;
+}
+
+.tour-hud-top strong {
+  font-size: 13px;
+  color: #ffffff;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tour-hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.tour-hud-caption {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #e2e8f0;
+}
+
+.tour-hud-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.tour-hud-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #10b981, #38bdf8);
+  transition: width 0.35s ease;
+}
+
 /* =========================================================================
-   DUYARLI YERLEŞİM (1120px · 900px · 680px · 420px / 320px SIFIR TAŞMA)
+   DUYARLI YERLEŞİM (1360px · 1120px · 900px · 680px · 420px / 320px SIFIR TAŞMA)
    ========================================================================= */
+@media (max-width: 1360px) {
+  .legend-box {
+    display: none;
+  }
+}
+
 @media (max-width: 1120px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr) 380px;
-  }
-  .legend-box {
-    display: none;
   }
 }
 

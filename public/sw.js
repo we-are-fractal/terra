@@ -3,7 +3,7 @@
  * Uygulama kabuğunu ve yerel DEM / GBDT / Timestral-5M ağırlıklarını önbelleğe alır;
  * internet bağlantısı kesildiğinde dahi tam 3D analiz ve 2035 projeksiyonu çalışır.
  */
-const CACHE_NAME = "tur3d-iklim-v8";
+const CACHE_NAME = "tur3d-iklim-v9";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -14,6 +14,7 @@ const SHELL_ASSETS = [
   "./js/timestral_worker.js",
   "./js/search_parcel.js",
   "./js/earth_sim.js",
+  "./js/sound_fx.js",
   "./js/webgl_terrain.js",
   "./js/live_map.js",
   "./js/app.js",

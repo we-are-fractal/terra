@@ -17,6 +17,7 @@
       this.marker2 = null;
       this.resizeObserver = null;
       this.showStreetLabels = true;
+      this.show3DBuildings = true;
 
       this.parcelRing = null;
       this.drawingMode = false;
@@ -302,6 +303,48 @@
           "circle-stroke-width": 2
         }
       });
+
+      // OpenFreeMap Gerçek OpenStreetMap 3D Binalar (zoom >= 13.5, ücretsiz/anahtarsız)
+      try {
+        this.map.addSource("openfreemap-buildings", {
+          type: "vector",
+          url: "https://tiles.openfreemap.org/planet"
+        });
+        this.map.addLayer(
+          {
+            id: "osm-3d-buildings",
+            source: "openfreemap-buildings",
+            "source-layer": "building",
+            type: "fill-extrusion",
+            minzoom: 13.5,
+            layout: {
+              visibility: this.show3DBuildings ? "visible" : "none"
+            },
+            paint: {
+              "fill-extrusion-color": [
+                "interpolate",
+                ["linear"],
+                ["coalesce", ["get", "render_height"], 10],
+                0, "#cbd5e1",
+                25, "#94a3b8",
+                65, "#7dd3fc"
+              ],
+              "fill-extrusion-height": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                13.5, 0,
+                14.4, ["coalesce", ["get", "render_height"], 9]
+              ],
+              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+              "fill-extrusion-opacity": 0.78
+            }
+          },
+          "parcel-fill"
+        );
+      } catch (err) {
+        console.warn("OpenFreeMap 3D bina katmanı eklenemedi:", err);
+      }
     }
 
     setStreetLabelsVisible(visible) {
@@ -310,6 +353,14 @@
       const v = visible ? "visible" : "none";
       if (this.map.getLayer("streets-overlay")) this.map.setLayoutProperty("streets-overlay", "visibility", v);
       if (this.map.getLayer("places-overlay")) this.map.setLayoutProperty("places-overlay", "visibility", v);
+    }
+
+    set3DBuildingsVisible(visible) {
+      this.show3DBuildings = Boolean(visible);
+      if (!this.map || !this.mapLoaded) return;
+      if (this.map.getLayer("osm-3d-buildings")) {
+        this.map.setLayoutProperty("osm-3d-buildings", "visibility", this.show3DBuildings ? "visible" : "none");
+      }
     }
 
     setParcelPolygon(ringLonLat) {

@@ -179,6 +179,9 @@
   let onQuakeTriggeredUI = () => {};
   let onQuakeTickUI = () => {};
   let onGeoTimeUpdateUI = () => {};
+  let onFireTickUI = () => {};
+  let onFireClickUI = () => {};
+  let onAtmosphereUpdateUI = () => {};
   state.terrain3D = new window.TurkeyTerrain3D(
     document.getElementById("terrainCanvas"),
     document.getElementById("overlayCanvas"),
@@ -193,6 +196,11 @@
       onQuakeTriggered: (impact, qState) => onQuakeTriggeredUI(impact, qState),
       onQuakeTick: (qState) => onQuakeTickUI(qState),
       onGeoTimeUpdate: (myVal, playing) => onGeoTimeUpdateUI(myVal, playing),
+      onFireTick: (fState) => onFireTickUI(fState),
+      onFireClick: (lat, lon) => onFireClickUI(lat, lon),
+      onAtmosphereUpdate: (aState) => onAtmosphereUpdateUI(aState),
+      onLightning: () => window.SoundFX?.triggerThunder(),
+      onAudioLevels: (levels) => window.SoundFX?.update(levels),
       onError: (msg) => showToast(msg, "error", 6000)
     }
   );
@@ -318,6 +326,8 @@
     overlayCanvasEl.classList.remove("hidden");
     document.getElementById("webglControls").classList.remove("hidden");
     document.getElementById("btnSimStudio")?.classList.remove("hidden");
+    document.getElementById("tourControls")?.classList.remove("hidden");
+    document.getElementById("btnAudioToggle")?.classList.remove("hidden");
     floatingLayersBar.classList.remove("hidden");
     legendBox.classList.remove("hidden");
     state.terrain3D.paused = false;
@@ -341,12 +351,15 @@
         return false;
       }
 
+      if (typeof stopActiveTour === "function") stopActiveTour();
       state.mode = "live";
       state.terrain3D.paused = true;
       terrainCanvasEl.classList.add("hidden");
       overlayCanvasEl.classList.add("hidden");
       document.getElementById("webglControls").classList.add("hidden");
       document.getElementById("btnSimStudio")?.classList.add("hidden");
+      document.getElementById("tourControls")?.classList.add("hidden");
+      document.getElementById("btnAudioToggle")?.classList.add("hidden");
       document.getElementById("simStudioPanel")?.classList.add("hidden");
       document.getElementById("btnSimStudio")?.classList.remove("is-active");
       document.getElementById("btnSimStudio")?.setAttribute("aria-expanded", "false");
@@ -392,6 +405,10 @@
 
   document.getElementById("chkStreetLabels").addEventListener("change", (e) => {
     state.liveMap.setStreetLabelsVisible(e.target.checked);
+  });
+
+  document.getElementById("chkOsm3DBuildings")?.addEventListener("change", (e) => {
+    state.liveMap.set3DBuildingsVisible(e.target.checked);
   });
 
   document.getElementById("btnInspectParcel").addEventListener("click", async () => {
@@ -1969,6 +1986,10 @@
     if (pop?.open && !e.target.closest("#webglControls")) {
       pop.open = false;
     }
+    const tourPop = document.getElementById("tourControls");
+    if (tourPop?.open && !e.target.closest("#tourControls")) {
+      tourPop.open = false;
+    }
   });
 
   document.querySelectorAll(".dock-tab").forEach((btn) => {
@@ -1979,7 +2000,7 @@
     pill.addEventListener("click", () => setActiveLayerUI(pill.dataset.layer));
   });
 
-  // Kabartma & Güneş Mevsimi
+  // Kabartma, Dinamik Gece/Gündüz, Mevsimsel Kar Sınırı & Web Audio Ses Kontrolü
   const sliderExag = document.getElementById("sliderExag");
   sliderExag.addEventListener("input", () => {
     const v = parseFloat(sliderExag.value);
@@ -1987,12 +2008,84 @@
     state.terrain3D.setExaggeration(v);
   });
 
-  const sliderSunSeason = document.getElementById("sliderSunSeason");
-  sliderSunSeason.addEventListener("input", () => {
-    const v = parseFloat(sliderSunSeason.value);
-    const lbl = v <= -0.35 ? "21 Ara (Kış)" : v >= 0.35 ? "21 Haz (Yaz)" : "Ekinoks";
-    document.getElementById("lblSunSeason").textContent = lbl;
-    state.terrain3D.setSunSeason(v);
+  const MONTH_NAMES_TR = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+  const sliderTimeOfDay = document.getElementById("sliderTimeOfDay");
+  const lblTimeOfDay = document.getElementById("lblTimeOfDay");
+  const btnDayCyclePlay = document.getElementById("btnDayCyclePlay");
+  const sliderSeasonMonth = document.getElementById("sliderSeasonMonth");
+  const lblSeasonMonth = document.getElementById("lblSeasonMonth");
+
+  function formatTimeOfDayLabel(hour) {
+    const h = ((Number(hour) % 24) + 24) % 24;
+    const hh = Math.floor(h);
+    const mm = Math.round((h - hh) * 60) >= 30 ? "30" : "00";
+    const hhStr = `${String(hh).padStart(2, "0")}:${mm}`;
+    const phase =
+      h >= 5.5 && h < 8.0 ? "Şafak" :
+      h >= 8.0 && h < 17.0 ? "Gündüz" :
+      h >= 17.0 && h < 20.0 ? "Gün Batımı" : "Gece Işıkları";
+    return `${hhStr} · ${phase}`;
+  }
+
+  function updateAtmosphereUI(aState) {
+    const h = aState?.timeOfDay ?? state.terrain3D.timeOfDay;
+    const m = Math.max(1, Math.min(12, Math.round(aState?.seasonMonth ?? state.terrain3D.seasonMonth)));
+    const playing = aState?.dayCyclePlaying ?? state.terrain3D.dayCyclePlaying;
+
+    if (sliderTimeOfDay) sliderTimeOfDay.value = String(Math.round(h * 2) / 2);
+    if (lblTimeOfDay) lblTimeOfDay.textContent = formatTimeOfDayLabel(h);
+    if (btnDayCyclePlay) {
+      btnDayCyclePlay.textContent = playing ? "❚❚" : "▶";
+      btnDayCyclePlay.setAttribute("aria-pressed", String(playing));
+    }
+    document.querySelectorAll(".atmos-chip[data-hour]").forEach((ch) => {
+      const chH = parseFloat(ch.dataset.hour);
+      ch.classList.toggle("is-active", Math.abs(chH - h) < 1.2);
+    });
+
+    const winterF = Math.cos((m - 1.3) * 0.5235988);
+    const snowM = Math.round((3420 + (1260 - 3420) * (winterF * 0.5 + 0.5)) / 50) * 50;
+    if (sliderSeasonMonth) sliderSeasonMonth.value = String(m);
+    if (lblSeasonMonth) {
+      lblSeasonMonth.textContent = `${MONTH_NAMES_TR[m - 1]} · Kar ~${snowM.toLocaleString("tr-TR")} m`;
+    }
+  }
+  onAtmosphereUpdateUI = updateAtmosphereUI;
+
+  sliderTimeOfDay?.addEventListener("input", () => {
+    const h = parseFloat(sliderTimeOfDay.value);
+    state.terrain3D.setTimeOfDay(h, false);
+  });
+
+  document.querySelectorAll(".atmos-chip[data-hour]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const h = parseFloat(btn.dataset.hour);
+      state.terrain3D.setTimeOfDay(h, false);
+    });
+  });
+
+  btnDayCyclePlay?.addEventListener("click", () => {
+    state.terrain3D.setTimeOfDay(null, !state.terrain3D.dayCyclePlaying);
+  });
+
+  sliderSeasonMonth?.addEventListener("input", () => {
+    const m = parseInt(sliderSeasonMonth.value, 10) || 5;
+    state.terrain3D.setSeasonMonth(m);
+    // Yaz kuraklığı (Temmuz-Ağustos) Tuz Gölü / sığ göl kenarlarında hafif çekilme oluşturur
+    const scenDrought = Math.min(1, Math.max(0, (state.scenario.deltaTempC / 3.0) * 0.55 + Math.max(0, -state.scenario.deltaPrecipPct / 25) * 0.45));
+    const summerDrought = m >= 7 && m <= 9 ? 0.32 : 0.0;
+    state.terrain3D.setDroughtLevel(Math.max(scenDrought, summerDrought));
+  });
+  updateAtmosphereUI();
+
+  const btnAudioToggle = document.getElementById("btnAudioToggle");
+  btnAudioToggle?.addEventListener("click", () => {
+    if (!window.SoundFX) return;
+    const next = window.SoundFX.setEnabled(!window.SoundFX.isEnabled());
+    btnAudioToggle.textContent = next ? "🔊" : "🔇";
+    btnAudioToggle.classList.toggle("is-active", next);
+    btnAudioToggle.setAttribute("aria-pressed", String(next));
+    showToast(next ? "Ortam sesleri açıldı (Yağmur · Deprem · Yangın)." : "Ortam sesleri kapatıldı.");
   });
 
   chkWindAnim.addEventListener("change", (e) => {
@@ -2028,7 +2121,7 @@
   });
 
   // =========================================================================
-  // 3D DOĞA SİMÜLASYON STÜDYOSU (YAĞMUR · DEPREM · JEOLOJİK ZAMAN & KITA KAYMASI)
+  // 3D DOĞA SİMÜLASYON STÜDYOSU (YAĞMUR · DEPREM · YANGIN · JEOLOJİK ZAMAN)
   // =========================================================================
   const btnSimStudio = document.getElementById("btnSimStudio");
   const simStudioPanel = document.getElementById("simStudioPanel");
@@ -2042,6 +2135,11 @@
     if (!open && state.terrain3D?.quakeClickMode) {
       document.getElementById("chkQuakeClickMode").checked = false;
       state.terrain3D.setQuakeClickMode(false);
+    }
+    if (!open && state.terrain3D?.fire?.clickMode) {
+      const fChk = document.getElementById("chkFireClickMode");
+      if (fChk) fChk.checked = false;
+      state.terrain3D.setFireClickMode(false);
     }
   }
 
@@ -2360,6 +2458,34 @@
     ctx.restore();
   }
 
+  const quakeTsunamiBox = document.getElementById("quakeTsunamiBox");
+  const selectBuildingEra = document.getElementById("selectBuildingEra");
+  const fragilityBar = document.getElementById("fragilityBar");
+  const fragilityLegend = document.getElementById("fragilityLegend");
+
+  function renderBuildingFragility(gm) {
+    if (!gm || !fragilityBar || !fragilityLegend || !window.EarthSim?.computeBuildingFragility) return;
+    const era = selectBuildingEra?.value || "tbdy2018";
+    const fr = window.EarthSim.computeBuildingFragility(gm.pgaG, gm.mmi, gm.vs30, era);
+    fragilityBar.innerHTML = `
+      <span class="frag-seg frag-none" style="width:${fr.none}%" title="Hasarsız: %${fr.none}"></span>
+      <span class="frag-seg frag-slight" style="width:${fr.slight}%" title="Hafif Hasar: %${fr.slight}"></span>
+      <span class="frag-seg frag-mod" style="width:${fr.moderate}%" title="Orta Hasar: %${fr.moderate}"></span>
+      <span class="frag-seg frag-heavy" style="width:${fr.heavy}%" title="Ağır Hasar: %${fr.heavy}"></span>
+      <span class="frag-seg frag-col" style="width:${fr.collapse}%" title="Göçme: %${fr.collapse}"></span>
+    `;
+    fragilityLegend.innerHTML = `
+      <span style="color:#34d399">Hasarsız %${fr.none}</span>
+      <span style="color:#facc15">Orta %${fr.moderate}</span>
+      <span style="color:${fr.severePct >= 20 ? "#fb7185" : "#fdba74"}">Ağır/Göçme %${fr.severePct}</span>
+    `;
+  }
+
+  selectBuildingEra?.addEventListener("change", () => {
+    const gm = state.terrain3D?.quake?.station?.gm;
+    if (gm) renderBuildingFragility(gm);
+  });
+
   function renderStationTelemetry(qState) {
     if (!qState?.hasEvent || !qState.station?.gm) return;
     const st = qState.station;
@@ -2401,6 +2527,7 @@
         </div>
       `;
     }
+    renderBuildingFragility(gm);
     if (quakeImpactBox) {
       quakeImpactBox.querySelectorAll(".sim-impact-row").forEach((btn) => {
         const isMon = btn.dataset.name === st.name;
@@ -2412,6 +2539,7 @@
   onQuakeTickUI = (qState) => {
     if (!qState?.hasEvent) {
       quakeLiveSection?.classList.add("hidden");
+      quakeTsunamiBox?.classList.add("hidden");
       btnQuakePlayPause?.classList.add("hidden");
       btnQuakeClear?.classList.add("hidden");
       return;
@@ -2429,6 +2557,8 @@
   onQuakeTriggeredUI = (impact, qState) => {
     if (!impact || !quakeImpactBox) return;
     _cachedSeismoKey = "";
+    window.SoundFX?.triggerQuakePulse(impact.mag);
+
     const tntTxt =
       impact.tntKt >= 1000
         ? `${(impact.tntKt / 1000).toFixed(1)} Mt TNT`
@@ -2440,6 +2570,24 @@
         Hissedilen (IV+): <strong>${impact.affectedCount} il</strong> · Hasar Riski (VI+): <strong>${impact.strongCount} il</strong> · Etki ~${impact.feltRadiusKm} km
         <small>${escapeHtml(impact.faultName)}${impact.note ? " — " + escapeHtml(impact.note) : ""}</small>
       `;
+    }
+
+    if (quakeTsunamiBox) {
+      const tsu = impact.tsunami;
+      if (tsu?.active) {
+        const chips = (tsu.coasts || [])
+          .slice(0, 4)
+          .map((c) => `<span>${escapeHtml(c.name.split(" ")[0])} ~${c.waveM}m (${c.etaMin} dk)</span>`)
+          .join("");
+        quakeTsunamiBox.innerHTML = `
+          <strong>${escapeHtml(tsu.level)} · ${escapeHtml(tsu.basinName)}</strong><br/>
+          Sığ-su hızı <strong>${tsu.celerityKmh} km/sa</strong> (√gh) · Maks. tırmanma <strong>~${tsu.maxRunupM} m</strong>
+          ${chips ? `<div class="tsunami-coast-chips">${chips}</div>` : ""}
+        `;
+        quakeTsunamiBox.classList.remove("hidden");
+      } else {
+        quakeTsunamiBox.classList.add("hidden");
+      }
     }
 
     const rowsHtml = impact.topAffected.length
@@ -2463,7 +2611,13 @@
       <div class="sim-sub-label">En Çok Etkilenen İller (Tıkla → Sismogram &amp; Konum)</div>
       <div class="sim-impact-list">${rowsHtml}</div>
     `;
+    liveQuakeList?.classList.add("hidden");
     quakeLiveSection?.classList.remove("hidden");
+    if (simStudioPanel && !simStudioPanel.classList.contains("hidden")) {
+      requestAnimationFrame(() => {
+        quakeLiveSection?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
 
     quakeImpactBox.querySelectorAll(".sim-impact-row").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2478,10 +2632,11 @@
     });
 
     onQuakeTickUI(qState || state.terrain3D.quake);
+    const tsuNote = impact.tsunami?.active ? ` · ${impact.tsunami.basinName} Tsunami riski (~${impact.tsunami.maxRunupM} m)` : "";
     showToast(
-      `Mw ${impact.mag.toFixed(1)} (${impact.mechanismShort}): ~${impact.ruptureKm} km kırık · ${impact.affectedCount} ilde hissedildi (${impact.strongCount} ilde MMI VI+ hasar riski).`,
+      `Mw ${impact.mag.toFixed(1)} (${impact.mechanismShort}): ~${impact.ruptureKm} km kırık · ${impact.affectedCount} ilde hissedildi${tsuNote}.`,
       "warn",
-      4200
+      4400
     );
   };
 
@@ -2526,8 +2681,13 @@
   });
 
   chkQuakeClickMode?.addEventListener("change", () => {
-    if (chkQuakeClickMode.checked && state.compareMode) {
-      setCompareMode(false);
+    if (chkQuakeClickMode.checked) {
+      if (state.compareMode) setCompareMode(false);
+      const fChk = document.getElementById("chkFireClickMode");
+      if (fChk && fChk.checked) {
+        fChk.checked = false;
+        state.terrain3D.setFireClickMode(false);
+      }
     }
     updateQuakeSliderLabel();
     if (chkQuakeClickMode.checked) {
@@ -2581,7 +2741,260 @@
     });
   }
 
-  // 3) JEOLOJİK ZAMAN, YER ŞEKİLLERİ & KITA KAYMASI KONTROLLERİ
+  // Canlı Türkiye Depremleri (Son 72 Sa — /api/live-earthquakes -> EMSC/USGS yedekli)
+  const btnLoadLiveQuakes = document.getElementById("btnLoadLiveQuakes");
+  const lblShowLiveQuakes = document.getElementById("lblShowLiveQuakes");
+  const chkShowLiveQuakes = document.getElementById("chkShowLiveQuakes");
+  const liveQuakeList = document.getElementById("liveQuakeList");
+  let cachedLiveEvents = [];
+
+  function formatAgoTR(isoStr) {
+    const dtMs = Date.now() - Date.parse(isoStr || "");
+    if (!Number.isFinite(dtMs) || dtMs < 0) return "Yakın";
+    const mins = Math.round(dtMs / 60000);
+    if (mins < 60) return `${mins} dk`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 48) return `${hrs} sa`;
+    const d = new Date(isoStr);
+    return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  async function fetchLiveTurkeyQuakes() {
+    try {
+      const res = await fetch("/api/live-earthquakes?hours=72&minmag=2.2&limit=20");
+      if (res.ok) {
+        const ct = res.headers.get("content-type") || "";
+        if (ct.includes("application/json")) {
+          const data = await res.json();
+          if (Array.isArray(data.events) && data.events.length) return data;
+        }
+      }
+    } catch (_) {}
+
+    // Yerel statik sunucuda /api yoksa doğrudan EMSC FDSN dene, o da ulaşılmazsa referans katalog
+    try {
+      const startIso = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
+      const res = await fetch(
+        `https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minlat=35.4&maxlat=42.4&minlon=25.5&maxlon=45.2&minmag=2.2&limit=18&orderby=time&start=${encodeURIComponent(startIso)}`
+      );
+      if (res.ok && res.status !== 204) {
+        const j = await res.json();
+        const events = (j.features || []).map((f) => {
+          const p = f.properties || {};
+          return {
+            id: f.id,
+            timeUtc: p.time,
+            lat: Number(p.lat),
+            lon: Number(p.lon),
+            mag: Math.round(Number(p.mag) * 10) / 10,
+            depthKm: Math.max(2, Math.round(Math.abs(Number(p.depth || 10)) * 10) / 10),
+            region: String(p.flynn_region || "Türkiye"),
+            source: String(p.auth || "EMSC")
+          };
+        }).filter((e) => Number.isFinite(e.lat) && Number.isFinite(e.mag));
+        if (events.length) return { live: true, provider: "EMSC Canlı", events };
+      }
+    } catch (_) {}
+
+    return {
+      live: false,
+      provider: "Referans Katalog",
+      events: [
+        { id: "fb1", timeUtc: "2025-04-23T09:49:10Z", lat: 40.86, lon: 28.24, mag: 6.2, depthKm: 10, region: "Marmara — Silivri Açıkları", source: "Ref" },
+        { id: "fb2", timeUtc: "2024-10-16T07:46:32Z", lat: 38.36, lon: 38.80, mag: 5.9, depthKm: 10, region: "Kale — Malatya", source: "Ref" },
+        { id: "fb3", timeUtc: "2024-04-18T15:11:25Z", lat: 40.06, lon: 35.96, mag: 5.6, depthKm: 6, region: "Sulusaray — Tokat", source: "Ref" },
+        { id: "fb4", timeUtc: "2024-10-27T17:07:09Z", lat: 37.64, lon: 35.92, mag: 5.0, depthKm: 14, region: "Kozan — Adana", source: "Ref" }
+      ]
+    };
+  }
+
+  btnLoadLiveQuakes?.addEventListener("click", async () => {
+    if (!liveQuakeList) return;
+    const prevTxt = btnLoadLiveQuakes.textContent;
+    btnLoadLiveQuakes.textContent = "Yükleniyor...";
+    btnLoadLiveQuakes.disabled = true;
+    const payload = await fetchLiveTurkeyQuakes();
+    btnLoadLiveQuakes.textContent = prevTxt;
+    btnLoadLiveQuakes.disabled = false;
+
+    cachedLiveEvents = payload.events || [];
+    lblShowLiveQuakes?.classList.remove("hidden");
+    if (chkShowLiveQuakes) chkShowLiveQuakes.checked = true;
+    state.terrain3D.setLiveEarthquakes(cachedLiveEvents, true);
+
+    const metaRow = `<div class="live-quake-meta"><span>${escapeHtml(payload.provider)} (${cachedLiveEvents.length} kayıt)</span><span>Simüle et →</span></div>`;
+    const rows = cachedLiveEvents.slice(0, 12).map((ev, idx) => {
+      const mCls = ev.mag >= 4.5 ? "is-hi" : ev.mag >= 3.5 ? "is-med" : "";
+      return `
+        <button type="button" class="live-quake-row" data-lidx="${idx}">
+          <span class="live-quake-mag ${mCls}">M${ev.mag.toFixed(1)}</span>
+          <span class="live-quake-title" title="${escapeHtml(ev.region)} (${ev.depthKm} km)">${escapeHtml(ev.region)}</span>
+          <span class="live-quake-time">${formatAgoTR(ev.timeUtc)}</span>
+        </button>`;
+    }).join("");
+    liveQuakeList.innerHTML = metaRow + rows;
+    liveQuakeList.classList.remove("hidden");
+
+    liveQuakeList.querySelectorAll("button[data-lidx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ev = cachedLiveEvents[parseInt(btn.dataset.lidx, 10)];
+        if (!ev) return;
+        const simMag = Math.max(4.0, Math.min(8.5, ev.mag));
+        sliderQuakeMag.value = String(simMag.toFixed(1));
+        updateQuakeSliderLabel();
+        setFaultsVisible(true);
+        const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -1.15 : 0;
+        state.terrain3D.flyTo(ev.lat, ev.lon + lonOffset, 5.8);
+        state.terrain3D.triggerEarthquake(ev.lat, ev.lon, simMag, Math.max(5, Math.min(45, ev.depthKm)), {
+          mechanism: "AUTO",
+          note: `${ev.region} (${ev.source} M${ev.mag.toFixed(1)})`
+        });
+      });
+    });
+    showToast(`${payload.provider}: ${cachedLiveEvents.length} Türkiye depremi 3D haritaya işlendi.`);
+  });
+
+  chkShowLiveQuakes?.addEventListener("change", () => {
+    state.terrain3D.setLiveEarthquakes(cachedLiveEvents, chkShowLiveQuakes.checked);
+  });
+
+  // 3) 3D ORMAN YANGINI YAYILIMI & YAĞMURLA SÖNDÜRME KONTROLLERİ
+  const btnToggleFire = document.getElementById("btnToggleFire");
+  const btnRainExtinguish = document.getElementById("btnRainExtinguish");
+  const btnClearFire = document.getElementById("btnClearFire");
+  const chkFireClickMode = document.getElementById("chkFireClickMode");
+  const firePresetGrid = document.getElementById("firePresetGrid");
+  const fireTelemetryGrid = document.getElementById("fireTelemetryGrid");
+  const fireStatusReadout = document.getElementById("fireStatusReadout");
+
+  function launchWildfireAt(lat, lon, opts = {}) {
+    const f = state.terrain3D.igniteFire(lat, lon, {
+      ...opts,
+      scenarioDeltaTempC: state.scenario.deltaTempC,
+      scenarioDeltaPrecipPct: state.scenario.deltaPrecipPct
+    });
+    if (!f) {
+      showToast("Deniz üzerinde orman yangını başlatılamaz; kara alanı seçin.", "warn");
+      return;
+    }
+    const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -0.95 : 0;
+    state.terrain3D.flyTo(lat, lon + lonOffset, 4.9, 0.78);
+    showToast(`${f.name}: FWI ${f.fwi}/100 (${f.riskLabel}) — 3D yangın yayılımı başladı!`, "warn", 3800);
+  }
+  onFireClickUI = (lat, lon) => launchWildfireAt(lat, lon, { name: "Seçili Orman Noktası" });
+
+  onFireTickUI = (f) => {
+    if (!btnToggleFire || !fireStatusReadout) return;
+    const hasTrace = Boolean(f.active || f.extinguished);
+    btnToggleFire.textContent = f.active ? "Yangını Durdur" : "Yangın Başlat";
+    btnToggleFire.classList.toggle("is-running", f.active);
+    btnToggleFire.setAttribute("aria-pressed", String(f.active));
+    btnClearFire?.classList.toggle("hidden", !hasTrace);
+
+    if (!hasTrace) {
+      fireTelemetryGrid?.classList.add("hidden");
+      fireStatusReadout.innerHTML =
+        "Bir senaryo seçin veya haritada nokta seçip <strong>Yangın Başlat</strong>'a basın. Rüzgâr yönü ve yamaç eğimine göre 3D alev/duman yayılır; <strong>Yağmur</strong> açıldığında yangın fiziksel olarak söndürülür.";
+      return;
+    }
+
+    if (fireTelemetryGrid) {
+      const fwiCls = f.fwi >= 75 ? "is-danger" : f.fwi >= 50 ? "is-warn" : "is-good";
+      fireTelemetryGrid.innerHTML = `
+        <div class="seismo-stat">
+          <span>FWI Risk İndeksi</span>
+          <strong class="${fwiCls}">${f.fwi}/100 · ${escapeHtml(f.riskLabel)}</strong>
+        </div>
+        <div class="seismo-stat">
+          <span>Yayılım · Rüzgâr</span>
+          <strong>${f.active ? f.spreadMPM : 0} m/dk · ${escapeHtml(f.windFromName)} ${f.windMs} m/s</strong>
+        </div>
+        <div class="seismo-stat">
+          <span>Etkilenen Alan</span>
+          <strong class="${f.burntHa >= 1500 ? "is-danger" : "is-warn"}">${f.burntHa.toLocaleString("tr-TR")} ha</strong>
+        </div>
+        <div class="seismo-stat">
+          <span>Yakıt / Bitki Örtüsü</span>
+          <strong>${escapeHtml(f.fuelType.split("&")[0].trim())}</strong>
+        </div>
+      `;
+      fireTelemetryGrid.classList.remove("hidden");
+    }
+
+    if (f.extinguished) {
+      fireStatusReadout.innerHTML = `<strong>Yangın yağış ile söndürüldü!</strong> · Toplam yanık alanı <strong>${f.burntHa.toLocaleString("tr-TR")} hektar</strong> (${escapeHtml(f.name)}).`;
+    } else if (f.suppressedByRain) {
+      fireStatusReadout.innerHTML = `<strong>Yağmur müdahalesi aktif!</strong> · Alev şiddeti %${Math.round(f.intensity * 100)} düzeyine düşürülüyor ve duman buhara dönüşüyor.`;
+    } else {
+      fireStatusReadout.innerHTML = `<strong>${escapeHtml(f.name)}</strong> · ${escapeHtml(f.fuelType)} üzerinde ${escapeHtml(f.windFromName)} rüzgârıyla ilerliyor. Söndürmek için <strong>Yağmurla Söndür</strong>'e basın.`;
+    }
+  };
+
+  btnToggleFire?.addEventListener("click", () => {
+    if (state.terrain3D.fire.active) {
+      state.terrain3D.clearFire();
+      showToast("Orman yangını simülasyonu durduruldu.");
+      return;
+    }
+    const loc = state.primaryAnalysis?.coordinates;
+    const prov = state.primaryAnalysis?.location?.province || "Seçili Alan";
+    launchWildfireAt(loc?.lat ?? 36.86, loc?.lon ?? 31.46, { name: `${prov} Orman Sahası` });
+  });
+
+  btnRainExtinguish?.addEventListener("click", () => {
+    const f = state.terrain3D.fire;
+    if (!f.active) {
+      showToast("Önce bir orman yangını başlatın, ardından yağmurla söndürün.", "warn");
+      return;
+    }
+    if (sliderRainIntensity) sliderRainIntensity.value = "90";
+    if (selectRainScope) selectRainScope.value = "local";
+    state.terrain3D.setRainConfig({
+      active: true,
+      intensity: 0.90,
+      localized: true,
+      centerLat: f.lat,
+      centerLon: f.lon
+    });
+    updateRainUI();
+    showToast(`${f.name} üzerine yerel sağanak yağış başlatıldı — yangın söndürülüyor!`);
+  });
+
+  btnClearFire?.addEventListener("click", () => {
+    state.terrain3D.clearFire();
+    showToast("Yangın izi temizlendi.");
+  });
+
+  chkFireClickMode?.addEventListener("change", () => {
+    if (chkFireClickMode.checked) {
+      if (state.compareMode) setCompareMode(false);
+      if (chkQuakeClickMode && chkQuakeClickMode.checked) {
+        chkQuakeClickMode.checked = false;
+        state.terrain3D.setQuakeClickMode(false);
+      }
+      showToast("Yangın modu aktif: 3D haritada tıkladığınız kara noktasında yangın başlar.");
+    }
+    state.terrain3D.setFireClickMode(chkFireClickMode.checked);
+  });
+
+  if (firePresetGrid && window.EarthSim?.FIRE_PRESETS) {
+    firePresetGrid.innerHTML = window.EarthSim.FIRE_PRESETS.map(
+      (fp) => `<button type="button" class="sim-chip" data-fid="${fp.id}" title="${escapeHtml(fp.note)}">${escapeHtml(fp.shortLabel)}</button>`
+    ).join("");
+    firePresetGrid.querySelectorAll("button[data-fid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const fp = window.EarthSim.FIRE_PRESETS.find((x) => x.id === btn.dataset.fid);
+        if (!fp) return;
+        if (state.terrain3D.seasonMonth < 6 || state.terrain3D.seasonMonth > 9) {
+          state.terrain3D.setSeasonMonth(7);
+          state.terrain3D.setDroughtLevel(Math.max(state.terrain3D.droughtLevel || 0, 0.32));
+        }
+        launchWildfireAt(fp.lat, fp.lon, { name: fp.name, fuel: fp.fuel });
+      });
+    });
+  }
+
+  // 4) JEOLOJİK ZAMAN, YER ŞEKİLLERİ & KITA KAYMASI KONTROLLERİ
   const sliderGeoTime = document.getElementById("sliderGeoTime");
   const lblGeoTime = document.getElementById("lblGeoTime");
   const lblGeoTag = document.getElementById("lblGeoTag");
@@ -2766,6 +3179,12 @@
       : state.baseAiGrids;
     state.terrain3D.setAiGrids(state.aiGrids);
 
+    // Kuraklık seviyesini (göl kıyı çekilmesi + kar sınırı yükselmesi) 3D motorda güncelle
+    const scenDrought = Math.min(1, Math.max(0, (dt / 3.0) * 0.55 + Math.max(0, -dp / 25) * 0.45));
+    const curM = state.terrain3D.seasonMonth || 5;
+    const summerDrought = curM >= 7 && curM <= 9 ? 0.32 : 0.0;
+    state.terrain3D.setDroughtLevel(Math.max(scenDrought, summerDrought));
+
     if (state.mcda.active) refreshMcdaFilter();
     if (state.primaryAnalysis) renderAnalysisUI(state.primaryAnalysis);
   }
@@ -2782,6 +3201,244 @@
   document.getElementById("btnClearScenarioStrip").addEventListener("click", resetClimateScenario);
 
   document.getElementById("selectXaiModel").addEventListener("change", renderXaiFactors);
+
+  // =========================================================================
+  // REHBERLİ 3D SİNEMATİK TURLAR (TÜBİTAK 4006 FUAR SUNUM MODU)
+  // =========================================================================
+  const tourControls = document.getElementById("tourControls");
+  const tourHudBar = document.getElementById("tourHudBar");
+  const tourHudBadge = document.getElementById("tourHudBadge");
+  const tourHudTitle = document.getElementById("tourHudTitle");
+  const tourHudCaption = document.getElementById("tourHudCaption");
+  const tourHudProgress = document.getElementById("tourHudProgress");
+  const btnTourNext = document.getElementById("btnTourNext");
+  const btnTourStop = document.getElementById("btnTourStop");
+
+  const GUIDED_TOURS = {
+    anatolia_birth: {
+      name: "Anadolu'nun Doğuşu",
+      steps: [
+        {
+          title: "Geç Kretase · Tetis Okyanusu (-60 My)",
+          caption: "60 milyon yıl önce Anadolu'nun büyük bölümü ılık Tetis Okyanusu altındaydı; bugünkü Toroslar ve iç platolar henüz deniz tabanındaki tortulardı.",
+          durationMs: 6500,
+          run: () => {
+            setSimStudioOpen(false);
+            state.terrain3D.clearEarthquake();
+            state.terrain3D.clearFire();
+            state.terrain3D.setTimeOfDay(13.5, false);
+            state.terrain3D.setSeasonMonth(5);
+            setActiveLayerUI("elev");
+            state.terrain3D.setGeoPlayback(false);
+            state.terrain3D.setGeoTime(-60);
+            state.terrain3D.flyTo(38.9, 34.8, 10.6, 0.88, -0.18);
+          }
+        },
+        {
+          title: "Alp-Himalaya Orojenezi (-24 My)",
+          caption: "Afrika ve Arap levhalarının kuzeye baskısıyla Tetis kapandı; Toros ve Kuzey Anadolu kıvrım dağları denizden yükselmeye başladı.",
+          durationMs: 6500,
+          run: () => {
+            state.terrain3D.setGeoTime(-24);
+            state.terrain3D.flyTo(38.5, 35.8, 8.6, 0.72, 0.25);
+          }
+        },
+        {
+          title: "Modern Türkiye · 81 İl ve Zirveler (0 My)",
+          caption: "Bugün ortalama 1.132 m yükseltisi, 5.137 m Ağrı Dağı ve KAF/DAF aktif fay sistemleriyle Anadolu yaşayan bir tektonik laboratuvardır.",
+          durationMs: 6500,
+          run: () => {
+            state.terrain3D.setGeoTime(0);
+            setFaultsVisible(true);
+            state.terrain3D.flyTo(39.1, 35.0, 10.4, 0.86, 0.0);
+          }
+        },
+        {
+          title: "Gelecek Projeksiyonu (+22 My)",
+          caption: "22 milyon yıl sonra Anadolu mikrolevhası Ege'ye doğru yüzlerce kilometre kayarken Doğu Anadolu ve Toroslar daha da yükselecek; sağ paneldeki nokta istatistikleri anlık güncellenir.",
+          durationMs: 7500,
+          run: () => {
+            state.terrain3D.setGeoTime(22);
+            state.terrain3D.flyTo(39.0, 34.4, 9.6, 0.78, -0.22);
+          }
+        }
+      ]
+    },
+    seismic_turkey: {
+      name: "Sismoloji & Tsunami",
+      steps: [
+        {
+          title: "6 Şubat 2023 Pazarcık · Sonlu Fay Kırılması",
+          caption: "Doğu Anadolu Fayı boyunca ~310 km'ye ulaşan iki yönlü kırılma, Amik ve Maraş alüvyon havzalarında zemin büyütmesi ve yüksek MMI IX şiddeti üretir.",
+          durationMs: 7500,
+          run: () => {
+            state.terrain3D.setGeoTime(0);
+            state.terrain3D.clearFire();
+            state.terrain3D.setTimeOfDay(14.0, false);
+            setActiveLayerUI("elev");
+            setFaultsVisible(true);
+            setSimStudioOpen(true);
+            document.querySelector('button.sim-tab[data-simtab="simTabQuake"]')?.click();
+            document.querySelector('#quakePresetGrid button[data-qid="pazarcik_2023"]')?.click();
+          }
+        },
+        {
+          title: "TBDY 2018 Zemin Büyütmesi (VS30)",
+          caption: "Kırmızı bölgeler yumuşak alüvyon havzalarını (ZD/ZE, düşük VS30), mavi alanlar sağlam kayayı (ZB/ZA) gösterir; zemin büyütmesi sarsıntıyı 2 kata dek artırabilir.",
+          durationMs: 6500,
+          run: () => {
+            if (chkQuakeSiteVs30) chkQuakeSiteVs30.checked = true;
+            state.terrain3D.setQuakeOverlays({ showSiteVs30: true });
+            state.terrain3D.flyTo(37.2, 36.2, 5.2, 0.74, 0.15);
+          }
+        },
+        {
+          title: "Olası Marmara Depremi & Deniz Tsunami Dalgası",
+          caption: "Marmara KAF kolundaki Mw 7.4 kırılma hem İstanbul kıyılarında yoğun sarsıntı hem de sığ-su hızıyla (~240 km/sa) dakikalık yerel tsunami dalgası oluşturur.",
+          durationMs: 8000,
+          run: () => {
+            if (chkQuakeSiteVs30) chkQuakeSiteVs30.checked = false;
+            state.terrain3D.setQuakeOverlays({ showSiteVs30: false });
+            document.querySelector('#quakePresetGrid button[data-qid="marmara_scenario"]')?.click();
+            state.terrain3D.flyTo(40.82, 28.45, 4.4, 0.70, -0.25);
+          }
+        },
+        {
+          title: "Yapı Kırılganlığı: 1999 Öncesi vs TBDY 2018",
+          caption: "Aynı sismik ivme altında 1999 öncesi yapılarda ağır hasar/göçme olasılığı çok yüksekken, TBDY 2018 ve sismik izolatörlü yapılarda hasar riski dramatik biçimde düşer.",
+          durationMs: 7000,
+          run: () => {
+            if (selectBuildingEra) {
+              selectBuildingEra.value = "pre1999";
+              selectBuildingEra.dispatchEvent(new Event("change"));
+            }
+            state.terrain3D.flyTo(41.01, 28.97, 2.3, 0.62, 0.20);
+          }
+        }
+      ]
+    },
+    night_energy: {
+      name: "Gece & İklim",
+      steps: [
+        {
+          title: "Gece Işıklarında İstanbul & Boğaz Köprüleri",
+          caption: "Gece modunda 81 ilin kentsel dokusu, Boğaz köprüleri ve Levent/Ataşehir silueti gerçek ArcGIS uydu kaplaması üzerinde parlar.",
+          durationMs: 7000,
+          run: () => {
+            setSimStudioOpen(false);
+            state.terrain3D.setGeoTime(0);
+            state.terrain3D.clearEarthquake();
+            state.terrain3D.clearFire();
+            setActiveLayerUI("elev");
+            state.terrain3D.setSeasonMonth(5);
+            state.terrain3D.setTimeOfDay(22.5, false);
+            state.terrain3D.flyTo(41.02, 29.01, 1.95, 0.58, -0.35);
+          }
+        },
+        {
+          title: "Ocak Kışında Anadolu Kar Sınırı (~1.300 m)",
+          caption: "Kış mevsimine geçildiğinde kar sınırı 1.300 metreye iner; Doğu Anadolu, Kaçkarlar, Erciyes ve Toros zirveleri kar örtüsüyle kaplanır.",
+          durationMs: 6500,
+          run: () => {
+            state.terrain3D.setTimeOfDay(10.5, false);
+            state.terrain3D.setSeasonMonth(1);
+            state.terrain3D.flyTo(39.4, 38.8, 7.6, 0.72, 0.25);
+          }
+        },
+        {
+          title: "Konya Karapınar — Türkiye GES Potansiyeli",
+          caption: "Yüksek güneşlenme ve düz ova yapısıyla İç Anadolu'nun güneyi GBDT yapay zeka modelinde en yüksek GES skorlarına (90+/100) ulaşır.",
+          durationMs: 6500,
+          run: () => {
+            state.terrain3D.setTimeOfDay(14.5, false);
+            state.terrain3D.setSeasonMonth(7);
+            setActiveLayerUI("ai_ges");
+            state.terrain3D.flyTo(37.71, 33.55, 5.2, 0.76, -0.15);
+            selectPoint(37.71, 33.55, { resetCustomParcel: true });
+          }
+        },
+        {
+          title: "Ege & Çanakkale RES Rüzgar Koridoru",
+          caption: "Kuzey Ege ve Çanakkale Boğazı, yıl boyu süren Poyraz akışıyla Türkiye'nin en verimli rüzgar enerjisi (RES) üretim koridorunu oluşturur.",
+          durationMs: 6500,
+          run: () => {
+            state.terrain3D.setTimeOfDay(18.0, false);
+            setActiveLayerUI("ai_res");
+            state.terrain3D.flyTo(39.83, 26.45, 5.0, 0.72, 0.30);
+            selectPoint(39.83, 26.05, { resetCustomParcel: true });
+          }
+        }
+      ]
+    }
+  };
+
+  let activeTour = null;
+  let activeTourStep = 0;
+  let activeTourTimer = null;
+
+  function stopActiveTour(silent = false) {
+    if (activeTourTimer) {
+      clearTimeout(activeTourTimer);
+      activeTourTimer = null;
+    }
+    const wasRunning = Boolean(activeTour);
+    activeTour = null;
+    activeTourStep = 0;
+    tourHudBar?.classList.add("hidden");
+    if (wasRunning && !silent) {
+      showToast("Rehberli 3D tur sonlandırıldı.");
+    }
+  }
+
+  function runTourStep(idx) {
+    if (!activeTour) return;
+    if (idx >= activeTour.steps.length) {
+      const finishedName = activeTour.name;
+      stopActiveTour(true);
+      showToast(`${finishedName} turu tamamlandı!`);
+      return;
+    }
+    activeTourStep = idx;
+    const step = activeTour.steps[idx];
+    const total = activeTour.steps.length;
+    if (tourHudBadge) tourHudBadge.textContent = `${activeTour.name.toUpperCase()} · ${idx + 1}/${total}`;
+    if (tourHudTitle) tourHudTitle.textContent = step.title;
+    if (tourHudCaption) tourHudCaption.textContent = step.caption;
+    if (tourHudProgress) tourHudProgress.style.width = `${Math.round(((idx + 1) / total) * 100)}%`;
+    if (btnTourNext) btnTourNext.textContent = idx === total - 1 ? "Bitir ✓" : "Sonraki →";
+    tourHudBar?.classList.remove("hidden");
+
+    step.run();
+    if (activeTourTimer) clearTimeout(activeTourTimer);
+    activeTourTimer = setTimeout(() => {
+      if (activeTour) runTourStep(idx + 1);
+    }, step.durationMs || 6500);
+  }
+
+  function startGuidedTour(tourId) {
+    const tour = GUIDED_TOURS[tourId];
+    if (!tour) return;
+    if (tourControls) tourControls.open = false;
+    if (state.mode !== "webgl") switchToWebGLMode();
+    stopActiveTour(true);
+    activeTour = tour;
+    runTourStep(0);
+  }
+
+  document.querySelectorAll(".tour-item-btn[data-tour]").forEach((btn) => {
+    btn.addEventListener("click", () => startGuidedTour(btn.dataset.tour));
+  });
+  btnTourNext?.addEventListener("click", () => {
+    if (!activeTour) return;
+    if (activeTourStep + 1 >= activeTour.steps.length) {
+      const finishedName = activeTour.name;
+      stopActiveTour(true);
+      showToast(`${finishedName} turu tamamlandı!`);
+    } else {
+      runTourStep(activeTourStep + 1);
+    }
+  });
+  btnTourStop?.addEventListener("click", () => stopActiveTour(false));
 
   // Karşılaştırma Modu
   const btnCompare = document.getElementById("btnCompareToggle");
@@ -2857,8 +3514,8 @@
         <span>5.21M Parametre · 8 Katman Time/Variate Transformer · 32'lik Yama (DHF) · 21 Olasılıksal Kantil (P01–P99)</span>
       </div>` +
       `<div class="m-stat m-stat-wide">
-        <strong>3D Sismoloji &amp; Yer Bilimleri Motoru: MTA + TBDY 2018 + Anadolu GMPE</strong>
-        <span>12 Diri Fay Zonu · Sonlu Fay Kırılması · 14 Alüvyon Havzası VS30/Sıvılaşma · 3-Bileşenli Canlı Sismogram · -65→+25 My Kıta Kayması</span>
+        <strong>3D Yer Bilimleri &amp; Afet Motoru: MTA · TBDY 2018 · EMSC Canlı · FWI Yangın · Tsunami</strong>
+        <span>12 Fay Zonu · Sonlu Fay Kırılması · Yapı Kırılganlığı · Sığ-Su Tsunami · 3D Yangın/Yağmur · Gece/Mevsim · Multi-LOD Uydu 3D Şehirler</span>
       </div>`;
 
     if (seisBmEl && window.EarthSim?.QUAKE_PRESETS && window.EarthSim?.computeEarthquakeImpact) {
@@ -2967,16 +3624,24 @@
     if (e.target === modal) modal.classList.add("hidden");
   });
 
-  // Global ESC Kısayolu (Modal, Popover, Çizim, Arama)
+  // Global ESC Kısayolu (Modal, Popover, Tur, Çizim, Arama)
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (!modal.classList.contains("hidden")) {
       modal.classList.add("hidden");
       return;
     }
+    if (activeTour) {
+      stopActiveTour(false);
+      return;
+    }
     const pop = document.getElementById("webglControls");
     if (pop?.open) {
       pop.open = false;
+      return;
+    }
+    if (tourControls?.open) {
+      tourControls.open = false;
       return;
     }
     if (simStudioPanel && !simStudioPanel.classList.contains("hidden")) {

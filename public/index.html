@@ -111,6 +111,10 @@
                 <input type="checkbox" id="chkStreetLabels" checked />
                 <span>Sokak Adları</span>
               </label>
+              <label id="lblOsm3DToggle" class="ctrl-toggle" title="OpenStreetMap 3D bina hacimlerini göster/gizle (yakınlaştırmada görünür)">
+                <input type="checkbox" id="chkOsm3DBuildings" checked />
+                <span>3D Binalar</span>
+              </label>
             </div>
 
             <div id="drawBanner" class="compare-banner draw-banner hidden" role="status" aria-live="polite">
@@ -132,12 +136,13 @@
               <button type="button" id="btnGeoBannerReset" class="mini-close">Günümüz</button>
             </div>
 
-            <!-- 3D DOĞA SİMÜLASYON STÜDYOSU (Yağmur · Deprem · Jeolojik Zaman & Kıta Kayması) -->
+            <!-- 3D DOĞA SİMÜLASYON STÜDYOSU (Yağmur · Deprem & Tsunami · Orman Yangını · Jeolojik Zaman) -->
             <section id="simStudioPanel" class="sim-studio-panel hidden" aria-label="3D doğa simülasyonu kontrolleri">
               <div class="sim-studio-head">
-                <div class="sim-studio-tabs" role="tablist" aria-label="Simülasyon modları">
+                <div class="sim-studio-tabs sim-studio-tabs-4" role="tablist" aria-label="Simülasyon modları">
                   <button type="button" class="sim-tab active" role="tab" aria-selected="true" data-simtab="simTabRain">Yağmur</button>
                   <button type="button" class="sim-tab" role="tab" aria-selected="false" data-simtab="simTabQuake">Deprem</button>
+                  <button type="button" class="sim-tab" role="tab" aria-selected="false" data-simtab="simTabFire">Yangın</button>
                   <button type="button" class="sim-tab" role="tab" aria-selected="false" data-simtab="simTabGeo">Jeoloji</button>
                 </div>
                 <button type="button" id="btnCloseSimStudio" class="sim-close-btn" aria-label="Simülasyon panelini kapat" title="Kapat">✕</button>
@@ -166,7 +171,7 @@
                 </div>
               </div>
 
-              <!-- 2. GERÇEKÇİ DEPREM, SONLU FAY KIRILMASI & SİSMOGRAM SİMÜLASYONU -->
+              <!-- 2. GERÇEKÇİ DEPREM, SONLU FAY KIRILMASI, TSUNAMİ, CANLI DEPREMLER & YAPI KIRILGANLIĞI -->
               <div id="simTabQuake" class="sim-pane" role="tabpanel">
                 <label class="popover-row">
                   <span>Büyüklük: <strong id="lblQuakeMag">Mw 7.4 · Çok Güçlü</strong></span>
@@ -226,8 +231,23 @@
                 <div class="sim-sub-label">Kalibre Türkiye Deprem Senaryoları</div>
                 <div id="quakePresetGrid" class="sim-preset-grid"></div>
 
+                <!-- Canlı Türkiye Depremleri (EMSC/AFAD-KOERI & USGS) -->
+                <div class="live-quake-bar">
+                  <button type="button" id="btnLoadLiveQuakes" class="sim-chip live-quake-btn" title="Son 72 saatteki gerçek Türkiye depremlerini çek ve 3D haritada incele">
+                    Canlı Depremler (Son 72 Sa)
+                  </button>
+                  <label id="lblShowLiveQuakes" class="sim-toggle-chip hidden" title="Son depremleri 3D haritada göster">
+                    <input type="checkbox" id="chkShowLiveQuakes" checked />
+                    <span>Haritada</span>
+                  </label>
+                </div>
+                <div id="liveQuakeList" class="live-quake-list hidden"></div>
+
                 <div id="quakeLiveSection" class="quake-live-section hidden">
                   <div id="quakeRuptureSummary" class="sim-impact-meta"></div>
+
+                  <!-- Kıyı & Denizaltı Tsunami Uyarı Kartı -->
+                  <div id="quakeTsunamiBox" class="tsunami-alert-box hidden"></div>
 
                   <div class="shakemap-scale" aria-label="ShakeMap MMI şiddet ölçeği">
                     <span class="sm-swatch" style="background:#6bd1e6">IV</span>
@@ -240,7 +260,7 @@
                     <span class="sm-swatch sm-liq">Sıv</span>
                   </div>
 
-                  <!-- Canlı 3-Bileşenli İvmeölçer (Sismogram) + Zaman Çubuğu -->
+                  <!-- Canlı 3-Bileşenli İvmeölçer (Sismogram) + TBDY 2018 Yapı Kırılganlığı -->
                   <div class="seismo-card">
                     <div class="seismo-head">
                       <strong id="seismoStationName">▲ İstasyon</strong>
@@ -249,13 +269,49 @@
                     <canvas id="seismogramCanvas" class="seismo-canvas" width="296" height="104" aria-label="3 bileşenli canlı sismogram grafiği"></canvas>
                     <input type="range" id="sliderQuakeTime" class="seismo-scrubber" min="0" max="180" step="0.5" value="0" aria-label="Deprem simülasyon zamanı saniye" />
                     <div id="seismoStationGrid" class="seismo-grid"></div>
+
+                    <div id="fragilityBlock" class="fragility-block">
+                      <div class="fragility-head">
+                        <span>Yapı Kırılganlığı</span>
+                        <select id="selectBuildingEra" class="fragility-select" aria-label="Yapı yönetmeliği dönemi">
+                          <option value="pre1999">1999 Öncesi</option>
+                          <option value="code2007">2007 DBYBHY</option>
+                          <option value="tbdy2018" selected>TBDY 2018</option>
+                          <option value="isolated">Sismik İzolatörlü</option>
+                        </select>
+                      </div>
+                      <div id="fragilityBar" class="fragility-bar" aria-label="Hasar olasılık dağılımı"></div>
+                      <div id="fragilityLegend" class="fragility-legend"></div>
+                    </div>
                   </div>
 
                   <div id="quakeImpactBox" class="sim-impact-box"></div>
                 </div>
               </div>
 
-              <!-- 3. JEOLOJİK ZAMAN, YER ŞEKİLLERİ & KITA KAYMASI -->
+              <!-- 3. 3D ORMAN YANGINI YAYILIMI & YAĞMURLA SÖNDÜRME SİMÜLASYONU -->
+              <div id="simTabFire" class="sim-pane" role="tabpanel">
+                <div class="sim-primary-row">
+                  <button type="button" id="btnToggleFire" class="sim-action-btn sim-fire-btn" aria-pressed="false">Yangın Başlat</button>
+                  <button type="button" id="btnRainExtinguish" class="sim-mini-btn sim-rain-help-btn" title="Yangın bölgesinde yağmur fırtınası başlatarak alevleri söndür">Yağmurla Söndür</button>
+                  <button type="button" id="btnClearFire" class="sim-mini-btn hidden" title="Yangın izini temizle" aria-label="Yangını temizle">✕</button>
+                </div>
+
+                <label class="sim-toggle-chip sim-toggle-wide" title="3D haritada tıkladığınız noktada orman yangını başlat">
+                  <input type="checkbox" id="chkFireClickMode" />
+                  <span>Haritada Tıkla-Yak Modu</span>
+                </label>
+
+                <div class="sim-sub-label">Kritik Türkiye Orman Yangını Senaryoları</div>
+                <div id="firePresetGrid" class="sim-preset-grid"></div>
+
+                <div id="fireTelemetryGrid" class="seismo-grid hidden"></div>
+                <div id="fireStatusReadout" class="sim-telemetry">
+                  Bir senaryo seçin veya haritada nokta seçip <strong>Yangın Başlat</strong>'a basın. Rüzgâr yönü ve yamaç eğimine göre 3D alev/duman yayılır; <strong>Yağmur</strong> açıldığında yangın fiziksel olarak söndürülür.
+                </div>
+              </div>
+
+              <!-- 4. JEOLOJİK ZAMAN, YER ŞEKİLLERİ & KITA KAYMASI -->
               <div id="simTabGeo" class="sim-pane" role="tabpanel">
                 <div class="geo-readout-head">
                   <strong id="lblGeoTime" class="geo-time-val">0.0 My</strong>
@@ -299,28 +355,67 @@
               <span id="hoverCoords"></span>
             </div>
 
-            <button type="button" id="btnSimStudio" class="map-tool-btn sim-launch-btn" aria-expanded="false" aria-controls="simStudioPanel" title="Aktif Yağmur, Deprem ve Jeolojik Zaman Simülasyonu">
+            <button type="button" id="btnSimStudio" class="map-tool-btn sim-launch-btn" aria-expanded="false" aria-controls="simStudioPanel" title="Aktif Yağmur, Deprem, Orman Yangını ve Jeolojik Zaman Simülasyonu">
               Simülasyon
             </button>
+
+            <details class="view-popover" id="tourControls">
+              <summary class="view-popover-btn" title="TÜBİTAK 4006 Rehberli 3D Sinematik Turlar">Turlar</summary>
+              <div class="view-popover-panel tour-popover-panel">
+                <div class="popover-section">
+                  <div class="popover-section-title">Rehberli 3D Sinematik Turlar</div>
+                  <button type="button" class="tour-item-btn" data-tour="anatolia_birth">
+                    <strong>Anadolu'nun 65 My Doğuşu</strong>
+                    <span>Tetis Denizi → Alp-Himalaya → +20 My Gelecek</span>
+                  </button>
+                  <button type="button" class="tour-item-btn" data-tour="seismic_turkey">
+                    <strong>Türkiye Sismoloji &amp; Tsunami Turu</strong>
+                    <span>6 Şubat DAF Kırılması → Marmara &amp; Tsunami → Kırılganlık</span>
+                  </button>
+                  <button type="button" class="tour-item-btn" data-tour="night_energy">
+                    <strong>Gece Işıklarında Türkiye &amp; İklim</strong>
+                    <span>İstanbul Boğazı Gece → Kış Karı → GES/RES Koridoru</span>
+                  </button>
+                </div>
+              </div>
+            </details>
 
             <button type="button" id="btnCompareToggle" class="map-tool-btn" aria-pressed="false" title="İki konumu yan yana ve 3D yükselti kesitiyle kıyasla">
               Kıyasla
             </button>
 
-            <!-- Kamera, Güneş, Saha Filtresi ve 2035 Senaryosu Açılır Menüsü (Varsayılan Kapalı -> Sıfır Kalabalık) -->
+            <button type="button" id="btnAudioToggle" class="map-tool-btn audio-toggle-btn" aria-pressed="false" title="Prosedürel ortam seslerini aç/kapat (Yağmur, Deprem, Yangın)">
+              🔇
+            </button>
+
+            <!-- Kamera, Gece/Gündüz, Mevsim Kar Sınırı, Saha Filtresi ve 2035 Senaryosu Açılır Menüsü -->
             <details class="view-popover" id="webglControls">
               <summary class="view-popover-btn">Araçlar</summary>
               <div class="view-popover-panel">
                 <div class="popover-section">
-                  <div class="popover-section-title">Görünüm ve Işık</div>
+                  <div class="popover-section-title">Görünüm, Gece/Gündüz ve Mevsim</div>
                   <label class="popover-row" title="Dağların 3D dikey kabartma oranını ayarlar">
                     <span>Kabartma Oranı: <strong id="lblExag">1.9x</strong></span>
                     <input type="range" id="sliderExag" min="1.0" max="4.0" step="0.1" value="1.9" />
                   </label>
-                  <label class="popover-row" title="Mevsimsel güneş açısına göre yamaç gölgelerini simüle eder">
-                    <span>Güneş Mevsimi: <strong id="lblSunSeason">Ekinoks</strong></span>
-                    <input type="range" id="sliderSunSeason" min="-1" max="1" step="0.1" value="0" />
+
+                  <label class="popover-row" title="Günün saatine göre güneş açısı, altın saat ve gece 81 il ışıkları">
+                    <span>Günün Saati: <strong id="lblTimeOfDay">13:30 · Gündüz</strong></span>
+                    <input type="range" id="sliderTimeOfDay" min="0" max="23.5" step="0.5" value="13.5" />
                   </label>
+                  <div class="atmos-chip-row">
+                    <button type="button" class="sim-chip atmos-chip" data-hour="6.5">Şafak</button>
+                    <button type="button" class="sim-chip atmos-chip" data-hour="13.5">Öğle</button>
+                    <button type="button" class="sim-chip atmos-chip" data-hour="18.5">Batım</button>
+                    <button type="button" class="sim-chip atmos-chip" data-hour="22.5">Gece</button>
+                    <button type="button" id="btnDayCyclePlay" class="sim-mini-btn" title="24 saatlik gün döngüsünü oynat/duraklat" aria-pressed="false">▶</button>
+                  </div>
+
+                  <label class="popover-row" title="Mevsime göre Anadolu kar sınırı (Ocak ~1.300 m → Temmuz ~3.400 m) ve kurak göl kıyısı">
+                    <span>Mevsim &amp; Kar Sınırı: <strong id="lblSeasonMonth">Mayıs · ~2.850 m</strong></span>
+                    <input type="range" id="sliderSeasonMonth" min="1" max="12" step="1" value="5" />
+                  </label>
+
                   <label class="popover-check">
                     <input type="checkbox" id="chkCities3D" checked />
                     <span>81 il 3D şehir blokları</span>
@@ -388,6 +483,20 @@
               </div>
             </details>
           </div>
+        </div>
+
+        <!-- Rehberli 3D Sinematik Tur Altyazı & İlerleme Çubuğu -->
+        <div id="tourHudBar" class="tour-hud-bar hidden" role="region" aria-live="polite" aria-label="Rehberli 3D tur anlatımı">
+          <div class="tour-hud-top">
+            <span id="tourHudBadge" class="tour-hud-badge">TUR · 1/4</span>
+            <strong id="tourHudTitle">Sahne Başlığı</strong>
+            <div class="tour-hud-actions">
+              <button type="button" id="btnTourNext" class="mini-close">Sonraki →</button>
+              <button type="button" id="btnTourStop" class="mini-close">Durdur</button>
+            </div>
+          </div>
+          <p id="tourHudCaption" class="tour-hud-caption"></p>
+          <div class="tour-hud-track"><div id="tourHudProgress" class="tour-hud-fill"></div></div>
         </div>
 
         <!-- Alt Orta Birleşik 9 Katman Seçici ve Kompakt Ölçek -->
@@ -746,41 +855,41 @@
           <div class="sim-about-grid">
             <div class="sim-about-card is-seismic">
               <div class="sim-about-head">
-                <h4>Gerçekçi Türkiye Deprem &amp; Sismoloji Motoru</h4>
-                <span class="sim-about-tag">MTA · TBDY 2018</span>
+                <h4>Deprem, Canlı Kayıtlar, Kırılganlık &amp; Tsunami</h4>
+                <span class="sim-about-tag">MTA · TBDY 2018 · EMSC</span>
               </div>
               <p>
-                <strong>12 MTA diri fay zonu</strong> (KAF, DAF, Ölü Deniz, Gediz, B. Menderes, Tuz Gölü, Ecemiş, Bitlis–Van, Helenik–Kıbrıs) üzerinde <strong>Wells &amp; Coppersmith (1994)</strong> iki yönlü sonlu fay kırılması (V<sub>r</sub>=2.85, V<sub>P</sub>=6.10, V<sub>S</sub>=3.50 km/s) ve <strong>Akkar vd. (2014)</strong> Anadolu GMPE sönümü çalışır. <strong>Wald &amp; Allen (2007)</strong> V<sub>S30</sub> zemin büyütmesi, 14 derin alüvyon havzasında sıvılaşma, <strong>Worden (2012)</strong> ShakeMap MMI, <strong>3 bileşenli canlı sismogram (Z / K-G / D-B)</strong> ve <strong>Omori-Utsu / Båth</strong> artçı şok dizisi üretir.
+                <strong>12 MTA diri fay zonu</strong> üzerinde <strong>Wells &amp; Coppersmith (1994)</strong> iki yönlü sonlu fay kırılması (V<sub>r</sub>=2.85, V<sub>P</sub>=6.10, V<sub>S</sub>=3.50 km/s), <strong>Akkar vd. (2014)</strong> Anadolu GMPE, <strong>Wald &amp; Allen (2007)</strong> V<sub>S30</sub> zemin büyütmesi, 14 alüvyon havzasında sıvılaşma ve <strong>3 bileşenli canlı sismogram</strong> çalışır. Son 72 saatin <strong>EMSC/USGS canlı Türkiye depremleri</strong> 3D haritaya işlenir; <strong>HAZUS/TBDY 2018 yapı kırılganlığı</strong> (1999 Öncesi → İzolatörlü) ve denizaltı depremlerinde sığ-su <strong>Tsunami dalgası</strong> (v = √(g·h)) anlık hesaplanır.
               </p>
             </div>
 
             <div class="sim-about-card is-rain">
               <div class="sim-about-head">
-                <h4>Aktif 3D Yağış, Hidroloji &amp; Sel Simülasyonu</h4>
-                <span class="sim-about-tag">3D Parçacık · Akış</span>
+                <h4>3D Yağış, Orman Yangını &amp; Gece/Mevsim Atmosferi</h4>
+                <span class="sim-about-tag">FWI · Kar Sınırı · Ses</span>
               </div>
               <p>
-                Yağış şiddeti (<em>Çiseleme → Sağanak → Fırtına</em>) ve etki alanı (<em>Tüm Türkiye / Seçili Bölge</em>) canlı ayarlanabilir. Rüzgâr yönlü 3D yağmur parçacıkları, şimşekli fırtına atmosferi, düşük eğimli vadilerde yüzey akışı birikimi ve dik yamaçlarda doygunluk uyarısı anlık hesaplanır.
+                Rüzgâr yönlü 3D yağmur, şimşekli fırtına ve vadi sel birikimi yanında <strong>Canadian FWI</strong> tabanlı <strong>3D Orman Yangını</strong> motoru rüzgâr/yamaç yönünde alev ve duman yayar; yağmur açıldığında yangın fiziksel olarak söner. <strong>24 saat Gece/Gündüz</strong> döngüsü 81 ilin gece ışıklarını yakar; <strong>Ocak–Aralık kar sınırı</strong> (1.300 m → 3.400 m) ve kurak göl kıyıları canlı değişir.
               </p>
             </div>
 
             <div class="sim-about-card is-geo">
               <div class="sim-about-head">
-                <h4>Jeolojik Zaman &amp; Kıta Kayması (-65 My → +25 My)</h4>
+                <h4>Jeolojik Zaman (-65 → +25 My) &amp; Nokta Projeksiyonu</h4>
                 <span class="sim-about-tag">Levha Tektoniği</span>
               </div>
               <p>
-                Zamanı hızlandırarak Geç Kretase <strong>Tetis Okyanusu</strong>'nun kapanışını, Alp–Himalaya / Toros–Kuzey Anadolu kıvrım dağlarının yükselişini, Arap–Avrasya çarpışmasını ve Anadolu mikrolevhasının KAF/DAF boyunca batıya tektonik kaçışını 3D kabartma üzerinde izleyebilirsiniz.
+                Geç Kretase <strong>Tetis Okyanusu</strong>'ndan +25 My geleceğe kadar dağların yükselişi ve Anadolu–Arap levha kayması izlenir. Seçili noktanın rakım, eğim, sıcaklık, yağış, klimagram ve <strong>GBDT enerji/tarım/afet skorları</strong> hedef jeolojik çağa göre canlı yeniden hesaplanır.
               </p>
             </div>
 
             <div class="sim-about-card is-cities">
               <div class="sim-about-head">
-                <h4>81 İl Merkezi 3D Bloklar &amp; Çift Harita Modu</h4>
-                <span class="sim-about-tag">WebGL · MapLibre</span>
+                <h4>Çok-Detaylı (Multi-LOD) Uydu 3D Şehirler &amp; Turlar</h4>
+                <span class="sim-about-tag">ArcGIS · OSM 3D · Web Audio</span>
               </div>
               <p>
-                81 ilin merkezinde ölçeklendirilmiş 3D temsili şehir blokları yer alır; deprem anında her il kendi S-dalgası varış saniyesi ve V<sub>S30</sub> zemin sınıfına göre salınır. Ayrıca <strong>3D Uydu &amp; Parsel Çizimi</strong>, iki nokta kıyaslama (3D yükselti kesiti), PDF rapor ve GeoJSON dışa aktarım desteklenir.
+                Uzaktan 81 il silueti ve simge yapılar (Boğaziçi/Çanakkale köprüleri, Anıtkabir, Atakule, Bayraklı); yakınlaştıkça 25 büyükşehrin gerçek ilçe dokusu, <strong>canlı ArcGIS uydu kaplaması</strong> ve piksel tabanlı <strong>LOD-2 3D binalar</strong> ortaya çıkar. Uydu modunda <strong>OpenFreeMap OSM 3D binalar</strong>, <strong>3 Rehberli Sinematik Tur</strong> ve sıfır-varlık <strong>Web Audio</strong> ortam sesleri yer alır.
               </p>
             </div>
           </div>
@@ -814,12 +923,15 @@
             <span>Copernicus ERA5 İklim</span>
             <span>MTA Türkiye Diri Fay Haritası</span>
             <span>AFAD TDTH &amp; TBDY 2018</span>
+            <span>EMSC &amp; USGS FDSN Canlı</span>
             <span>Wells &amp; Coppersmith (1994)</span>
-            <span>Wald &amp; Allen (2007) VS30</span>
+            <span>Wald &amp; Allen (2007) V<sub>S30</sub></span>
             <span>Worden vd. (2012) GMICE</span>
-            <span>Sandıkkaya vd. (2013)</span>
             <span>Akkar, Sandıkkaya &amp; Bommer (2014)</span>
+            <span>HAZUS Kırılganlık Eğrileri</span>
+            <span>Canadian FWI Yangın</span>
             <span>Mistral AI Timestral-5M</span>
+            <span>ArcGIS Imagery &amp; OpenFreeMap 3D</span>
             <span>MapLibre GL 3D</span>
           </div>
           <p class="small-muted" style="margin-top:10px;">
@@ -835,6 +947,7 @@
   <script src="js/timestral_engine.js"></script>
   <script src="js/search_parcel.js"></script>
   <script src="js/earth_sim.js"></script>
+  <script src="js/sound_fx.js"></script>
   <script src="js/webgl_terrain.js"></script>
   <script src="js/live_map.js"></script>
   <script src="js/app.js"></script>

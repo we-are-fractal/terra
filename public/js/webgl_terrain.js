@@ -375,6 +375,9 @@
     uniform sampler2D uSatTex;  // Yakınlaşılan şehrin canlı ArcGIS uydu fotoğrafı (512x512)
     uniform vec4 uSatBounds;    // x: lonW, y: lonE, z: latS, w: latN
     uniform float uSatAlpha;    // 0..0.92 yakınlaştırma uydu harmanlama ağırlığı
+    uniform vec4 uAtmos;        // x: daylight (0.14..1.0), y: seasonMonth (1..12), z: drought (0..1), w: twilight (0..1)
+    uniform vec4 uTsunami;      // xy: seaSrcXZ, z: radiusWorld, w: alpha (0..1)
+    uniform vec4 uFire;         // xy: fireXZ, z: radiusWorld, w: intensity (0..1)
 
     float hash21(vec2 p) {
       p = fract(p * vec2(123.34, 456.21));
@@ -431,9 +434,15 @@
       float elevM = abs(uGeoTime) > 0.05 ? vPaleoElev : vMeta.z;
       float slopeDeg = vMeta.w;
 
+      float daylight = clamp(uAtmos.x, 0.12, 1.0);
+      float seasonMonth = uAtmos.y;
+      float drought = clamp(uAtmos.z, 0.0, 1.0);
+      float twilight = clamp(uAtmos.w, 0.0, 1.0);
+
       vec3 sunDir = normalize(uSunDir);
       vec3 fillDir = normalize(vec3(-uSunDir.x * 0.7, 0.55, -uSunDir.z * 0.6 + 0.35));
       vec3 viewDir = normalize(uEye - vWorldPos);
+      vec3 sunTint = mix(mix(vec3(0.46, 0.62, 0.94), vec3(1.0, 0.99, 0.96), daylight), vec3(1.0, 0.62, 0.32), twilight * 0.76);
 
       // Yağmur maskesi
       float rainMask = 0.0;
@@ -460,15 +469,15 @@
         float wave = sin(vWorldPos.x * 14.0 + uTime * 1.1) * cos(vWorldPos.z * 16.0 - uTime * 0.9) * (0.01 + localRain * 0.018);
         vec3 seaN = normalize(vec3(wave, 1.0, wave));
         vec3 halfV = normalize(sunDir + viewDir);
-        float spec = pow(max(dot(seaN, halfV), 0.0), 64.0) * (0.22 + localRain * 0.14);
+        float spec = pow(max(dot(seaN, halfV), 0.0), 64.0) * (0.22 + localRain * 0.14) * mix(0.28, 1.0, daylight);
 
         float vignette = clamp(1.05 - length(vWorldPos.xz) * 0.04, 0.62, 1.0);
-        float stormDim = 1.0 - localRain * 0.22 + uLightning * rainMask * 0.45;
-        vec3 finalSea = ((seaBase + shoreGlow) * vignette * stormDim) + vec3(spec);
+        float stormDim = (1.0 - localRain * 0.22 + uLightning * rainMask * 0.45) * mix(0.26, 1.0, daylight);
+        vec3 finalSea = ((seaBase + shoreGlow) * vignette * stormDim) * mix(vec3(0.75, 0.85, 1.0), sunTint, 0.55) + sunTint * spec;
 
         // Kıyı şehirlerine yakınlaşınca gerçek uydu kıyı şeridi & Boğaz/Körfez dokusu yumuşakça belirir
         if (satSample.a > 0.01) {
-          finalSea = mix(finalSea, satSample.rgb * stormDim + vec3(spec * 0.45), clamp(satSample.a * 0.84, 0.0, 0.84));
+          finalSea = mix(finalSea, satSample.rgb * stormDim + sunTint * (spec * 0.45), clamp(satSample.a * 0.84, 0.0, 0.84));
         }
 
         // Denizde yalnızca hissedilen bölge içi ince S-dalgası geçiş izi
@@ -478,20 +487,36 @@
           finalSea += vec3(0.18, 0.38, 0.52) * seaPulse * 0.20;
         }
 
+        // Denizaltı/kıyı depreminde yalnızca deniz hücreleri üzerinde ilerleyen 3D Tsunami dalga tepesi
+        if (uTsunami.w > 0.01 && isSea > 0.55 && abs(uGeoTime) < 1.5) {
+          float td = length(vWorldPos.xz - uTsunami.xy);
+          float crest = exp(-pow((td - uTsunami.z) / 0.075, 2.0));
+          float trail = exp(-pow((td - max(0.0, uTsunami.z - 0.16)) / 0.10, 2.0)) * 0.45;
+          float foam = (crest + trail) * uTsunami.w;
+          finalSea = mix(finalSea, vec3(0.45, 0.94, 0.98), clamp(foam * 0.78, 0.0, 0.82));
+          finalSea += vec3(0.85, 0.98, 1.0) * crest * uTsunami.w * 0.32;
+        }
+
         gl_FragColor = vec4(finalSea, 1.0);
         return;
       }
 
-      // 2) İÇ GÖLLER
+      // 2) İÇ GÖLLER (Kurak yaz / 2035 kuraklık senaryosunda sığ göl kıyısı tuz çekilmesi)
       if (isLake > 0.80 && slopeDeg < 3.8 && abs(uGeoTime) < 6.0) {
         vec3 halfV = normalize(sunDir + viewDir);
-        float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 52.0) * 0.28;
+        float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 52.0) * 0.28 * mix(0.25, 1.0, daylight);
         float rim = smoothstep(0.80, 0.98, isLake);
         vec3 shoreTint = vec3(0.22, 0.48, 0.62);
         vec3 lakeDeep = vec3(0.09, 0.39, 0.66);
-        vec3 lakeCol = (mix(shoreTint, lakeDeep, rim) * (1.0 - localRain * 0.18 + uLightning * rainMask * 0.4)) + vec3(spec);
+        float dayDim = (1.0 - localRain * 0.18 + uLightning * rainMask * 0.4) * mix(0.28, 1.0, daylight);
+        vec3 lakeCol = (mix(shoreTint, lakeDeep, rim) * dayDim) * mix(vec3(0.8, 0.88, 1.0), sunTint, 0.45) + sunTint * spec;
+        if (drought > 0.08 && localAccum < 0.25) {
+          float dryRim = (1.0 - smoothstep(0.04, 0.46 * drought + 0.08, rim)) * smoothstep(0.08, 0.55, drought);
+          vec3 saltCrust = vec3(0.82, 0.78, 0.70) * mix(0.32, 0.95, daylight);
+          lakeCol = mix(lakeCol, saltCrust, clamp(dryRim * 0.85, 0.0, 0.85));
+        }
         if (satSample.a > 0.01) {
-          lakeCol = mix(lakeCol, satSample.rgb, clamp(satSample.a * 0.72, 0.0, 0.72));
+          lakeCol = mix(lakeCol, satSample.rgb * mix(0.32, 1.0, daylight), clamp(satSample.a * 0.72, 0.0, 0.72));
         }
         gl_FragColor = vec4(lakeCol, 1.0);
         return;
@@ -504,8 +529,18 @@
         vec3 rockCol = mix(vec3(0.50, 0.46, 0.42), vec3(0.64, 0.62, 0.60), clamp(elevM / 3200.0, 0.0, 1.0));
         baseCol = mix(baseCol, rockCol, rockBlend);
 
-        float snowMask = smoothstep(3050.0, 3850.0, elevM) * (1.0 - 0.55 * smoothstep(26.0, 40.0, slopeDeg));
-        baseCol = mix(baseCol, vec3(0.95, 0.97, 1.0), snowMask);
+        // Mevsimsel Kar Sınırı (Ocak ~1280m -> Mayıs ~2850m -> Temmuz/Ağustos ~3450m + kuraklık kayması)
+        float winterF = cos((seasonMonth - 1.3) * 0.5235988); // +1 Kış, -1 Yaz
+        float snowLow = mix(3420.0, 1260.0, winterF * 0.5 + 0.5) + drought * 260.0;
+        float snowHigh = snowLow + 760.0;
+        float snowMask = smoothstep(snowLow, snowHigh, elevM) * (1.0 - 0.52 * smoothstep(26.0, 42.0, slopeDeg));
+        // Sert kışta yüksek Anadolu platolarında hafif kırağı/kar tozu
+        float frostMask = max(0.0, winterF - 0.45) * smoothstep(880.0, 1480.0, elevM) * 0.34;
+        baseCol = mix(baseCol, vec3(0.94, 0.97, 1.0), clamp(snowMask + frostMask, 0.0, 0.96));
+
+        // Yaz ve kuraklık senaryosunda step/otlak tonlarında hafif sararma
+        float aridWarm = clamp(drought * 0.45 + max(0.0, -winterF - 0.2) * 0.14, 0.0, 0.45) * (1.0 - snowMask);
+        baseCol = mix(baseCol, baseCol * vec3(1.06, 0.96, 0.80), aridWarm);
 
         float grain = (hash21(vWorldPos.xz * 42.0) - 0.5) * 0.03;
         baseCol += vec3(grain);
@@ -549,6 +584,23 @@
         }
       }
 
+      // 3c) Aktif 3D Orman Yangını Yanık İzi & Kızgın Alev Cephesi
+      vec3 fireEmissive = vec3(0.0);
+      if (uFire.z > 0.005 && abs(uGeoTime) < 1.5) {
+        vec2 df = vWorldPos.xz - uFire.xy;
+        float ang = atan(df.y, df.x);
+        float wobble = 1.0 + 0.22 * sin(ang * 3.0 + 1.1) + 0.14 * cos(ang * 5.0 - 0.7);
+        float fDist = length(df) / max(0.008, uFire.z * wobble);
+        if (fDist < 1.35) {
+          float burnScar = 1.0 - smoothstep(0.76, 1.02, fDist);
+          baseCol = mix(baseCol, vec3(0.10, 0.08, 0.07), burnScar * 0.82);
+          float frontRing = exp(-pow((fDist - 0.92) / 0.15, 2.0));
+          float flicker = 0.78 + 0.22 * sin(uTime * 11.0 + vWorldPos.x * 45.0 + vWorldPos.z * 38.0);
+          fireEmissive = mix(vec3(0.95, 0.22, 0.04), vec3(1.0, 0.72, 0.16), flicker) * frontRing * uFire.w * 1.15;
+          fireEmissive += vec3(0.78, 0.16, 0.02) * burnScar * uFire.w * 0.24 * flicker;
+        }
+      }
+
       // Aktif yağmurda yüzey ıslaklığı, vadi sel birikimi ve dik yamaç doygunluk uyarısı
       if (localRain > 0.01 || localAccum > 0.01) {
         baseCol = mix(baseCol, baseCol * vec3(0.76, 0.82, 0.90), clamp(localRain * 0.52 + localAccum * 0.22, 0.0, 0.65));
@@ -562,25 +614,30 @@
 
       vec3 n = normalize(vNormal);
       float sunDiff = max(dot(n, sunDir), 0.0);
-      float skyFill = max(dot(n, fillDir), 0.0) * 0.26;
+      float skyFill = max(dot(n, fillDir), 0.0) * mix(0.16, 0.26, daylight);
       float ao = 1.0 - smoothstep(8.0, 34.0, slopeDeg) * 0.14;
-      float lighting = clamp((0.36 + sunDiff * 0.68 + skyFill) * ao, 0.24, 1.22);
+      float ambBase = mix(0.11, 0.36, daylight);
+      float sunWeight = mix(0.24, 0.68, daylight);
+      float lighting = clamp((ambBase + sunDiff * sunWeight + skyFill) * ao, 0.10, 1.22);
       lighting *= (1.0 - localRain * 0.26);
       lighting += uLightning * rainMask * 0.52;
 
       vec3 halfV = normalize(sunDir + viewDir);
       float specPow = mix(32.0, 68.0, clamp(localRain + localAccum * 0.5, 0.0, 1.0));
-      float specStr = 0.05 + localRain * 0.16 + localAccum * 0.12;
+      float specStr = (0.05 + localRain * 0.16 + localAccum * 0.12) * mix(0.22, 1.0, daylight);
       float spec = pow(max(dot(n, halfV), 0.0), specPow) * specStr;
 
-      vec3 litCol = baseCol * lighting + vec3(spec);
+      vec3 litCol = baseCol * lighting * sunTint + sunTint * spec + fireEmissive;
       if (waveFrontGlow > 0.005) {
         litCol += vec3(1.0, 0.72, 0.36) * waveFrontGlow;
       }
 
       float camDist = length(uEye - vWorldPos);
       float haze = smoothstep(11.0, 24.0, camDist) * (0.22 + localRain * 0.16);
-      vec3 fogCol = mix(vec3(0.08, 0.16, 0.28), vec3(0.07, 0.11, 0.17), localRain);
+      vec3 dayFog = mix(vec3(0.08, 0.16, 0.28), vec3(0.07, 0.11, 0.17), localRain);
+      vec3 duskFog = vec3(0.24, 0.15, 0.14);
+      vec3 nightFog = vec3(0.02, 0.04, 0.09);
+      vec3 fogCol = mix(mix(nightFog, dayFog, daylight), duskFog, twilight * 0.55);
       litCol = mix(litCol, fogCol, haze);
 
       gl_FragColor = vec4(litCol, 1.0);
@@ -708,6 +765,7 @@
     uniform vec4 uRain;
     uniform float uRainRadius;
     uniform float uLightning;
+    uniform vec4 uAtmos; // x: daylight, y: seasonMonth, z: drought, w: twilight
 
     float cHash(vec2 p) {
       p = fract(p * vec2(234.34, 435.345));
@@ -720,10 +778,15 @@
       float tier = vMeta.y;
       float camDist = vMeta.z;
 
+      float daylight = clamp(uAtmos.x, 0.12, 1.0);
+      float twilight = clamp(uAtmos.w, 0.0, 1.0);
+      float nightGlow = 1.0 - smoothstep(0.16, 0.64, daylight);
+
       vec3 sunDir = normalize(uSunDir);
       vec3 fillDir = normalize(vec3(-uSunDir.x * 0.6, 0.65, -uSunDir.z * 0.6 + 0.3));
       vec3 viewDir = normalize(uEye - vWorldPos);
       vec3 n = normalize(vNormal);
+      vec3 sunTint = mix(mix(vec3(0.46, 0.62, 0.94), vec3(1.0, 0.99, 0.96), daylight), vec3(1.0, 0.60, 0.30), twilight * 0.78);
 
       float rainMask = 0.0;
       if (uRain.x > 0.005) {
@@ -740,6 +803,7 @@
       float detailFade = smoothstep(6.2, 2.0, camDist);
       vec3 matCol = vColor;
       float extraSpec = 0.0;
+      vec3 emissive = vec3(0.0);
 
       bool isGlass = (tier > 0.95 && tier < 1.8) || (tier > 3.95 && tier < 4.8);
       bool isLandmark = (tier >= 0.35 && tier < 0.95);
@@ -766,6 +830,10 @@
             fac = mix(fac, matCol * 0.68, floorBand * 0.38);
             matCol = mix(matCol, fac, detailFade * 0.85);
             extraSpec = winMask * detailFade * 0.28;
+            if (nightGlow > 0.01 && rnd > 0.36) {
+              vec3 officeCol = rnd > 0.72 ? vec3(1.0, 0.86, 0.52) : vec3(0.76, 0.90, 1.0);
+              emissive += officeCol * winMask * nightGlow * detailFade * (0.65 + 0.55 * rnd);
+            }
           } else {
             vec3 darkWin = vec3(0.16, 0.22, 0.28);
             vec3 warmWin = vec3(0.95, 0.80, 0.48);
@@ -774,6 +842,10 @@
             fac *= (1.0 - floorBand * 0.14);
             matCol = mix(matCol, fac, detailFade * 0.78);
             extraSpec = winMask * detailFade * 0.08;
+            if (nightGlow > 0.01 && rnd > 0.44) {
+              vec3 homeCol = rnd > 0.78 ? vec3(1.0, 0.74, 0.32) : vec3(1.0, 0.86, 0.54);
+              emissive += homeCol * winMask * nightGlow * detailFade * 0.92;
+            }
           }
         } else if (n.y >= 0.85) {
           // Düz çatı dokusu & hafif mekanik kat izi
@@ -782,16 +854,30 @@
         }
       }
 
+      // Gece genel bakışta (81 il silueti & Boğaz/Çanakkale köprüleri + anıtlar) sıcak şehir ışıkları
+      if (nightGlow > 0.01) {
+        float urbanNoise = cHash(floor(vWorldPos.xz * 42.0));
+        if (isLandmark) {
+          vec3 markCol = vColor.r > 0.75 ? vec3(1.0, 0.42, 0.34) : vec3(1.0, 0.84, 0.46);
+          emissive += markCol * nightGlow * 0.68;
+        } else {
+          float farMix = mix(0.28, 1.0, 1.0 - detailFade);
+          vec3 cityNightCol = mix(vec3(1.0, 0.68, 0.26), vec3(1.0, 0.88, 0.58), urbanNoise);
+          float heightGlow = smoothstep(-0.002, 0.045, vLocalPos.y);
+          emissive += cityNightCol * nightGlow * farMix * (0.42 + 0.45 * heightGlow) * (0.65 + 0.35 * urbanNoise);
+        }
+      }
+
       float diff = max(dot(n, sunDir), 0.0);
-      float fill = max(dot(n, fillDir), 0.0) * 0.34;
-      float light = clamp(0.42 + diff * 0.64 + fill, 0.32, 1.24) * baseAO;
+      float fill = max(dot(n, fillDir), 0.0) * mix(0.18, 0.34, daylight);
+      float light = clamp(mix(0.14, 0.42, daylight) + diff * mix(0.22, 0.64, daylight) + fill, 0.12, 1.24) * baseAO;
       light *= (1.0 - localRain * 0.22);
       light += uLightning * rainMask * 0.45;
 
       vec3 halfV = normalize(sunDir + viewDir);
-      float spec = pow(max(dot(n, halfV), 0.0), isGlass ? 54.0 : 34.0) * (0.08 + localRain * 0.22 + (isLandmark ? 0.10 : 0.0) + extraSpec);
+      float spec = pow(max(dot(n, halfV), 0.0), isGlass ? 54.0 : 34.0) * (0.08 + localRain * 0.22 + (isLandmark ? 0.10 : 0.0) + extraSpec) * mix(0.25, 1.0, daylight);
 
-      vec3 col = matCol * light + vec3(spec);
+      vec3 col = matCol * light * sunTint + sunTint * spec + emissive;
       // Gerçekçi MMI hasar/gerilme göstergesi (VI kehribar -> VIII koyu turuncu -> IX+ kızıl)
       if (stress > 0.06) {
         vec3 midCol = vec3(0.96, 0.72, 0.18);
@@ -846,11 +932,17 @@
       this.tabHidden = document.hidden;
       this.sunSeason = 0; // -1: 21 Aralık Kış · 0: Klasik Ekinoks · +1: 21 Haziran Yaz
       this.sunDir = new Float32Array([-0.56, 0.68, -0.47]);
+      this.timeOfDay = 13.5;       // 0..24 saat (13:30 canlı öğleden sonra varsayılanı)
+      this.dayCyclePlaying = false;
+      this.dayCycleSpeed = 2.6;    // saat / saniye
+      this.seasonMonth = 5;        // 1..12 (5 = Mayıs — doğal bahar/yaz kar sınırı)
+      this.droughtLevel = 0.0;     // 0..1 (2035 senaryosu / yaz kuraklığı göl çekilmesi)
+      this.atmos = { daylight: 1.0, twilight: 0.0 };
       this.suitabilityFilter = null;
       this.bufTransect = null;
       this.transectCount = 0;
 
-      // Aktif Doğa Simülasyonu Durumları (Yağmur · Deprem · Jeolojik Zaman)
+      // Aktif Doğa Simülasyonu Durumları (Yağmur · Deprem · Yangın · Jeolojik Zaman)
       this.rain = {
         active: false,
         intensity: 0.65,  // 0..1
@@ -865,6 +957,32 @@
       this._nextLightningCooldown = 2.5;
       this.rainDrops = [];
       this.rainSplashes = [];
+
+      this.liveQuakes = [];
+      this.showLiveQuakes = false;
+
+      this.fire = {
+        active: false,
+        extinguished: false,
+        suppressedByRain: false,
+        clickMode: false,
+        lat: 36.86,
+        lon: 31.46,
+        name: "",
+        radiusKm: 0.0,
+        maxRadiusKm: 20.0,
+        intensity: 0.0,
+        burntHa: 0,
+        spreadMPM: 0,
+        fwi: 0,
+        riskLabel: "",
+        fuelType: "",
+        windFromName: "KD",
+        windMs: 4.0,
+        blowToRad: 3.9,
+        embers: [],
+        smoke: []
+      };
 
       this.quake = {
         active: false,       // Geriye dönük uyumluluk: olay yüklü mü?
@@ -921,6 +1039,7 @@
       this._initRainParticles();
       this._bindEvents();
       this.resize();
+      this._updateAtmosphere();
       this.setLayer("elev");
 
       if (window.ResizeObserver && this.canvas.parentElement) {
@@ -1000,6 +1119,9 @@
         uSatTex: gl.getUniformLocation(this.progTerrain, "uSatTex"),
         uSatBounds: gl.getUniformLocation(this.progTerrain, "uSatBounds"),
         uSatAlpha: gl.getUniformLocation(this.progTerrain, "uSatAlpha"),
+        uAtmos: gl.getUniformLocation(this.progTerrain, "uAtmos"),
+        uTsunami: gl.getUniformLocation(this.progTerrain, "uTsunami"),
+        uFire: gl.getUniformLocation(this.progTerrain, "uFire"),
         aPos: gl.getAttribLocation(this.progTerrain, "aPos"),
         aNormal: gl.getAttribLocation(this.progTerrain, "aNormal"),
         aColor: gl.getAttribLocation(this.progTerrain, "aColor"),
@@ -1019,6 +1141,7 @@
         uLightning: gl.getUniformLocation(this.progCity, "uLightning"),
         uQuake: gl.getUniformLocation(this.progCity, "uQuake"),
         uQuakeOpts: gl.getUniformLocation(this.progCity, "uQuakeOpts"),
+        uAtmos: gl.getUniformLocation(this.progCity, "uAtmos"),
         aLocalPos: gl.getAttribLocation(this.progCity, "aLocalPos"),
         aCenter: gl.getAttribLocation(this.progCity, "aCenter"),
         aNormal: gl.getAttribLocation(this.progCity, "aNormal"),
@@ -1794,21 +1917,167 @@
       this.setLayer(this.activeLayer);
     }
 
-    setSunSeason(seasonNorm) {
-      // -1: 21 Aralık Kış (alçak güney güneşi) · 0: Klasik kartografik · +1: 21 Haziran Yaz (yüksek güneş)
-      this.sunSeason = Math.max(-1, Math.min(1, Number(seasonNorm) || 0));
-      if (Math.abs(this.sunSeason) < 0.05) {
+    _updateAtmosphere() {
+      const h = ((this.timeOfDay % 24) + 24) % 24;
+      const month = Math.max(1, Math.min(12, Number(this.seasonMonth) || 5));
+      // 13:30 + Mayıs varsayılanında klasik canlı kartografik ışık açısını koru
+      const isDefaultMidday = Math.abs(h - 13.5) < 0.25 && Math.abs(month - 5) <= 1;
+      const seasonTilt = Math.cos(((month - 6.5) / 12) * Math.PI * 2); // -1 Kış .. +1 Yaz
+
+      // Güneş yüksekliği (sinElev): -1 gece yarısı, 0 şafak/batım (~06:00 & ~19:00), +1 öğle
+      const solarAngle = ((h - 12.5) / 12) * Math.PI;
+      const sinElev = Math.cos(solarAngle) * (0.76 + seasonTilt * 0.14) + seasonTilt * 0.12;
+      const elevDeg = Math.asin(Math.max(-1, Math.min(1, sinElev))) * (180 / Math.PI);
+
+      // Gündüz parlaklığı (0.14 ayışığı gece -> 1.0 parlak gündüz) & altın saat sıcaklığı
+      const dayT = Math.max(0, Math.min(1, (elevDeg + 8) / 26));
+      const smoothDay = dayT * dayT * (3 - 2 * dayT);
+      this.atmos.daylight = 0.14 + 0.86 * smoothDay;
+
+      const twi = Math.exp(-Math.pow((elevDeg - 4.0) / 10.5, 2));
+      this.atmos.twilight = Math.max(0, Math.min(1, twi));
+
+      if (isDefaultMidday) {
         this.sunDir[0] = -0.56;
         this.sunDir[1] = 0.68;
         this.sunDir[2] = -0.47;
-        return;
+      } else if (elevDeg <= -2) {
+        // Gece: hafif kuzey-batı ayışığı rölyefi (dağ siluetleri gece de 3D seçilsin)
+        this.sunDir[0] = -0.48;
+        this.sunDir[1] = 0.56;
+        this.sunDir[2] = -0.52;
+      } else {
+        const clampedElev = Math.max(10, Math.min(76, elevDeg)) * (Math.PI / 180);
+        // Doğu (+X) sabah -> Güney (+Z) öğle -> Batı (-X) akşam
+        const azRad = ((h - 12.5) / 12) * Math.PI;
+        const cosE = Math.cos(clampedElev);
+        this.sunDir[0] = -Math.sin(azRad) * cosE;
+        this.sunDir[1] = Math.sin(clampedElev);
+        this.sunDir[2] = -Math.cos(azRad) * cosE * 0.72 - 0.18;
       }
-      const elevRad = ((46 + this.sunSeason * 24) * Math.PI) / 180; // 22° (Kış) .. 70° (Yaz)
-      const azRad = ((-125 + this.sunSeason * 35) * Math.PI) / 180;
-      const cosE = Math.cos(elevRad);
-      this.sunDir[0] = Math.cos(azRad) * cosE;
-      this.sunDir[1] = Math.sin(elevRad);
-      this.sunDir[2] = Math.sin(azRad) * cosE;
+    }
+
+    setTimeOfDay(hour, autoCycle = null) {
+      if (hour !== null && hour !== undefined) {
+        this.timeOfDay = ((Number(hour) % 24) + 24) % 24;
+      }
+      if (autoCycle !== null) {
+        this.dayCyclePlaying = Boolean(autoCycle);
+      }
+      this._updateAtmosphere();
+      if (this.callbacks.onAtmosphereUpdate) {
+        this.callbacks.onAtmosphereUpdate({
+          timeOfDay: this.timeOfDay,
+          dayCyclePlaying: this.dayCyclePlaying,
+          seasonMonth: this.seasonMonth,
+          daylight: this.atmos.daylight
+        });
+      }
+    }
+
+    setSeasonMonth(month) {
+      this.seasonMonth = Math.max(1, Math.min(12, Math.round(Number(month) || 5)));
+      this._updateAtmosphere();
+      if (this.callbacks.onAtmosphereUpdate) {
+        this.callbacks.onAtmosphereUpdate({
+          timeOfDay: this.timeOfDay,
+          dayCyclePlaying: this.dayCyclePlaying,
+          seasonMonth: this.seasonMonth,
+          daylight: this.atmos.daylight
+        });
+      }
+    }
+
+    setDroughtLevel(val) {
+      this.droughtLevel = Math.max(0, Math.min(1, Number(val) || 0));
+    }
+
+    setSunSeason(seasonNorm) {
+      // Geriye dönük uyumluluk (-1: Ocak Kış · 0: Mayıs · +1: Temmuz Yaz)
+      this.sunSeason = Math.max(-1, Math.min(1, Number(seasonNorm) || 0));
+      const mappedMonth = Math.round(4.5 + this.sunSeason * 3.0);
+      this.setSeasonMonth(mappedMonth);
+    }
+
+    setLiveEarthquakes(events, show = true) {
+      this.liveQuakes = Array.isArray(events) ? events : [];
+      this.showLiveQuakes = Boolean(show && this.liveQuakes.length > 0);
+    }
+
+    setFireClickMode(on) {
+      this.fire.clickMode = Boolean(on);
+      if (this.fire.clickMode) this.quakeClickMode = false;
+      this.canvas.style.cursor = this.fire.clickMode || this.quakeClickMode ? "crosshair" : "";
+    }
+
+    igniteFire(lat, lon, opts = {}) {
+      const E = window.EarthSim;
+      const haz = E?.computeFireHazardAt
+        ? E.computeFireHazardAt(this.grid, lat, lon, {
+            seasonMonth: this.seasonMonth,
+            scenarioDeltaTempC: opts.scenarioDeltaTempC || 0,
+            scenarioDeltaPrecipPct: opts.scenarioDeltaPrecipPct || 0,
+            fuel: opts.fuel
+          })
+        : {
+            lat, lon, isSea: false, fwi: 72, riskLabel: "Yüksek", fuelType: "Kızılçam",
+            spreadMPM: 22, windMs: 4.5, windFromName: "KD", blowToRad: 3.9
+          };
+      if (haz.isSea) return null;
+
+      this.fire.active = true;
+      this.fire.extinguished = false;
+      this.fire.suppressedByRain = false;
+      this.fire.lat = lat;
+      this.fire.lon = lon;
+      this.fire.name = opts.name || `${lat.toFixed(2)}°K, ${lon.toFixed(2)}°D`;
+      this.fire.radiusKm = 2.4;
+      this.fire.maxRadiusKm = Math.max(10, Math.min(26, 9 + (haz.fwi / 100) * 16));
+      this.fire.intensity = 0.88;
+      this.fire.burntHa = 180;
+      this.fire.spreadMPM = haz.spreadMPM;
+      this.fire.fwi = haz.fwi;
+      this.fire.riskLabel = haz.riskLabel;
+      this.fire.fuelType = haz.fuelType;
+      this.fire.windFromName = haz.windFromName;
+      this.fire.windMs = haz.windMs;
+      this.fire.blowToRad = haz.blowToRad;
+      this.fire.embers = [];
+      this.fire.smoke = [];
+
+      // Başlangıç kıvılcım ve duman parçacıkları
+      for (let i = 0; i < 42; i++) {
+        this.fire.embers.push({
+          ang: Math.random() * Math.PI * 2,
+          radFrac: 0.55 + Math.random() * 0.50,
+          h: Math.random() * 0.24,
+          spd: 0.14 + Math.random() * 0.20,
+          life: Math.random()
+        });
+      }
+      for (let i = 0; i < 28; i++) {
+        this.fire.smoke.push({
+          age: Math.random() * 4.5,
+          maxAge: 3.8 + Math.random() * 2.2,
+          jitterX: (Math.random() - 0.5) * 0.08,
+          jitterZ: (Math.random() - 0.5) * 0.08,
+          size: 10 + Math.random() * 14
+        });
+      }
+      if (this.callbacks.onFireTick) this.callbacks.onFireTick(this.fire);
+      return this.fire;
+    }
+
+    clearFire() {
+      this.fire.active = false;
+      this.fire.extinguished = false;
+      this.fire.suppressedByRain = false;
+      this.fire.radiusKm = 0;
+      this.fire.intensity = 0;
+      this.fire.burntHa = 0;
+      this.fire.embers = [];
+      this.fire.smoke = [];
+      if (this.callbacks.onFireTick) this.callbacks.onFireTick(this.fire);
     }
 
     setTransectPath(pointsOrNull) {
@@ -1844,13 +2113,16 @@
       this.cam.goalDist = 11.2;
     }
 
-    flyTo(lat, lon, zoomDist = 5.5) {
+    flyTo(lat, lon, zoomDist = 5.5, pitch = 0.80, yaw = null) {
       const x = lonToX(lon);
       const z = latToZ(lat);
       const y = Math.max(0, this._sampleBaseElevNorm(lat, lon)) * this.exag;
       this.cam.goalTarget = [x, y * 0.5, z];
       this.cam.goalDist = zoomDist;
-      this.cam.goalPitch = 0.80;
+      this.cam.goalPitch = pitch;
+      if (yaw !== null && Number.isFinite(yaw)) {
+        this.cam.goalYaw = yaw;
+      }
     }
 
     setSelectedMarker(lat, lon, elev) {
@@ -2266,6 +2538,12 @@
               this.triggerEarthquake(hit.lat, hit.lon, this.quakeMag, this.quakeDepthKm, {
                 mechanism: this.quakeMechanism
               });
+            } else if (this.fire.clickMode) {
+              if (this.callbacks.onFireClick) {
+                this.callbacks.onFireClick(hit.lat, hit.lon);
+              } else {
+                this.igniteFire(hit.lat, hit.lon);
+              }
             } else if (this.callbacks.onClick) {
               this.callbacks.onClick(hit.lat, hit.lon);
             }
@@ -3048,6 +3326,158 @@
             ctx.restore();
           }
         }
+
+        // 6g) Denizaltı/Kıyı Tsunami Kıyı Uyarı İşaretleri
+        const tsu = this.quake.impact.tsunami;
+        if (tsu?.active && tsu.coasts?.length) {
+          ctx.save();
+          for (let i = 0; i < Math.min(3, tsu.coasts.length); i++) {
+            const c = tsu.coasts[i];
+            const pC = projectToScreen(lonToX(c.lon), 0.032, latToZ(c.lat), this.vpMatrix, cw, ch);
+            if (!pC) continue;
+            const pulse = 5.5 + Math.sin(timeSec * 5.0 + i) * 2.5;
+            ctx.strokeStyle = "rgba(56, 189, 248, 0.92)";
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(pC.x, pC.y, pulse, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = "#22d3ee";
+            ctx.beginPath();
+            ctx.arc(pC.x, pC.y, 3.4, 0, Math.PI * 2);
+            ctx.fill();
+
+            const shortC = c.name.split(" ")[0].split("(")[0].trim();
+            const tLbl = `~${c.waveM}m · ${c.etaMin}dk (${shortC})`;
+            ctx.font = "700 10.5px 'IBM Plex Mono', monospace";
+            ctx.textAlign = "center";
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "rgba(5, 12, 24, 0.92)";
+            ctx.strokeText(tLbl, pC.x, pC.y - 9);
+            ctx.fillStyle = "#67e8f9";
+            ctx.fillText(tLbl, pC.x, pC.y - 9);
+          }
+          ctx.restore();
+        }
+      }
+
+      // 7) CANLI TÜRKİYE DEPREMLERİ KATMANI (Son 72 Saat EMSC/USGS)
+      if (this.showLiveQuakes && this.liveQuakes?.length && Math.abs(this.geoTimeMy) < 1.5) {
+        ctx.save();
+        for (let i = 0; i < this.liveQuakes.length; i++) {
+          const ev = this.liveQuakes[i];
+          const wyE = Math.max(0.015, this._sampleBaseElevNorm(ev.lat, ev.lon) * this.exag + 0.025);
+          const pE = projectToScreen(lonToX(ev.lon), wyE, latToZ(ev.lat), this.vpMatrix, cw, ch);
+          if (!pE || pE.x < 10 || pE.x > cw - 10 || pE.y < 10 || pE.y > ch - 10) continue;
+
+          const rDot = Math.max(3.0, (ev.mag - 1.5) * 2.1);
+          const col = ev.mag >= 4.5 ? "#fb7185" : ev.mag >= 3.5 ? "#fbbf24" : "#38bdf8";
+          const pulse = rDot + 3 + ((timeSec * 1.4 + i * 0.37) % 1.0) * 9;
+          const pAlpha = Math.max(0, 1 - ((timeSec * 1.4 + i * 0.37) % 1.0)) * 0.72;
+
+          ctx.strokeStyle = ev.mag >= 4.5
+            ? `rgba(251, 113, 133, ${pAlpha.toFixed(3)})`
+            : `rgba(56, 189, 248, ${pAlpha.toFixed(3)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(pE.x, pE.y, pulse, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(pE.x, pE.y, rDot, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(5, 12, 24, 0.9)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          if (ev.mag >= 3.4 || i < 4) {
+            ctx.font = "700 10.5px 'IBM Plex Mono', monospace";
+            ctx.textAlign = "center";
+            ctx.lineWidth = 2.8;
+            ctx.strokeStyle = "rgba(5, 12, 24, 0.92)";
+            const tag = `M${ev.mag.toFixed(1)}`;
+            ctx.strokeText(tag, pE.x, pE.y - rDot - 4);
+            ctx.fillStyle = col;
+            ctx.fillText(tag, pE.x, pE.y - rDot - 4);
+          }
+        }
+        ctx.restore();
+      }
+
+      // 8) 3D ORMAN YANGINI ALEV KIVILCIMLARI, RÜZGAR YÖNLÜ DUMAN SÜTUNU & SÖNDÜRME ETİKETİ
+      if ((this.fire.active || this.fire.extinguished) && this.fire.radiusKm > 0.2 && Math.abs(this.geoTimeMy) < 1.5) {
+        const fx = lonToX(this.fire.lon);
+        const fz = latToZ(this.fire.lat);
+        const baseY = Math.max(0.012, this._sampleBaseElevNorm(this.fire.lat, this.fire.lon) * this.exag);
+        const radW = this.fire.radiusKm / 111.195;
+        const windDx = Math.sin(this.fire.blowToRad);
+        const windDz = -Math.cos(this.fire.blowToRad);
+
+        ctx.save();
+        // 8a) Rüzgâr yönünde sürüklenen 3D duman / yağmur buharı bulutu
+        for (const sm of this.fire.smoke) {
+          const frac = sm.age / sm.maxAge;
+          const drift = frac * (0.28 + this.fire.windMs * 0.048);
+          const sx = fx + sm.jitterX + windDx * drift;
+          const sz = fz + sm.jitterZ + windDz * drift;
+          const sy = baseY + 0.03 + frac * 0.56;
+          const pS = projectToScreen(sx, sy, sz, this.vpMatrix, cw, ch);
+          if (!pS) continue;
+          const pxRad = Math.max(5, (sm.size * (0.65 + frac * 1.65)) * (8.0 / Math.max(2.5, this.cam.dist)));
+          const alpha = Math.sin(frac * Math.PI) * (this.fire.suppressedByRain ? 0.36 : 0.44) * Math.max(0.25, this.fire.intensity);
+          const grad = ctx.createRadialGradient(pS.x, pS.y, pxRad * 0.1, pS.x, pS.y, pxRad);
+          if (this.fire.suppressedByRain || this.fire.extinguished) {
+            grad.addColorStop(0, `rgba(203, 213, 225, ${alpha.toFixed(3)})`);
+            grad.addColorStop(1, "rgba(148, 163, 184, 0)");
+          } else {
+            grad.addColorStop(0, `rgba(42, 36, 34, ${(alpha * 1.15).toFixed(3)})`);
+            grad.addColorStop(0.55, `rgba(82, 72, 68, ${(alpha * 0.68).toFixed(3)})`);
+            grad.addColorStop(1, "rgba(71, 85, 105, 0)");
+          }
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(pS.x, pS.y, pxRad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 8b) Yükselen 3D alev ve kor kıvılcımları
+        if (this.fire.intensity > 0.04) {
+          for (const em of this.fire.embers) {
+            const r = radW * em.radFrac;
+            const ex = fx + Math.cos(em.ang) * r + windDx * em.life * 0.08;
+            const ez = fz + Math.sin(em.ang) * r + windDz * em.life * 0.08;
+            const ey = baseY + 0.015 + em.h;
+            const pEm = projectToScreen(ex, ey, ez, this.vpMatrix, cw, ch);
+            if (!pEm) continue;
+            const a = (1 - em.life) * this.fire.intensity;
+            const rad = (1.6 + (1 - em.life) * 2.8) * (7.5 / Math.max(2.6, this.cam.dist));
+            ctx.fillStyle = em.life < 0.45
+              ? `rgba(254, 240, 138, ${a.toFixed(3)})`
+              : `rgba(249, 115, 22, ${(a * 0.92).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(pEm.x, pEm.y, Math.max(1.2, Math.min(5.5, rad)), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // 8c) Yangın telemetri rozeti
+        const pCenter = projectToScreen(fx, baseY + 0.24, fz, this.vpMatrix, cw, ch);
+        if (pCenter) {
+          const statusTag = this.fire.extinguished
+            ? "SÖNDÜRÜLDÜ (Yağış)"
+            : this.fire.suppressedByRain
+              ? `YAĞMUR SÖNDÜRÜYOR · ${this.fire.burntHa.toLocaleString("tr-TR")} ha`
+              : `YANGIN · ${this.fire.burntHa.toLocaleString("tr-TR")} ha · ${this.fire.spreadMPM} m/dk`;
+          ctx.font = "700 11.5px 'IBM Plex Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = "rgba(5, 12, 24, 0.94)";
+          ctx.strokeText(statusTag, pCenter.x, pCenter.y - 8);
+          ctx.fillStyle = this.fire.extinguished ? "#6ee7b7" : this.fire.suppressedByRain ? "#7dd3fc" : "#fdba74";
+          ctx.fillText(statusTag, pCenter.x, pCenter.y - 8);
+        }
+        ctx.restore();
       }
 
       const drawBeacon = (marker, mainCol, labelTxt) => {
@@ -3168,6 +3598,23 @@
 
       const timeSec = (now - this._startTime) * 0.001;
 
+      // 0) Dinamik Gece / Gündüz Döngüsü
+      if (this.dayCyclePlaying && !this.prefersReduced) {
+        this.timeOfDay = (this.timeOfDay + dt * this.dayCycleSpeed) % 24;
+        this._updateAtmosphere();
+        if (!this._lastAtmosEmit || now - this._lastAtmosEmit > 120) {
+          this._lastAtmosEmit = now;
+          if (this.callbacks.onAtmosphereUpdate) {
+            this.callbacks.onAtmosphereUpdate({
+              timeOfDay: this.timeOfDay,
+              dayCyclePlaying: this.dayCyclePlaying,
+              seasonMonth: this.seasonMonth,
+              daylight: this.atmos.daylight
+            });
+          }
+        }
+      }
+
       // 1) Yağmur zemin doygunluğu ve fırtına şimşek güncellemesi
       if (this.rain.active && this.rain.intensity > 0.01) {
         this.rain.accum = Math.min(1.0, this.rain.accum + dt * (0.14 + this.rain.intensity * 0.34));
@@ -3193,6 +3640,7 @@
               bolt.push([bx + jit, topY * (1 - frac) + surfY * frac, bz + jit * 0.7]);
             }
             this.lightningBolt = bolt;
+            if (this.callbacks.onLightning) this.callbacks.onLightning();
           }
         }
       } else {
@@ -3202,19 +3650,80 @@
         this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.4);
       }
 
+      // 1b) 3D Orman Yangını Yayılımı & Yağmur İle Canlı Söndürme Etkileşimi
+      if (this.fire.active || this.fire.extinguished) {
+        let rainHitsFire = false;
+        if (this.rain.active && this.rain.intensity > 0.12) {
+          if (!this.rain.localized) {
+            rainHitsFire = true;
+          } else {
+            const dWorld = Math.hypot(
+              lonToX(this.fire.lon) - lonToX(this.rain.centerLon),
+              latToZ(this.fire.lat) - latToZ(this.rain.centerLat)
+            );
+            rainHitsFire = dWorld <= this.rain.radiusWorld * 1.08;
+          }
+        }
+        this.fire.suppressedByRain = Boolean(this.fire.active && rainHitsFire);
+
+        if (this.fire.active) {
+          if (rainHitsFire) {
+            this.fire.intensity = Math.max(0, this.fire.intensity - dt * (0.14 + this.rain.intensity * 0.24));
+            if (this.fire.intensity <= 0.03) {
+              this.fire.active = false;
+              this.fire.extinguished = true;
+              this.fire.intensity = 0;
+            }
+          } else {
+            this.fire.intensity = Math.min(1.0, this.fire.intensity + dt * 0.18);
+            const kmGrowthPerSec = (this.fire.spreadMPM / 22.0) * 0.55;
+            if (this.fire.radiusKm < this.fire.maxRadiusKm) {
+              this.fire.radiusKm = Math.min(this.fire.maxRadiusKm, this.fire.radiusKm + dt * kmGrowthPerSec);
+            }
+            this.fire.burntHa = Math.round(Math.PI * this.fire.radiusKm * this.fire.radiusKm * 42);
+          }
+
+          // Kıvılcım ve duman parçacıklarını ilerlet
+          for (const em of this.fire.embers) {
+            em.life += dt * (0.65 + em.spd);
+            em.h += dt * (0.16 + em.spd * 0.55);
+            if (em.life >= 1.0) {
+              em.life = 0;
+              em.h = 0;
+              em.ang = Math.random() * Math.PI * 2;
+              em.radFrac = 0.62 + Math.random() * 0.42;
+            }
+          }
+        }
+        for (const sm of this.fire.smoke) {
+          sm.age += dt * (this.fire.active ? 1.0 : 0.65);
+          if (sm.age >= sm.maxAge) {
+            sm.age = 0;
+            sm.jitterX = (Math.random() - 0.5) * 0.09;
+            sm.jitterZ = (Math.random() - 0.5) * 0.09;
+          }
+        }
+        if (!this._lastFireEmit || now - this._lastFireEmit > 160) {
+          this._lastFireEmit = now;
+          if (this.callbacks.onFireTick) this.callbacks.onFireTick(this.fire);
+        }
+      }
+
       // 2) Gerçek Zaman Ölçekli Deprem Saati & Ölçülü Sismik Mikro-Titreşim
       let shakeX = 0, shakeY = 0;
+      let quakeAudioLevel = 0.0;
       if (this.quake.hasEvent && this.quake.playing) {
         this.quake.elapsed += dt * this.quake.timeScale;
+        const rupDur = Math.max(8.0, this.quake.impact?.ruptureDurationSec || 25.0);
         if (this.quake.elapsed >= this.quake.maxSimSec) {
           this.quake.elapsed = this.quake.maxSimSec;
           this.quake.playing = false;
-        } else if (!this.prefersReduced) {
-          // Çok ölçülü, gerçekçi kamera mikro-titreşimi (yalnızca kırılma sırasında, mide bulandırıcı sallanma yok!)
-          const rupDur = Math.max(8.0, this.quake.impact?.ruptureDurationSec || 25.0);
-          if (this.quake.elapsed < rupDur + 8.0) {
-            const magNorm = Math.max(0.05, Math.min(1, (this.quake.mag - 5.0) / 3.2));
-            const env = Math.exp(-this.quake.elapsed / (rupDur * 0.65)) * magNorm;
+        } else {
+          const magNorm = Math.max(0.05, Math.min(1, (this.quake.mag - 4.8) / 3.4));
+          const env = Math.exp(-this.quake.elapsed / (rupDur * 0.85)) * magNorm;
+          quakeAudioLevel = Math.max(0, Math.min(1, env * 1.15));
+          if (!this.prefersReduced && this.quake.elapsed < rupDur + 8.0) {
+            // Çok ölçülü, gerçekçi kamera mikro-titreşimi (yalnızca kırılma sırasında, mide bulandırıcı sallanma yok!)
             const amp = 0.011 * env;
             shakeX = Math.sin(timeSec * 44.0) * amp;
             shakeY = Math.cos(timeSec * 53.0) * amp * 0.65;
@@ -3241,6 +3750,16 @@
             this.callbacks.onGeoTimeUpdate(this.geoTimeMy, this.geoPlaying);
           }
         }
+      }
+
+      // Ses motoruna canlı ortam düzeylerini bildir
+      if (this.callbacks.onAudioLevels && (!this._lastAudioEmit || now - this._lastAudioEmit > 120)) {
+        this._lastAudioEmit = now;
+        this.callbacks.onAudioLevels({
+          rainIntensity: this.rain.active ? this.rain.intensity : 0,
+          quakeLevel: quakeAudioLevel,
+          fireLevel: this.fire.active ? this.fire.intensity : 0
+        });
       }
 
       const lerp = 0.14;
@@ -3282,14 +3801,33 @@
       const qShowVs = this.quake.showSiteVs30 ? 1.0 : 0.0;
       const qPlay = this.quake.playing ? 1.0 : 0.0;
 
-      const stormSkyDim = 1.0 - rainActiveVal * 0.32;
+      // Tsunami deniz dalgası üniformu (yalnızca denizaltı/kıyı depremlerinde aktif)
+      let tsuX = 0, tsuZ = 0, tsuRad = 0, tsuAlpha = 0;
+      const tsu = this.quake.hasEvent ? this.quake.impact?.tsunami : null;
+      if (tsu?.active && this.quake.elapsed > 0.5) {
+        tsuX = lonToX(tsu.seaSourceLon);
+        tsuZ = latToZ(tsu.seaSourceLat);
+        // Görsel yayılım (Marmara/Ege boyunca net izlenebilir) + fiziksel ETA rozetleri
+        const prog = Math.min(1.0, this.quake.elapsed / 115.0);
+        tsuRad = 0.06 + prog * 2.15;
+        tsuAlpha = Math.max(0, Math.min(1, (1 - Math.max(0, prog - 0.72) / 0.28) * 0.92));
+      }
+
+      // Yangın üniformu
+      const fireX = lonToX(this.fire.lon);
+      const fireZ = latToZ(this.fire.lat);
+      const fireRadW = (this.fire.active || this.fire.extinguished) ? this.fire.radiusKm / 111.195 : 0.0;
+      const fireInt = this.fire.active ? this.fire.intensity : 0.0;
+
+      // Gökyüzü rengi: Gündüz / Altın Saat / Gece Ayışığı + Fırtına + Şimşek
+      const dayF = this.atmos.daylight;
+      const twiF = this.atmos.twilight;
+      const stormSkyDim = (1.0 - rainActiveVal * 0.32) * (0.28 + 0.72 * dayF);
       const flashSky = this.lightningFlash * 0.09;
-      gl.clearColor(
-        0.025 * stormSkyDim + flashSky,
-        0.06 * stormSkyDim + flashSky * 1.1,
-        0.12 * stormSkyDim + flashSky * 1.4,
-        1.0
-      );
+      const skyR = (0.025 + twiF * 0.14) * stormSkyDim + flashSky;
+      const skyG = (0.060 + twiF * 0.06) * stormSkyDim + flashSky * 1.1;
+      const skyB = (0.120 + twiF * 0.03) * stormSkyDim + flashSky * 1.4;
+      gl.clearColor(skyR, skyG, skyB, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
       const bindAttr = (buf, loc, size) => {
@@ -3304,7 +3842,7 @@
         }
       };
 
-      // PASS 1: 3D ARAZİ TOPOĞRAFYASI + CANLI UYDU GİYDİRME + SHAKEMAP + VS30 ZEMİN BÜYÜTME
+      // PASS 1: 3D ARAZİ TOPOĞRAFYASI + CANLI UYDU GİYDİRME + SHAKEMAP + VS30 + TSUNAMİ + YANGIN + MEVSİM/GECE
       gl.useProgram(this.progTerrain);
       gl.uniformMatrix4fv(lt.uVP, false, this.vpMatrix);
       gl.uniform1f(lt.uExag, this.exag);
@@ -3318,6 +3856,9 @@
       gl.uniform1f(lt.uLightning, this.lightningFlash);
       gl.uniform4f(lt.uQuake, this.quake.elapsed, this.quake.mag, qDur, qHas);
       gl.uniform4f(lt.uQuakeOpts, qShowSM, qShowVs, qPlay, 0.0);
+      gl.uniform4f(lt.uAtmos, dayF, this.seasonMonth, this.droughtLevel, twiF);
+      gl.uniform4f(lt.uTsunami, tsuX, tsuZ, tsuRad, tsuAlpha);
+      gl.uniform4f(lt.uFire, fireX, fireZ, fireRadW, fireInt);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.satTex);
       gl.uniform1i(lt.uSatTex, 0);
@@ -3335,7 +3876,7 @@
       gl.drawElements(gl.TRIANGLES, this.indexCount, this.indexType || gl.UNSIGNED_SHORT, 0);
       disableAttrs([lt.aPos, lt.aNormal, lt.aColor, lt.aMeta, lt.aTectonic, lt.aSeismic]);
 
-      // PASS 2: 81 İL MULTI-LOD 3D ŞEHİRLER + YAKIN UYDU PİKSELİNDEN ÇIKARILAN LOD-2 MİKRO BİNALAR
+      // PASS 2: 81 İL MULTI-LOD 3D ŞEHİRLER + GECE ŞEHİR IŞIKLARI + LOD-2 UYDU BİNALARI
       if (this.showCities && this.cityVertexCount > 0 && Math.abs(this.geoTimeMy) < 6.4) {
         gl.useProgram(this.progCity);
         gl.uniformMatrix4fv(lc.uVP, false, this.vpMatrix);
@@ -3349,6 +3890,7 @@
         gl.uniform1f(lc.uLightning, this.lightningFlash);
         gl.uniform4f(lc.uQuake, this.quake.elapsed, this.quake.mag, qDur, qHas);
         gl.uniform4f(lc.uQuakeOpts, qShowSM, qShowVs, qPlay, 0.0);
+        gl.uniform4f(lc.uAtmos, dayF, this.seasonMonth, this.droughtLevel, twiF);
 
         // 2a) LOD-0 + Simge Anıtlar + LOD-1 Gerçek Çok-Mahalleli Şehirler
         bindAttr(this.bufCityLocalPos, lc.aLocalPos, 3);

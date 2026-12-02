@@ -1446,6 +1446,7 @@
 
     const maxCityMmi = affected.length ? affected[0].mmi : 3.0;
     const maxCityPga = affected.length ? affected[0].pgaG : 0.01;
+    const tsunami = computeTsunamiModel(rupture, grid);
 
     return {
       lat: rupture.epiLat,
@@ -1468,6 +1469,7 @@
       mechanismShort: rupture.mechanismShort,
       rupture,
       aftershocks,
+      tsunami,
       feltRadiusKm,
       maxCityMmi,
       maxCityPga,
@@ -2511,11 +2513,371 @@
     };
   }
 
+  // =========================================================================
+  // 10. TBDY 2018 / HAZUS LOGNORMAL YAPI KIRILGANLIK (FRAGILITY) EĞRİLERİ
+  // =========================================================================
+  const BUILDING_ERAS = {
+    pre1999: {
+      id: "pre1999",
+      label: "1999 Öncesi Betonarme",
+      shortLabel: "1999 Öncesi",
+      medians: [0.10, 0.19, 0.34, 0.56], // Hafif, Orta, Ağır, Göçme (g)
+      beta: 0.62
+    },
+    code2007: {
+      id: "code2007",
+      label: "2007 DBYBHY Yönetmeliği",
+      shortLabel: "2007 DBYBHY",
+      medians: [0.16, 0.30, 0.52, 0.84],
+      beta: 0.60
+    },
+    tbdy2018: {
+      id: "tbdy2018",
+      label: "TBDY 2018 Modern Sünek",
+      shortLabel: "TBDY 2018",
+      medians: [0.24, 0.44, 0.76, 1.22],
+      beta: 0.58
+    },
+    isolated: {
+      id: "isolated",
+      label: "Sismik İzolatörlü Yapı",
+      shortLabel: "Sismik İzolatörlü",
+      medians: [0.48, 0.85, 1.45, 2.25],
+      beta: 0.55
+    }
+  };
+
+  function erfApprox(x) {
+    const sign = x < 0 ? -1 : 1;
+    const ax = Math.abs(x);
+    const t = 1.0 / (1.0 + 0.3275911 * ax);
+    const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+    return sign * y;
+  }
+
+  function normalCdf(z) {
+    return 0.5 * (1.0 + erfApprox(z / Math.SQRT2));
+  }
+
+  /**
+   * İstasyon PGA (g) ve yerel VS30 zemin sınıfına göre yapı yönetmeliği çağlarına özel
+   * HAZUS/TBDY 2018 lognormal hasar olasılık dağılımı (toplamı %100).
+   */
+  function computeBuildingFragility(pgaG, mmi = 5.0, vs30 = 420, codeEra = "tbdy2018") {
+    const era = BUILDING_ERAS[codeEra] || BUILDING_ERAS.tbdy2018;
+    const rawPga = Math.max(0.001, Number(pgaG) || 0.001);
+    // Yumuşak alüvyon havzalarda uzun periyot rezonans talebi yapıya ek yük bindirir
+    const soilBoost = 1.0 + clamp((420 - (Number(vs30) || 420)) / 1450, 0, 0.24);
+    const effPga = rawPga * soilBoost;
+
+    const exceed = era.medians.map((med) =>
+      normalCdf(Math.log(effPga / med) / era.beta)
+    );
+
+    const rawProbs = [
+      Math.max(0, 1 - exceed[0]),              // Hasarsız
+      Math.max(0, exceed[0] - exceed[1]),      // Hafif
+      Math.max(0, exceed[1] - exceed[2]),      // Orta
+      Math.max(0, exceed[2] - exceed[3]),      // Ağır
+      Math.max(0, exceed[3])                   // Göçme
+    ];
+
+    const sum = rawProbs.reduce((a, b) => a + b, 0) || 1;
+    const pct = rawProbs.map((v) => Math.round((v / sum) * 100));
+    const diff = 100 - pct.reduce((a, b) => a + b, 0);
+    if (diff !== 0) {
+      let maxIdx = 0;
+      for (let i = 1; i < pct.length; i++) if (pct[i] > pct[maxIdx]) maxIdx = i;
+      pct[maxIdx] = Math.max(0, pct[maxIdx] + diff);
+    }
+
+    const severePct = pct[3] + pct[4];
+    let verdict = "Güvenli / Hasarsız Beklenti";
+    if (severePct >= 40) verdict = "Kritik Ağır Hasar / Göçme Riski";
+    else if (severePct >= 18) verdict = "Yüksek Yapısal Hasar Riski";
+    else if (pct[2] + severePct >= 28) verdict = "Orta Düzey Yapısal Hasar Olasılığı";
+    else if (pct[1] + pct[2] >= 25) verdict = "Hafif / Yapısal Olmayan Hasar Olasılığı";
+
+    return {
+      eraId: era.id,
+      eraLabel: era.label,
+      eraShort: era.shortLabel,
+      none: pct[0],
+      slight: pct[1],
+      moderate: pct[2],
+      heavy: pct[3],
+      collapse: pct[4],
+      severePct,
+      verdict
+    };
+  }
+
+  // =========================================================================
+  // 11. KIYI & DENİZALTI DEPREMLERİ İÇİN TSUNAMİ YAYILIM MODELİ (v = sqrt(g·h))
+  // =========================================================================
+  const COASTAL_TSUNAMI_STATIONS = [
+    { name: "İstanbul (Bakırköy/Yenikapı)", lat: 40.98, lon: 28.88, sea: "marmara" },
+    { name: "Tekirdağ Kıyısı",              lat: 40.97, lon: 27.52, sea: "marmara" },
+    { name: "Yalova · Çınarcık",            lat: 40.66, lon: 29.26, sea: "marmara" },
+    { name: "İzmit Körfezi (Gölcük)",       lat: 40.73, lon: 29.82, sea: "marmara" },
+    { name: "Mudanya · Gemlik",             lat: 40.38, lon: 28.88, sea: "marmara" },
+    { name: "Bandırma",                     lat: 40.36, lon: 27.97, sea: "marmara" },
+    { name: "Çanakkale Boğazı",             lat: 40.15, lon: 26.40, sea: "aegean" },
+    { name: "İzmir · Seferihisar",          lat: 38.18, lon: 26.78, sea: "aegean" },
+    { name: "Kuşadası · Söke",              lat: 37.86, lon: 27.25, sea: "aegean" },
+    { name: "Bodrum · Datça",               lat: 37.02, lon: 27.43, sea: "aegean" },
+    { name: "Marmaris · Fethiye",           lat: 36.75, lon: 28.65, sea: "med" },
+    { name: "Antalya Körfezi",              lat: 36.84, lon: 30.72, sea: "med" },
+    { name: "Alanya · Anamur",              lat: 36.42, lon: 32.25, sea: "med" },
+    { name: "Mersin Limanı",                lat: 36.78, lon: 34.64, sea: "med" },
+    { name: "İskenderun · Samandağ",        lat: 36.45, lon: 36.02, sea: "med" },
+    { name: "Samsun · Sinop",               lat: 41.35, lon: 36.32, sea: "blacksea" },
+    { name: "Trabzon · Rize",               lat: 41.02, lon: 39.75, sea: "blacksea" }
+  ];
+
+  function detectSeaBasin(lat, lon) {
+    if (lat >= 40.25 && lat <= 41.22 && lon >= 26.55 && lon <= 30.05) {
+      return { id: "marmara", name: "Marmara Denizi", depthM: 460 };
+    }
+    if (lat >= 41.0 && lon >= 28.0) {
+      return { id: "blacksea", name: "Karadeniz", depthM: 980 };
+    }
+    if (lon <= 28.35 && lat <= 40.6) {
+      return { id: "aegean", name: "Ege Denizi", depthM: 760 };
+    }
+    return { id: "med", name: "Doğu Akdeniz", depthM: 1180 };
+  }
+
+  function isGridNearSea(grid, lat, lon) {
+    if (!grid?.mask || !grid.lats?.length || !grid.lons?.length) return false;
+    const r0 = Math.round(((lat - grid.lats[0]) / (grid.lats[grid.rows - 1] - grid.lats[0])) * (grid.rows - 1));
+    const c0 = Math.round(((lon - grid.lons[0]) / (grid.lons[grid.cols - 1] - grid.lons[0])) * (grid.cols - 1));
+    for (let dr = -2; dr <= 2; dr++) {
+      const r = r0 + dr;
+      if (r < 0 || r >= grid.rows) continue;
+      for (let dc = -2; dc <= 2; dc++) {
+        const c = c0 + dc;
+        if (c < 0 || c >= grid.cols) continue;
+        if (grid.mask[r][c] === 0) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Denizaltı veya kıyı şeridi boyunca kırılan Mw >= 6.4 depremler için
+   * sığ su dalga hızı (v = sqrt(g·h)), kıyı varış süresi (dk) ve yerel tırmanma (run-up) yüksekliği hesabı.
+   */
+  function computeTsunamiModel(rupture, grid) {
+    if (!rupture || rupture.mag < 6.4) return { active: false };
+
+    const nodes = rupture.nodes || [{ lat: rupture.hypoLat, lon: rupture.hypoLon }];
+    const marineNodes = [];
+    for (const nd of nodes) {
+      if (isGridNearSea(grid, nd.lat, nd.lon)) {
+        marineNodes.push(nd);
+      }
+    }
+    const marineRatio = marineNodes.length / Math.max(1, nodes.length);
+    if (marineNodes.length === 0 || (marineRatio < 0.20 && rupture.mag < 7.0)) {
+      return { active: false };
+    }
+
+    let sumLat = 0, sumLon = 0;
+    for (const mn of marineNodes) { sumLat += mn.lat; sumLon += mn.lon; }
+    const srcLat = sumLat / marineNodes.length;
+    const srcLon = sumLon / marineNodes.length;
+    const basin = detectSeaBasin(srcLat, srcLon);
+
+    // Sığ su tsunami dalga hızı: v = sqrt(g * h)
+    const celerityMs = Math.sqrt(9.81 * basin.depthM);
+    const celerityKmh = Math.round(celerityMs * 3.6);
+
+    // Fay mekanizmasına göre düşey deniz tabanı yer değiştirmesi + Marmara/Ege denizaltı heyelan katkısı
+    let mechEff = 0.85;
+    if (rupture.mechanism === "REVERSE") mechEff = 1.15;
+    else if (rupture.mechanism === "NORMAL") mechEff = 0.96; // 2020 Sisam Mw 7.0 -> Seferihisar ~1.8-1.9 m gözlemi
+    else if (basin.id === "marmara") mechEff = 0.82;         // İBB/ODTÜ Marmara Tsunami modeli (~2.0-2.4 m yerel tırmanma)
+    else mechEff = 0.48;
+
+    const magDrive = Math.pow(10, 0.50 * (rupture.mag - 6.5));
+    const maxRunupM = Math.round(clamp(0.92 * magDrive * mechEff * (0.72 + 0.38 * marineRatio), 0.3, 6.8) * 10) / 10;
+    if (maxRunupM < 0.4) return { active: false };
+
+    const cosRef = Math.cos(srcLat * DEG_TO_RAD);
+    const coasts = [];
+    for (const st of COASTAL_TSUNAMI_STATIONS) {
+      const sameCorridor =
+        st.sea === basin.id ||
+        (basin.id === "aegean" && st.sea === "med" && st.lon < 30.0) ||
+        (basin.id === "med" && st.sea === "aegean" && st.lat < 37.5);
+      if (!sameCorridor) continue;
+      const dKm = Math.hypot((st.lat - srcLat) * KM_PER_DEG_LAT, (st.lon - srcLon) * KM_PER_DEG_LAT * cosRef);
+      if (dKm > 290) continue;
+      const effDistKm = Math.max(8, dKm);
+      const etaMin = Math.max(2, Math.round((effDistKm * 1000) / (celerityMs * 0.72) / 60));
+      const atten = 1.0 / Math.pow(1 + effDistKm / 78, 0.54);
+      const waveM = Math.round(clamp(maxRunupM * atten, 0.2, maxRunupM) * 10) / 10;
+      if (waveM >= 0.3) {
+        coasts.push({
+          name: st.name,
+          lat: st.lat,
+          lon: st.lon,
+          distKm: Math.round(dKm),
+          etaMin,
+          waveM
+        });
+      }
+    }
+    coasts.sort((a, b) => a.etaMin - b.etaMin || b.waveM - a.waveM);
+
+    const level = maxRunupM >= 2.0 ? "YÜKSEK TSUNAMİ UYARISI" : maxRunupM >= 1.0 ? "KIYI TSUNAMİ RİSKİ" : "YEREL DALGA GÖZLEMİ";
+    return {
+      active: true,
+      seaSourceLat: Math.round(srcLat * 1000) / 1000,
+      seaSourceLon: Math.round(srcLon * 1000) / 1000,
+      basinId: basin.id,
+      basinName: basin.name,
+      avgDepthM: basin.depthM,
+      celerityMs: Math.round(celerityMs),
+      celerityKmh,
+      maxRunupM,
+      level,
+      coasts: coasts.slice(0, 5)
+    };
+  }
+
+  // =========================================================================
+  // 12. 3D ORMAN YANGINI RİSKİ (FWI) & RÜZGAR/EĞİM TABANLI YAYILIM MODELİ
+  // =========================================================================
+  const FIRE_PRESETS = [
+    {
+      id: "manavgat",
+      name: "Manavgat · Antalya",
+      shortLabel: "Manavgat",
+      lat: 36.86,
+      lon: 31.46,
+      fuel: "Kızılçam & Akdeniz Makisi",
+      note: "Sıcak Föhn/Poyraz rüzgârı ve kuru kızılçam örtüsüyle yüksek yayılım"
+    },
+    {
+      id: "marmaris",
+      name: "Marmaris · Muğla",
+      shortLabel: "Marmaris",
+      lat: 36.85,
+      lon: 28.22,
+      fuel: "Kıyı Kızılçam Ormanı",
+      note: "Sarp kıyı yamaçlarında yokuş yukarı hızlı baca etkisi"
+    },
+    {
+      id: "canakkale",
+      name: "Çanakkale · Kazdağları",
+      shortLabel: "Çanakkale",
+      lat: 40.06,
+      lon: 26.58,
+      fuel: "Kızılçam / Karaçam Koridoru",
+      note: "Kuvvetli Boğaz Poyrazı ile uzun eliptik yangın cephesi"
+    },
+    {
+      id: "seferihisar",
+      name: "Seferihisar · İzmir",
+      shortLabel: "Seferihisar",
+      lat: 38.22,
+      lon: 26.86,
+      fuel: "Ege Makisi & Kızılçam",
+      note: "Kuru Ege yazı ve kıyı rüzgârlarıyla hızlı yayılım riski"
+    }
+  ];
+
+  function computeFireHazardAt(grid, lat, lon, opts = {}) {
+    const month = clamp(Math.round(opts.seasonMonth || 7), 1, 12);
+    const deltaTempC = Number(opts.scenarioDeltaTempC) || 0;
+    const deltaPrecipPct = Number(opts.scenarioDeltaPrecipPct) || 0;
+
+    // Izgara iklim ve topoğrafya örneklemesi
+    let tempC = 17.5, precipMm = 680, windMs = 3.8, windDirDeg = 42, slopeDeg = 8.0, elevM = 350, isSea = false;
+    if (grid?.lats?.length && grid.lons?.length) {
+      const r = clamp(Math.round(((lat - grid.lats[0]) / (grid.lats[grid.rows - 1] - grid.lats[0])) * (grid.rows - 1)), 0, grid.rows - 1);
+      const c = clamp(Math.round(((lon - grid.lons[0]) / (grid.lons[grid.cols - 1] - grid.lons[0])) * (grid.cols - 1)), 0, grid.cols - 1);
+      isSea = grid.mask?.[r]?.[c] === 0;
+      tempC = grid.temp?.[r]?.[c] ?? tempC;
+      precipMm = grid.precip?.[r]?.[c] ?? precipMm;
+      windMs = grid.wind?.[r]?.[c] ?? windMs;
+      windDirDeg = grid.wind_dir?.[r]?.[c] ?? windDirDeg;
+      slopeDeg = grid.slope?.[r]?.[c] ?? slopeDeg;
+      elevM = grid.elev?.[r]?.[c] ?? elevM;
+    }
+
+    // Mevsimsel sıcaklık & Akdeniz yaz kuraklığı (Akdeniz/Ege'de kış yağışı yaz kuraklığını gizlemez; Doğu Karadeniz yazın da nemlidir)
+    const seasonWave = Math.cos(((month - 7.5) / 12) * Math.PI * 2); // -1 kış .. +1 yaz
+    const summerTempC = tempC + seasonWave * 11.2 + deltaTempC;
+    const isBlackSeaHumid = lat > 40.55 && lon > 33.0 && precipMm > 820;
+    const effPrecip = Math.max(120, precipMm * (1 + deltaPrecipPct / 100));
+    const moistureDamp = isBlackSeaHumid
+      ? clamp(1.05 - effPrecip / 2400, 0.25, 0.75)
+      : seasonWave > 0.15
+        ? clamp(1.06 - (effPrecip / 4200) * (1 - seasonWave * 0.55), 0.72, 1.08)
+        : clamp(0.88 - effPrecip / 2200, 0.28, 0.82);
+
+    const tempDrive = clamp((summerTempC - 7.5) / 23.0, 0, 1.25);
+    const dryness = tempDrive * moistureDamp;
+    const windDrive = clamp(windMs / 5.4, 0.25, 1.35);
+    const slopeDrive = 1.0 + clamp(slopeDeg / 26, 0, 0.78);
+    const elevPenalty = clamp(1.0 - Math.max(0, elevM - 1650) / 1700, 0.18, 1.0);
+
+    // Canadian FWI benzeri 0-100 indeks
+    const fwi = Math.round(clamp((dryness * 56 + windDrive * 24 + (slopeDrive - 1) * 18) * elevPenalty, 4, 99));
+
+    let riskLabel = "Düşük";
+    let riskClass = "low";
+    if (fwi >= 80) { riskLabel = "Aşırı Tehlike"; riskClass = "extreme"; }
+    else if (fwi >= 64) { riskLabel = "Çok Yüksek"; riskClass = "very-high"; }
+    else if (fwi >= 46) { riskLabel = "Yüksek"; riskClass = "high"; }
+    else if (fwi >= 28) { riskLabel = "Orta"; riskClass = "moderate"; }
+
+    let fuelType = opts.fuel || "Karışık Orman / Çalılık";
+    if (!opts.fuel) {
+      if (lat < 38.6 && elevM < 1100 && lon < 36.5) fuelType = "Kızılçam & Akdeniz Makisi";
+      else if (lat > 40.4 && precipMm > 900) fuelType = "Karadeniz Nemli Ormanı";
+      else if (elevM > 1750) fuelType = "Alpin Çayır / Seyrek Bitki";
+      else if (precipMm < 460) fuelType = "Step & Kurak Otlak";
+      else fuelType = "Karaçam & Meşe Ormanı";
+    }
+
+    // Rothermel esinli rüzgar + yamaç yayılım hızı (m/dk)
+    const spreadMPM = Math.round(clamp((3.5 + (fwi / 100) * 26.0) * (0.65 + windDrive * 0.65) * slopeDrive, 2.0, 58.0) * 10) / 10;
+
+    // Rüzgârın ESTİĞİ yön (meteorolojik geliş açısı + 180°)
+    const blowToRad = ((windDirDeg + 180) % 360) * DEG_TO_RAD;
+    const dirs = ["K", "KD", "D", "GD", "G", "GB", "B", "KB"];
+    const windFromName = dirs[Math.floor((((windDirDeg % 360) + 360 + 22.5) % 360) / 45)];
+
+    return {
+      lat,
+      lon,
+      isSea,
+      fwi,
+      riskLabel,
+      riskClass,
+      fuelType,
+      spreadMPM,
+      windMs: Math.round(windMs * 10) / 10,
+      windDirDeg: Math.round(windDirDeg),
+      windFromName,
+      blowToRad,
+      slopeDeg: Math.round(slopeDeg * 10) / 10,
+      elevM: Math.round(elevM),
+      effTempC: Math.round(summerTempC * 10) / 10
+    };
+  }
+
   window.EarthSim = {
     MECHANISM_META,
     FAULT_LINES,
     QUAKE_PRESETS,
     ALLUVIAL_BASINS,
+    BUILDING_ERAS,
+    FIRE_PRESETS,
     CRUST_VP,
     CRUST_VS,
     CRUST_VSURF,
@@ -2531,6 +2893,9 @@
     buildFiniteRupture,
     computeGroundMotionAtSite,
     computeEarthquakeImpact,
+    computeBuildingFragility,
+    computeTsunamiModel,
+    computeFireHazardAt,
     ensureVs30Cache,
     buildShakeMapAttributeArray,
     sampleSeismogram,
