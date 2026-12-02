@@ -87,6 +87,54 @@
     return (1 - dr) * ((1 - dc) * v00 + dc * v01) + dr * ((1 - dc) * v10 + dc * v11);
   }
 
+  /**
+   * Karar ağaçlarının eğitim aralığı dışındaki aşırı ısınmalarda (+1..+3°C) doyuma ulaşmasını
+   * önleyen fiziksel iklim stres düzeltmesi:
+   * - GES: Silikon PV hücre sıcaklık kaybı (~%0.42/°C) vs azalan bulutluluk dengesi
+   * - Tarım: Sıcak/kurak ovalarda artan evapotranspirasyon (PET ~%6/°C) ve ısı stresi;
+   *   soğuk yüksek platolarda (<8.5°C) ise uzayan vejetasyon dönemi katkısı
+   * - Afet: Isınan atmosferde aşırı yağış / kurak toprak çatlaması kaynaklı erozyon artışı
+   */
+  function applyScenarioPhysicsAdjustments(scores, baseTempC, tempVal, precipVal, slopeDeg, dTemp, dPrecipPct) {
+    if (dTemp === 0 && dPrecipPct === 0) return scores;
+
+    let { ges, res, agri, risk } = scores;
+
+    if (dTemp > 0) {
+      // 1) GES: Sıcak bölgelerde PV modül sıcaklık verim kaybı
+      const heatZone = clamp((tempVal - 11.0) / 10.0, 0.25, 1.35);
+      ges -= dTemp * 0.85 * heatZone;
+
+      // 2) Tarım: Sıcak bölgelerde PET & ısı stresi; çok soğuk yaylalarda ise ılımanlaşma
+      if (baseTempC >= 10.5) {
+        const hotStress = clamp((tempVal - 10.5) / 8.5, 0.4, 1.85);
+        const dryMult = precipVal < 520 ? 1.35 : precipVal < 750 ? 1.05 : 0.80;
+        agri -= dTemp * 2.6 * hotStress * dryMult;
+      } else if (baseTempC <= 8.5) {
+        // Doğu Anadolu gibi soğuk yüksek platolarda büyüme sezonu uzaması
+        agri += dTemp * 1.15;
+      }
+
+      // 3) Afet Riski: Artan ısı dalgası + konvektif sağanak / erozyon hassasiyeti
+      const slopeF = clamp(0.45 + slopeDeg / 22.0, 0.45, 1.55);
+      risk += dTemp * 0.95 * slopeF;
+    }
+
+    if (dPrecipPct !== 0) {
+      const dryFrac = -dPrecipPct / 25.0; // -%25 yağış -> +1.0 kuraklık
+      ges += dryFrac * 2.2;
+      agri -= dryFrac * (precipVal < 650 ? 5.8 : 2.6);
+      risk -= dryFrac * clamp(slopeDeg / 16.0, 0.3, 1.4) * 2.4;
+    }
+
+    return {
+      ges: Math.round(clamp(ges, 0, 100) * 10) / 10,
+      res: Math.round(clamp(res, 0, 100) * 10) / 10,
+      agri: Math.round(clamp(agri, 0, 100) * 10) / 10,
+      risk: Math.round(clamp(risk, 0, 100) * 10) / 10
+    };
+  }
+
   function buildAiGrids(grid, mlBundle, scenario = null) {
     const rows = grid.rows;
     const cols = grid.cols;
@@ -99,6 +147,7 @@
     const dPrecipPct = scenario ? Number(scenario.deltaPrecipPct || 0) : 0;
     const precipMult = 1 + dPrecipPct / 100;
     const sunShift = clamp(-dPrecipPct * 0.012, -0.45, 0.45);
+    const hasScenario = dTemp !== 0 || dPrecipPct !== 0;
 
     const mGes = mlBundle.models.ges;
     const mRes = mlBundle.models.res;
@@ -123,10 +172,19 @@
         const tempVal = tempRow[c] + dTemp;
         const sunVal = clamp(sunRow[c] + sunShift, 3.2, 9.2);
         const x = [elevRow[c], slopeRow[c], precipVal, windRow[c], tempVal, sunVal, southAsp, lat];
-        gesGrid[r][c] = predictGBDT(mGes, x);
-        resGrid[r][c] = predictGBDT(mRes, x);
-        agriGrid[r][c] = predictGBDT(mAgri, x);
-        riskGrid[r][c] = predictGBDT(mRisk, x);
+        let sc = {
+          ges: predictGBDT(mGes, x),
+          res: predictGBDT(mRes, x),
+          agri: predictGBDT(mAgri, x),
+          risk: predictGBDT(mRisk, x)
+        };
+        if (hasScenario) {
+          sc = applyScenarioPhysicsAdjustments(sc, tempRow[c], tempVal, precipVal, slopeRow[c], dTemp, dPrecipPct);
+        }
+        gesGrid[r][c] = sc.ges;
+        resGrid[r][c] = sc.res;
+        agriGrid[r][c] = sc.agri;
+        riskGrid[r][c] = sc.risk;
       }
     }
     return { ai_ges: gesGrid, ai_res: resGrid, ai_agri: agriGrid, ai_risk: riskGrid };
@@ -141,16 +199,42 @@
     const tempVal = Math.round((m.temp_c + deltaTempC) * 10) / 10;
     const sunVal = clamp(m.sunshine_h + clamp(-deltaPrecipPct * 0.012, -0.45, 0.45), 3.2, 9.2);
     const x = [m.elevation_m, m.slope_deg, precipVal, m.wind_ms, tempVal, sunVal, southAsp, lat];
-    const nextScores = {
+    const rawScores = {
       ges: predictGBDT(mlBundle.models.ges, x),
       res: predictGBDT(mlBundle.models.res, x),
       agri: predictGBDT(mlBundle.models.agri, x),
       risk: predictGBDT(mlBundle.models.risk, x)
     };
+    const nextScores = applyScenarioPhysicsAdjustments(
+      rawScores,
+      m.temp_c,
+      tempVal,
+      precipVal,
+      m.slope_deg,
+      deltaTempC,
+      deltaPrecipPct
+    );
     const base = analysis.ai_scores;
+    const baseEng = analysis.engineering || {};
+    // PV termal verim kaybı (~%0.42/°C) + bulutluluk değişimi
+    const pvThermalFactor = clamp(1 - deltaTempC * 0.0042 - deltaPrecipPct * 0.0014, 0.90, 1.06);
+    const estPv = Math.round((baseEng.est_pv_kwh_kwp || 1550) * pvThermalFactor);
+    const nextCrops = recommendCropsLocal(
+      m.elevation_m,
+      m.slope_deg,
+      precipVal,
+      tempVal,
+      analysis.location?.region || ""
+    );
+
     return {
-      metrics: { temp_c: tempVal, precip_mm: precipVal },
+      metrics: { temp_c: tempVal, precip_mm: precipVal, sunshine_h: Math.round(sunVal * 10) / 10 },
       scores: nextScores,
+      engineering: {
+        ...baseEng,
+        est_pv_kwh_kwp: estPv,
+        recommended_crops: nextCrops
+      },
       deltas: {
         ges: Math.round((nextScores.ges - base.ges) * 10) / 10,
         res: Math.round((nextScores.res - base.res) * 10) / 10,
@@ -305,6 +389,7 @@
     const elev = Math.round(Math.max(0, bilinearSample(grid.elev, rf, cf, rows, cols)));
     const slope = Math.round(bilinearSample(grid.slope, rf, cf, rows, cols) * 10) / 10;
     const precip = Math.round(bilinearSample(grid.precip, rf, cf, rows, cols));
+    const temp = Math.round(bilinearSample(grid.temp, rf, cf, rows, cols) * 10) / 10;
     const cosLat = Math.cos((lat * Math.PI) / 180);
     let bestProv = provinces[0];
     let bestD = 1e9;
@@ -316,7 +401,7 @@
         bestProv = p;
       }
     }
-    return { elev, slope, precip, province: bestProv.name, isLake: grid.mask[rn][cn] === 2 };
+    return { elev, slope, precip, temp, province: bestProv.name, isLake: grid.mask[rn][cn] === 2 };
   }
 
   function recommendCropsLocal(elev, slope, precip, temp, region) {

@@ -153,6 +153,15 @@ function buildGeminiPrompt(analysis, question, extra) {
     );
   }
 
+  if (extra.scenario && (extra.scenario.deltaTempC || extra.scenario.deltaPrecipPct)) {
+    const s = extra.scenario;
+    const dT = Number(s.deltaTempC || 0);
+    const dP = Number(s.deltaPrecipPct || 0);
+    lines.push(
+      `Aktif 2035 What-If Senaryosu: Sıcaklık farkı ${dT >= 0 ? "+" : ""}${dT.toFixed(1)}°C, Yağış değişimi %${dP >= 0 ? "+" : ""}${dP}. Yanıtta bu iklim kaymasının etkilerini özellikle değerlendir.`
+    );
+  }
+
   if (Array.isArray(extra.history) && extra.history.length > 0) {
     const recent = extra.history
       .slice(-4)
@@ -167,6 +176,20 @@ function buildGeminiPrompt(analysis, question, extra) {
     lines.push("\nBu arazinin iklim/topoğrafya karakterini, en uygun yatırım/kullanım alanını (varsa 2035 etkisini) ve dikkat edilmesi gereken riskleri Türkçe 3 kısa maddede (• ile başlayarak) özetle.");
   }
   return lines.join("\n");
+}
+
+async function generateWithTimeout(genAI, model, contents, timeoutMs = 7500) {
+  let timer;
+  try {
+    return await Promise.race([
+      genAI.models.generateContent({ model, contents }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Gemini timeout (${timeoutMs}ms)`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function POST(req) {
@@ -195,13 +218,14 @@ export async function POST(req) {
     parcel: body.parcel && typeof body.parcel === "object" ? body.parcel : null,
     address: typeof body.address === "string" ? body.address.slice(0, 180) : "",
     compare: body.compare && typeof body.compare === "object" ? body.compare : null,
+    scenario: body.scenario && typeof body.scenario === "object" ? body.scenario : null,
     history: Array.isArray(body.history) ? body.history.slice(-4) : []
   };
 
-  const geminiApiKey = process.env.GEMINI_API_KEY;
-  const preferredModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+  const geminiApiKey = (process.env.GEMINI_API_KEY || "").trim();
+  const preferredModel = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
   const candidateModels = Array.from(
-    new Set([preferredModel, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"])
+    new Set([preferredModel, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-flash-lite-latest"])
   );
 
   if (geminiApiKey) {
@@ -209,10 +233,7 @@ export async function POST(req) {
     const genAI = new GoogleGenAI({ apiKey: geminiApiKey });
     for (const mdl of candidateModels) {
       try {
-        const result = await genAI.models.generateContent({
-          model: mdl,
-          contents: prompt,
-        });
+        const result = await generateWithTimeout(genAI, mdl, prompt, 7500);
         const text = result.text?.trim();
         if (text) {
           return Response.json({
@@ -223,7 +244,7 @@ export async function POST(req) {
           });
         }
       } catch (err) {
-        console.error(`Gemini model (${mdl}) error, trying fallback:`, err);
+        console.error(`Gemini model (${mdl}) error, trying fallback:`, err?.message || err);
       }
     }
   }

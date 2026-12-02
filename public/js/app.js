@@ -157,7 +157,17 @@
       return;
     }
     const kind = sample.isLake ? "İç Göl" : `${sample.elev} m · %${Math.round(Math.tan((sample.slope * Math.PI) / 180) * 100)} eğim`;
-    hud.textContent = `${sample.province} · ${kind}`;
+    const dT = state.scenario.deltaTempC || 0;
+    const dP = state.scenario.deltaPrecipPct || 0;
+    if (!sample.isLake && (dT !== 0 || dP !== 0)) {
+      const adjTemp = (sample.temp + dT).toFixed(1);
+      const tTag = dT !== 0 ? ` (+${dT.toFixed(1)}°C)` : "";
+      hud.textContent = `${sample.province} · ${sample.elev} m · ${adjTemp}°C${tTag}`;
+    } else if (!sample.isLake && state.activeLayer === "temp") {
+      hud.textContent = `${sample.province} · ${sample.temp.toFixed(1)}°C · ${sample.elev} m`;
+    } else {
+      hud.textContent = `${sample.province} · ${kind}`;
+    }
   }
 
   // URL Deep-Link Senkronizasyonu
@@ -1434,6 +1444,10 @@
         : null,
       address: state.currentAddress || "",
       compare: state.secondaryAnalysis || null,
+      scenario:
+        state.scenario.deltaTempC !== 0 || state.scenario.deltaPrecipPct !== 0
+          ? { ...state.scenario }
+          : null,
       history: state.chatMessages.slice(-4)
     };
   }
@@ -1441,7 +1455,11 @@
   async function requestAiCommentary(analysis, question, opts = {}) {
     const badgeEl = document.getElementById("aiEngineBadge");
     const cleanQ = (question || "").trim();
-    const cacheKey = `${analysis.coordinates.lat.toFixed(3)},${analysis.coordinates.lon.toFixed(3)}`;
+    const scenKey =
+      state.scenario.deltaTempC !== 0 || state.scenario.deltaPrecipPct !== 0
+        ? `|s:${state.scenario.deltaTempC.toFixed(1)},${state.scenario.deltaPrecipPct}`
+        : "";
+    const cacheKey = `${analysis.coordinates.lat.toFixed(3)},${analysis.coordinates.lon.toFixed(3)}${scenKey}`;
 
     if (opts.isInitial && !cleanQ && state.aiCache.has(cacheKey)) {
       const cached = state.aiCache.get(cacheKey);
@@ -1543,7 +1561,7 @@
 
     const sc = isGeoActive ? geoProj.scores : scenRes ? scenRes.scores : baseSc;
     const deltas = isGeoActive ? geoProj.deltas : scenRes ? scenRes.deltas : null;
-    const eng = isGeoActive ? geoProj.engineering : baseEng;
+    const eng = isGeoActive ? geoProj.engineering : scenRes?.engineering ? scenRes.engineering : baseEng;
     const isSubmerged = Boolean(geoProj?.geo?.isSubmerged);
 
     const stripEl = document.getElementById("scenarioStrip");
@@ -1698,16 +1716,26 @@
     else if (dispPrecip >= 1200) rainRegime = "Çok Nemli";
     else if (dispPrecip >= 750) rainRegime = "Nemli";
 
+    const subPrecipEl = document.getElementById("subPrecip");
     if (isGeoActive) {
       const signP = m.delta_precip_pct >= 0 ? "+" : "";
       const signC = m.delta_temp_c >= 0 ? "+" : "";
-      document.getElementById("subPrecip").textContent = `%${signP}${m.delta_precip_pct} · ${dispTemp}°C (${signC}${m.delta_temp_c}°C)`;
+      subPrecipEl.textContent = `%${signP}${m.delta_precip_pct} · ${dispTemp}°C (${signC}${m.delta_temp_c}°C)`;
+      subPrecipEl.classList.remove("is-scenario-hot");
     } else if (isScenarioActive) {
       const signP = state.scenario.deltaPrecipPct >= 0 ? "+" : "";
       const signC = state.scenario.deltaTempC >= 0 ? "+" : "";
-      document.getElementById("subPrecip").textContent = `%${signP}${state.scenario.deltaPrecipPct} · ${dispTemp}°C (${signC}${state.scenario.deltaTempC.toFixed(1)}°C)`;
+      const tempPart =
+        state.scenario.deltaTempC !== 0
+          ? `${dispTemp}°C (${signC}${state.scenario.deltaTempC.toFixed(1)}°C)`
+          : `${dispTemp}°C`;
+      const precipPart =
+        state.scenario.deltaPrecipPct !== 0 ? ` · %${signP}${state.scenario.deltaPrecipPct} yağış` : "";
+      subPrecipEl.textContent = `${tempPart}${precipPart}`;
+      subPrecipEl.classList.toggle("is-scenario-hot", state.scenario.deltaTempC > 0);
     } else {
-      document.getElementById("subPrecip").textContent = `${rainRegime} · ${dispTemp}°C`;
+      subPrecipEl.textContent = `${rainRegime} · ${dispTemp}°C`;
+      subPrecipEl.classList.remove("is-scenario-hot");
     }
 
     document.getElementById("valWindMs").textContent = m.wind_ms;
@@ -3177,6 +3205,7 @@
     state.aiGrids = isActive
       ? window.MLPredictor.buildAiGrids(state.grid, state.mlBundle, state.scenario)
       : state.baseAiGrids;
+    state.terrain3D.setClimateScenario(dt, dp, false);
     state.terrain3D.setAiGrids(state.aiGrids);
 
     // Kuraklık seviyesini (göl kıyı çekilmesi + kar sınırı yükselmesi) 3D motorda güncelle
@@ -3185,6 +3214,7 @@
     const summerDrought = curM >= 7 && curM <= 9 ? 0.32 : 0.0;
     state.terrain3D.setDroughtLevel(Math.max(scenDrought, summerDrought));
 
+    state.aiLoadedForKey = null;
     if (state.mcda.active) refreshMcdaFilter();
     if (state.primaryAnalysis) renderAnalysisUI(state.primaryAnalysis);
   }

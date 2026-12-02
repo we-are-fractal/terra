@@ -218,9 +218,9 @@ export default async (req: Request, _context: Context) => {
 
   const geminiApiKey = Netlify.env.get("GEMINI_API_KEY");
   const gatewayBaseUrl = Netlify.env.get("GOOGLE_GEMINI_BASE_URL");
-  const preferredModel = Netlify.env.get("GEMINI_MODEL") || "gemini-3.8-flash";
+  const preferredModel = Netlify.env.get("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   const candidateModels = Array.from(
-    new Set([preferredModel, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"])
+    new Set([preferredModel, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-flash-lite-latest"])
   );
 
   if (geminiApiKey || gatewayBaseUrl) {

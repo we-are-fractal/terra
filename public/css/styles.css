@@ -920,6 +920,11 @@ button:active:not(:disabled) {
   text-overflow: ellipsis;
 }
 
+.metric-sub.is-scenario-hot {
+  color: #fdba74;
+  font-weight: 600;
+}
+
 .slope-visual {
   display: inline-flex;
   align-items: flex-end;
@@ -2067,16 +2072,16 @@ button:active:not(:disabled) {
 }
 
 .view-popover-panel {
-  width: 284px;
-  max-height: min(72vh, 540px);
+  width: 288px;
+  max-height: min(84vh, 690px);
   overflow-y: auto;
 }
 
 .popover-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-bottom: 12px;
+  gap: 8px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border-hairline);
 }
 

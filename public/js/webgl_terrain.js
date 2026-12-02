@@ -226,15 +226,16 @@
     },
     temp: {
       title: "Yıllık Ortalama Sıcaklık (°C)",
-      css: "linear-gradient(90deg, #1d4ed8, #0ea5e9, #10b981, #eab308, #f97316, #dc2626)",
-      ticks: ["2°", "7°", "12°", "16°", "20°+"],
+      css: "linear-gradient(90deg, #1d4ed8, #0ea5e9, #10b981, #eab308, #f97316, #dc2626, #991b1b)",
+      ticks: ["2°", "7°", "12°", "16°", "21°+"],
       stops: [
         [2, [0.16, 0.36, 0.82]],
         [6.5, [0.09, 0.62, 0.88]],
         [10.5, [0.16, 0.72, 0.56]],
         [14.0, [0.92, 0.76, 0.16]],
         [17.5, [0.96, 0.48, 0.12]],
-        [20.5, [0.86, 0.18, 0.18]]
+        [20.5, [0.86, 0.18, 0.18]],
+        [23.5, [0.58, 0.06, 0.14]]
       ]
     },
     ai_agri: {
@@ -937,6 +938,8 @@
       this.dayCycleSpeed = 2.6;    // saat / saniye
       this.seasonMonth = 5;        // 1..12 (5 = Mayıs — doğal bahar/yaz kar sınırı)
       this.droughtLevel = 0.0;     // 0..1 (2035 senaryosu / yaz kuraklığı göl çekilmesi)
+      this.scenarioDeltaTempC = 0.0;
+      this.scenarioDeltaPrecipPct = 0;
       this.atmos = { daylight: 1.0, twilight: 0.0 };
       this.suitabilityFilter = null;
       this.bufTransect = null;
@@ -1850,6 +1853,9 @@
 
       const flt = this.suitabilityFilter && this.suitabilityFilter.active ? this.suitabilityFilter : null;
       const fltGrid = flt ? this.aiGrids[flt.layerKey] || this.aiGrids.ai_ges : null;
+      const dT = this.scenarioDeltaTempC || 0;
+      const dP = this.scenarioDeltaPrecipPct || 0;
+      const pMult = Math.max(0.4, 1 + dP / 100);
 
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
@@ -1859,11 +1865,20 @@
             this.colorArr[idx * 3 + 1] = 0.14;
             this.colorArr[idx * 3 + 2] = 0.26;
           } else {
-            let rgb = lerpColor(pal.stops, source2D[r][c]);
+            let sampleVal = source2D[r][c];
+            if (layerKey === "temp" && dT !== 0) {
+              sampleVal += dT;
+            } else if (layerKey === "precip" && dP !== 0) {
+              sampleVal = Math.max(80, sampleVal * pMult);
+            }
+            let rgb = lerpColor(pal.stops, sampleVal);
             // Fiziki topoğrafya katmanında nemli orman kuşaklarına doğal yeşil, kurak havzalara step beji harmanla
             if (layerKey === "elev" && source2D[r][c] < 2100) {
-              const lush = Math.max(0, Math.min(1, (precip[r][c] - 580) / 1100));
-              const arid = Math.max(0, Math.min(1, (430 - precip[r][c]) / 180)) * (temp[r][c] > 9 ? 1 : 0.4);
+              const effPrecip = Math.max(80, precip[r][c] * pMult);
+              const effTemp = temp[r][c] + dT;
+              const warmDryFactor = dT > 0 ? Math.max(0.55, 1 - dT * 0.11) : 1;
+              const lush = Math.max(0, Math.min(1, (effPrecip - 580) / 1100)) * warmDryFactor;
+              const arid = Math.max(0, Math.min(1, (430 + dT * 28 - effPrecip) / 180)) * (effTemp > 9 ? 1 : 0.45);
               const forestTint = [0.16, 0.44, 0.24];
               const steppeTint = [0.80, 0.71, 0.50];
               rgb = [
@@ -1872,10 +1887,19 @@
                 rgb[2] * (1 - lush * 0.38) + forestTint[2] * (lush * 0.38)
               ];
               rgb = [
-                rgb[0] * (1 - arid * 0.32) + steppeTint[0] * (arid * 0.32),
-                rgb[1] * (1 - arid * 0.32) + steppeTint[1] * (arid * 0.32),
-                rgb[2] * (1 - arid * 0.32) + steppeTint[2] * (arid * 0.32)
+                rgb[0] * (1 - arid * 0.34) + steppeTint[0] * (arid * 0.34),
+                rgb[1] * (1 - arid * 0.34) + steppeTint[1] * (arid * 0.34),
+                rgb[2] * (1 - arid * 0.34) + steppeTint[2] * (arid * 0.34)
               ];
+              if (dT > 0.05) {
+                const heatTint = Math.min(0.24, (dT / 3.0) * (effTemp > 13 ? 0.24 : 0.12));
+                const ochre = [0.83, 0.65, 0.42];
+                rgb = [
+                  rgb[0] * (1 - heatTint) + ochre[0] * heatTint,
+                  rgb[1] * (1 - heatTint) + ochre[1] * heatTint,
+                  rgb[2] * (1 - heatTint) + ochre[2] * heatTint
+                ];
+              }
             }
 
             // Çok kriterli saha filtresi (MCDA) aktifse koşulu sağlamayan hücreleri bazalt tonuna kıs
@@ -1903,8 +1927,23 @@
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.colorArr);
 
       if (this.callbacks.onLegendChange) {
-        this.callbacks.onLegendChange(pal);
+        let legendPal = pal;
+        if (dT !== 0 || dP !== 0) {
+          const scenTags = [];
+          if (dT !== 0) scenTags.push(`+${dT.toFixed(1)}°C`);
+          if (dP !== 0) scenTags.push(`${dP > 0 ? "+" : ""}%${dP} yağış`);
+          if (layerKey === "temp" || layerKey === "precip" || layerKey.startsWith("ai_")) {
+            legendPal = { ...pal, title: `${pal.title} · 2035 (${scenTags.join(" ")})` };
+          }
+        }
+        this.callbacks.onLegendChange(legendPal);
       }
+    }
+
+    setClimateScenario(deltaTempC = 0, deltaPrecipPct = 0, redraw = true) {
+      this.scenarioDeltaTempC = Number(deltaTempC) || 0;
+      this.scenarioDeltaPrecipPct = Number(deltaPrecipPct) || 0;
+      if (redraw) this.setLayer(this.activeLayer);
     }
 
     setAiGrids(nextAiGrids) {
