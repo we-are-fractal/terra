@@ -144,6 +144,18 @@
       return;
     }
     wrap.classList.remove("is-idle");
+    const geoT = state.mode === "webgl" ? (state.terrain3D?.geoTimeMy || 0) : 0;
+    if (Math.abs(geoT) >= 0.35 && window.EarthSim?.evaluateGeoStateAt && !sample.isLake) {
+      const gs = window.EarthSim.evaluateGeoStateAt(lat, lon, sample.elev, sample.slope, geoT);
+      const signT = gs.geoTimeMy > 0 ? "+" : "";
+      if (gs.isSubmerged) {
+        hud.textContent = `${sample.province} (${signT}${gs.geoTimeMy} My) · Tetis Denizi (-${gs.seaDepthM} m)`;
+      } else {
+        const signE = gs.deltaElevM >= 0 ? "+" : "";
+        hud.textContent = `${sample.province} (${signT}${gs.geoTimeMy} My) · ${gs.elevM.toLocaleString("tr-TR")} m (${signE}${gs.deltaElevM} m) · %${Math.round(gs.slopePct)} eğim`;
+      }
+      return;
+    }
     const kind = sample.isLake ? "İç Göl" : `${sample.elev} m · %${Math.round(Math.tan((sample.slope * Math.PI) / 180) * 100)} eğim`;
     hud.textContent = `${sample.province} · ${kind}`;
   }
@@ -310,6 +322,7 @@
     legendBox.classList.remove("hidden");
     state.terrain3D.paused = false;
     state.terrain3D.resize();
+    if (state.primaryAnalysis) renderAnalysisUI(state.primaryAnalysis);
     syncUrlState();
   }
 
@@ -349,6 +362,7 @@
       btnWebGL.classList.remove("active");
       btnWebGL.setAttribute("aria-pressed", "false");
       state.liveMap.resize();
+      if (state.primaryAnalysis) renderAnalysisUI(state.primaryAnalysis);
       syncUrlState();
     }
 
@@ -462,7 +476,7 @@
     }
     document.querySelectorAll(".clean-disclosure").forEach((d) => { d.open = true; });
     drawDevelopmentChart();
-    drawClimagram(state.primaryAnalysis.monthly);
+    drawClimagram(getActiveMonthlyData());
     if (state.transectData) drawTransectChart();
     setTimeout(() => window.print(), 120);
   });
@@ -1485,15 +1499,35 @@
   // =========================================================================
   // ANALİZ ARAYÜZÜ, SENARYO DELTALARI & KLİMAGRAM
   // =========================================================================
-  function renderScoresAndScenario(data) {
-    const { ai_scores: baseSc, engineering: eng } = data;
-    const isScenarioActive = state.scenario.deltaTempC !== 0 || state.scenario.deltaPrecipPct !== 0;
+  function getActiveMonthlyData(data = state.primaryAnalysis) {
+    if (!data?.monthly) return null;
+    if (state.activeGeoProjection?.monthly) return state.activeGeoProjection.monthly;
+    const dT = state.scenario.deltaTempC || 0;
+    const dP = state.scenario.deltaPrecipPct || 0;
+    if (dT !== 0 || dP !== 0) {
+      const pMult = 1 + dP / 100;
+      return {
+        ...data.monthly,
+        source: "scenario_2035",
+        temp_c: data.monthly.temp_c.map((v) => Math.round((v + dT) * 10) / 10),
+        precip_mm: data.monthly.precip_mm.map((v) => Math.max(2, Math.round(v * pMult)))
+      };
+    }
+    return data.monthly;
+  }
+
+  function renderScoresAndScenario(data, geoProj = null) {
+    const { ai_scores: baseSc, engineering: baseEng } = data;
+    const isGeoActive = Boolean(geoProj);
+    const isScenarioActive = !isGeoActive && (state.scenario.deltaTempC !== 0 || state.scenario.deltaPrecipPct !== 0);
     const scenRes = isScenarioActive
       ? window.MLPredictor.predictScenarioPoint(data, state.mlBundle, state.scenario.deltaTempC, state.scenario.deltaPrecipPct)
       : null;
 
-    const sc = scenRes ? scenRes.scores : baseSc;
-    const deltas = scenRes ? scenRes.deltas : null;
+    const sc = isGeoActive ? geoProj.scores : scenRes ? scenRes.scores : baseSc;
+    const deltas = isGeoActive ? geoProj.deltas : scenRes ? scenRes.deltas : null;
+    const eng = isGeoActive ? geoProj.engineering : baseEng;
+    const isSubmerged = Boolean(geoProj?.geo?.isSubmerged);
 
     const stripEl = document.getElementById("scenarioStrip");
     const stripTxt = document.getElementById("scenarioStripText");
@@ -1508,7 +1542,7 @@
     const updateDeltaBadge = (id, deltaVal, invertColor = false) => {
       const el = document.getElementById(id);
       if (!el) return;
-      if (!deltas || Math.abs(deltaVal) < 0.2) {
+      if (!deltas || isSubmerged || Math.abs(deltaVal) < 0.2) {
         el.classList.add("hidden");
         return;
       }
@@ -1518,78 +1552,170 @@
       el.className = `score-delta ${good ? "delta-pos" : "delta-neg"}`;
     };
 
-    document.getElementById("scoreGes").innerHTML = `${sc.ges}<span>/100</span>`;
-    document.getElementById("barGes").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.ges / 100))})`;
-    document.getElementById("metaGes").textContent = `Panel açısı ${eng.optimal_pv_tilt_deg}° Güney · ~${eng.est_pv_kwh_kwp.toLocaleString("tr-TR")} kWh/kWp`;
+    document.getElementById("scoreGes").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.ges}<span>/100</span>`;
+    document.getElementById("barGes").style.transform = `scaleX(${isSubmerged ? 0 : Math.max(0, Math.min(1, sc.ges / 100))})`;
+    document.getElementById("metaGes").textContent = isSubmerged
+      ? "Tetis Denizi altında (karasal GES uygulanamaz)"
+      : `Panel açısı ${eng.optimal_pv_tilt_deg}° Güney · ~${eng.est_pv_kwh_kwp.toLocaleString("tr-TR")} kWh/kWp`;
     updateDeltaBadge("deltaGes", deltas?.ges || 0, false);
 
-    document.getElementById("scoreRes").innerHTML = `${sc.res}<span>/100</span>`;
-    document.getElementById("barRes").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.res / 100))})`;
-    document.getElementById("metaRes").textContent = `80m kule güç yoğunluğu ~${eng.wind_power_80m_wm2} W/m²`;
+    document.getElementById("scoreRes").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.res}<span>/100</span>`;
+    document.getElementById("barRes").style.transform = `scaleX(${isSubmerged ? 0 : Math.max(0, Math.min(1, sc.res / 100))})`;
+    document.getElementById("metaRes").textContent = isSubmerged
+      ? "Açık deniz / sığ Tetis şelfi (su altı)"
+      : `80m kule güç yoğunluğu ~${eng.wind_power_80m_wm2} W/m²`;
     updateDeltaBadge("deltaRes", deltas?.res || 0, false);
 
-    document.getElementById("scoreAgri").innerHTML = `${sc.agri}<span>/100</span>`;
-    document.getElementById("barAgri").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.agri / 100))})`;
+    document.getElementById("scoreAgri").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.agri}<span>/100</span>`;
+    document.getElementById("barAgri").style.transform = `scaleX(${isSubmerged ? 0 : Math.max(0, Math.min(1, sc.agri / 100))})`;
     document.getElementById("cropTags").innerHTML = eng.recommended_crops
       .map((cr) => `<span class="crop-tag">${escapeHtml(cr)}</span>`)
       .join("");
     updateDeltaBadge("deltaAgri", deltas?.agri || 0, false);
 
-    document.getElementById("scoreRisk").innerHTML = `${sc.risk}<span>/100</span>`;
-    document.getElementById("barRisk").style.transform = `scaleX(${Math.max(0, Math.min(1, sc.risk / 100))})`;
-    const riskLvl = sc.risk >= 68 ? "Yüksek Risk (Önlem Şart)" : sc.risk >= 38 ? "Orta Risk" : "Düşük Risk";
+    document.getElementById("scoreRisk").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.risk}<span>/100</span>`;
+    document.getElementById("barRisk").style.transform = `scaleX(${isSubmerged ? 0 : Math.max(0, Math.min(1, sc.risk / 100))})`;
+    const riskLvl = isSubmerged
+      ? "Denizel Sedimantasyon (Su Altı)"
+      : sc.risk >= 68
+        ? "Yüksek Risk (Önlem Şart)"
+        : sc.risk >= 38
+          ? "Orta Risk"
+          : "Düşük Risk";
     document.getElementById("metaRisk").textContent = riskLvl;
     updateDeltaBadge("deltaRisk", deltas?.risk || 0, true);
   }
 
   function renderAnalysisUI(data) {
-    const { location: loc, metrics: m, coordinates: c } = data;
+    const { location: loc, metrics: baseM, coordinates: baseC } = data;
+    const geoT = state.mode === "webgl" ? (state.terrain3D?.geoTimeMy || 0) : 0;
+    const geoProj =
+      Math.abs(geoT) >= 0.35 && window.EarthSim?.projectPointAtGeoTime
+        ? window.EarthSim.projectPointAtGeoTime(data, geoT, state.mlBundle)
+        : null;
+    state.activeGeoProjection = geoProj;
 
-    document.getElementById("badgeRegion").textContent = loc.region;
-    document.getElementById("badgeTerrain").textContent = loc.terrain_type;
+    const isGeoActive = Boolean(geoProj);
+    const isScenarioActive = !isGeoActive && (state.scenario.deltaTempC !== 0 || state.scenario.deltaPrecipPct !== 0);
+    const scenRes = isScenarioActive
+      ? window.MLPredictor.predictScenarioPoint(data, state.mlBundle, state.scenario.deltaTempC, state.scenario.deltaPrecipPct)
+      : null;
+
+    const m = isGeoActive ? geoProj.metrics : baseM;
+    const c = isGeoActive ? geoProj.coordinates : baseC;
+    const dispPrecip = scenRes ? scenRes.metrics.precip_mm : m.precip_mm;
+    const dispTemp = scenRes ? scenRes.metrics.temp_c : m.temp_c;
+
+    document.getElementById("badgeRegion").textContent = isGeoActive ? geoProj.geo.plateName : loc.region;
+    document.getElementById("badgeTerrain").textContent = isGeoActive ? geoProj.terrain_type : loc.terrain_type;
 
     const distNote = loc.distance_to_center_km < 8 ? "Merkez" : `Merkeze ${Math.round(loc.distance_to_center_km)} km`;
     document.getElementById("locTitle").textContent = `${loc.province} (${distNote})`;
-    document.getElementById("locCoords").textContent = `${c.lat.toFixed(3)}°K, ${c.lon.toFixed(3)}°D`;
+    const coordsEl = document.getElementById("locCoords");
+    coordsEl.textContent = `${c.lat.toFixed(3)}°K, ${c.lon.toFixed(3)}°D`;
+    coordsEl.title = isGeoActive
+      ? `Günümüz (${baseC.lat.toFixed(3)}°K, ${baseC.lon.toFixed(3)}°D) → ${geoProj.geo.geoTimeMy > 0 ? "+" : ""}${geoProj.geo.geoTimeMy} My: ~${geoProj.geo.driftKm} km ${geoProj.geo.driftDir} kayma`
+      : "Koordinatı kopyalamak için tıklayın";
 
     const srcEl = document.getElementById("dataSourceTag");
     if (srcEl) {
-      const isLive = data.data_source === "online_live";
-      srcEl.textContent = isLive ? "Canlı 90m SRTM" : "340×160 DEM";
-      srcEl.classList.toggle("is-live", isLive);
+      if (isGeoActive) {
+        const signT = geoProj.geo.geoTimeMy > 0 ? "+" : "";
+        srcEl.textContent = `${signT}${geoProj.geo.geoTimeMy} My Sim`;
+        srcEl.classList.remove("is-live");
+        srcEl.classList.toggle("is-geo", geoProj.geo.geoTimeMy > 0);
+        srcEl.classList.toggle("is-geo-past", geoProj.geo.geoTimeMy < 0);
+      } else {
+        const isLive = data.data_source === "online_live";
+        srcEl.textContent = isLive ? "Canlı 90m SRTM" : "340×160 DEM";
+        srcEl.classList.toggle("is-live", isLive);
+        srcEl.classList.remove("is-geo", "is-geo-past");
+      }
+    }
+
+    const geoStripEl = document.getElementById("geoTimeStrip");
+    const geoStripTxt = document.getElementById("geoTimeStripText");
+    if (geoStripEl && geoStripTxt) {
+      if (isGeoActive) {
+        const g = geoProj.geo;
+        const signT = g.geoTimeMy > 0 ? "+" : "";
+        const signE = g.deltaElevM >= 0 ? "+" : "";
+        const driftTxt = g.driftKm >= 3 ? `${g.driftKm} km ${g.driftDir} kayma` : "sabit levha";
+        const elevNote = g.isSubmerged ? `Tetis -${g.seaDepthM} m` : `${signE}${g.deltaElevM} m rakım`;
+        geoStripTxt.textContent = `${signT}${g.geoTimeMy} My · ${driftTxt} · ${elevNote}`;
+        geoStripEl.classList.toggle("is-past", g.geoTimeMy < 0);
+        geoStripEl.classList.remove("hidden");
+      } else {
+        geoStripEl.classList.add("hidden");
+      }
+    }
+
+    const metricsGridEl = document.querySelector(".core-metrics-grid");
+    if (metricsGridEl) {
+      metricsGridEl.classList.toggle("is-geo-projected", isGeoActive && geoProj.geo.geoTimeMy > 0);
+      metricsGridEl.classList.toggle("is-geo-past", isGeoActive && geoProj.geo.geoTimeMy < 0);
     }
 
     document.getElementById("valElev").textContent = m.elevation_m.toLocaleString("tr-TR");
-    const elevBand = m.elevation_m < 400 ? "Alçak Rakım" : m.elevation_m < 1200 ? "Orta Rakım" : "Yüksek Rakım";
-    document.getElementById("subElev").textContent = `${elevBand} · TR 1.132 m`;
+    if (isGeoActive) {
+      const g = geoProj.geo;
+      const signE = g.deltaElevM >= 0 ? "+" : "";
+      document.getElementById("subElev").textContent = g.isSubmerged
+        ? `Tetis Altı (${signE}${g.deltaElevM} m)`
+        : `${signE}${g.deltaElevM} m · bugün ${baseM.elevation_m.toLocaleString("tr-TR")}`;
+    } else {
+      const elevBand = m.elevation_m < 400 ? "Alçak Rakım" : m.elevation_m < 1200 ? "Orta Rakım" : "Yüksek Rakım";
+      document.getElementById("subElev").textContent = `${elevBand} · TR 1.132 m`;
+    }
 
     document.getElementById("valSlopeDeg").textContent = `${m.slope_deg}°`;
     const shortAspect = m.aspect_name.split("(")[0].trim();
-    document.getElementById("subAspect").textContent = `${shortAspect} · %${m.slope_pct}`;
+    document.getElementById("subAspect").textContent = isGeoActive && geoProj.geo.isSubmerged
+      ? "Deniz Tabanı · %0.7"
+      : `${shortAspect} · %${m.slope_pct}`;
     document.getElementById("slopeLine").style.transform = `rotate(${-Math.min(44, m.slope_deg)}deg)`;
 
-    document.getElementById("valPrecip").textContent = m.precip_mm.toLocaleString("tr-TR");
+    document.getElementById("valPrecip").textContent = dispPrecip.toLocaleString("tr-TR");
     let rainRegime = "Yarı Nemli";
-    if (m.precip_mm < 400) rainRegime = "Yarı Kurak";
-    else if (m.precip_mm >= 1200) rainRegime = "Çok Nemli";
-    else if (m.precip_mm >= 750) rainRegime = "Nemli";
-    document.getElementById("subPrecip").textContent = `${rainRegime} · ${m.temp_c}°C`;
+    if (dispPrecip < 400) rainRegime = "Yarı Kurak";
+    else if (dispPrecip >= 1200) rainRegime = "Çok Nemli";
+    else if (dispPrecip >= 750) rainRegime = "Nemli";
+
+    if (isGeoActive) {
+      const signP = m.delta_precip_pct >= 0 ? "+" : "";
+      const signC = m.delta_temp_c >= 0 ? "+" : "";
+      document.getElementById("subPrecip").textContent = `%${signP}${m.delta_precip_pct} · ${dispTemp}°C (${signC}${m.delta_temp_c}°C)`;
+    } else if (isScenarioActive) {
+      const signP = state.scenario.deltaPrecipPct >= 0 ? "+" : "";
+      const signC = state.scenario.deltaTempC >= 0 ? "+" : "";
+      document.getElementById("subPrecip").textContent = `%${signP}${state.scenario.deltaPrecipPct} · ${dispTemp}°C (${signC}${state.scenario.deltaTempC.toFixed(1)}°C)`;
+    } else {
+      document.getElementById("subPrecip").textContent = `${rainRegime} · ${dispTemp}°C`;
+    }
 
     document.getElementById("valWindMs").textContent = m.wind_ms;
     const windLocal = m.wind_dir_name.split("(")[1]?.replace(")", "") || m.wind_dir_code;
     document.getElementById("subWindDir").textContent = `${windLocal} · ${m.wind_kmh} km/sa`;
     document.getElementById("windArrow").style.transform = `rotate(${(m.wind_dir_deg + 180) % 360}deg)`;
 
-    renderScoresAndScenario(data);
+    renderScoresAndScenario(data, geoProj);
     renderXaiFactors();
 
+    const activeMonthly = getActiveMonthlyData(data);
     const climSrcEl = document.getElementById("climSourceLabel");
     if (climSrcEl) {
-      climSrcEl.textContent = data.monthly?.source === "era5_live" ? "ERA5 Gerçek Aylık" : "Bölgesel profil";
+      if (isGeoActive) {
+        const signT = geoProj.geo.geoTimeMy > 0 ? "+" : "";
+        climSrcEl.textContent = `${signT}${geoProj.geo.geoTimeMy} My iklim projeksiyonu`;
+      } else if (isScenarioActive) {
+        climSrcEl.textContent = "2035 senaryo kaydırması";
+      } else {
+        climSrcEl.textContent = data.monthly?.source === "era5_live" ? "ERA5 Gerçek Aylık" : "Bölgesel profil";
+      }
     }
     const det = document.getElementById("detailsClimateCompare");
-    if (det?.open) {
-      drawClimagram(data.monthly);
+    if (det?.open && activeMonthly) {
+      drawClimagram(activeMonthly);
     }
     renderComparisonTable();
   }
@@ -1597,8 +1723,13 @@
   function renderXaiFactors() {
     if (!state.primaryAnalysis) return;
     const modelKey = document.getElementById("selectXaiModel").value;
-    const list = state.primaryAnalysis.xai[modelKey] || [];
     const container = document.getElementById("xaiFactors");
+    if (state.activeGeoProjection?.geo?.isSubmerged) {
+      container.innerHTML = `<div class="xai-item"><span>Bu jeolojik dönemde konum Tetis Denizi altındadır</span><span>Su Altı</span></div>`;
+      return;
+    }
+    const xaiSrc = state.activeGeoProjection?.xai || state.primaryAnalysis.xai;
+    const list = xaiSrc[modelKey] || [];
     if (!list.length) {
       container.innerHTML = `<div class="xai-item"><span>Türkiye ortalamasına çok yakın değerler</span><span>±0.0</span></div>`;
       return;
@@ -1823,13 +1954,13 @@
         requestAiCommentary(state.primaryAnalysis, "", { isInitial: true });
       }
       const det = document.getElementById("detailsClimateCompare");
-      if (det?.open) drawClimagram(state.primaryAnalysis.monthly);
+      if (det?.open) drawClimagram(getActiveMonthlyData());
     }
   }
 
   document.getElementById("detailsClimateCompare")?.addEventListener("toggle", (e) => {
     if (e.target.open && state.primaryAnalysis) {
-      drawClimagram(state.primaryAnalysis.monthly);
+      drawClimagram(getActiveMonthlyData());
     }
   });
 
@@ -2463,6 +2594,8 @@
   const geoBannerYear = document.getElementById("geoBannerYear");
   const geoBannerTitle = document.getElementById("geoBannerTitle");
   const btnGeoBannerReset = document.getElementById("btnGeoBannerReset");
+  const btnResetGeoStrip = document.getElementById("btnResetGeoStrip");
+  let lastGeoStatsRenderAt = 0;
 
   onGeoTimeUpdateUI = (myVal, playing) => {
     const val = Math.round(myVal * 10) / 10;
@@ -2490,6 +2623,15 @@
     if (showBanner) {
       geoBannerYear.textContent = txt;
       geoBannerTitle.textContent = info.title;
+    }
+
+    // Seçili noktanın gelecek/geçmiş topoğrafya, iklim ve yapay zeka istatistiklerini canlı güncelle
+    if (state.primaryAnalysis && state.mode === "webgl") {
+      const nowMs = performance.now();
+      if (!playing || Math.abs(val) < 0.4 || nowMs - lastGeoStatsRenderAt >= 90) {
+        lastGeoStatsRenderAt = nowMs;
+        renderAnalysisUI(state.primaryAnalysis);
+      }
     }
   };
 
@@ -2519,6 +2661,7 @@
   }
   btnGeoReset?.addEventListener("click", resetGeoTime);
   btnGeoBannerReset?.addEventListener("click", resetGeoTime);
+  btnResetGeoStrip?.addEventListener("click", resetGeoTime);
 
   document.querySelectorAll(".sim-chip[data-geotime]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2624,7 +2767,7 @@
     state.terrain3D.setAiGrids(state.aiGrids);
 
     if (state.mcda.active) refreshMcdaFilter();
-    if (state.primaryAnalysis) renderScoresAndScenario(state.primaryAnalysis);
+    if (state.primaryAnalysis) renderAnalysisUI(state.primaryAnalysis);
   }
 
   function resetClimateScenario() {

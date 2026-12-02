@@ -2290,6 +2290,43 @@ button:active:not(:disabled) {
   color: #fda4af;
 }
 
+.source-pill.is-geo {
+  background: rgba(146, 64, 14, 0.45);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+}
+
+.source-pill.is-geo-past {
+  background: rgba(12, 74, 110, 0.55);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.geo-time-strip {
+  background: rgba(146, 64, 14, 0.36);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fef3c7;
+}
+
+.geo-time-strip.is-past {
+  background: rgba(12, 74, 110, 0.44);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+
+.geo-time-strip.is-past .scenario-strip-reset {
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+}
+
+.core-metrics-grid.is-geo-projected .metric-card {
+  border-color: rgba(251, 191, 36, 0.34);
+}
+
+.core-metrics-grid.is-geo-past .metric-card {
+  border-color: rgba(56, 189, 248, 0.34);
+}
+
 /* KIYASLAMA VE 3D YÜKSELTİ KESİT PANELİ */
 .compare-panel {
   background: var(--bg-card);

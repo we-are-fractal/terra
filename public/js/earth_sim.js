@@ -506,6 +506,232 @@
     };
   }
 
+  const GEO_COS_CENTER = Math.cos(38.95 * DEG_TO_RAD);
+  const DRIFT_DIR_TR = ["K", "KD", "D", "GD", "G", "GB", "B", "KB"];
+
+  /**
+   * WebGL vertex shader'ı (VERT_SRC) ile birebir aynı tektonik kayma, orojenez ve Tetis seviyesi hesabı.
+   * Hover HUD, raycast ve sağ analiz paneli için tek doğru kaynak.
+   */
+  function evaluateGeoStateAt(lat, lon, baseElevM, baseSlopeDeg, geoTimeMy) {
+    const t = clamp(Number(geoTimeMy) || 0, -65, 25);
+    const elev0 = Number(baseElevM) || 0;
+    const slope0 = Math.max(0, Number(baseSlopeDeg) || 0);
+    const [wAnatolia, wArabia, wEurasia, orogenyWeight] = computeTectonicWeights(lat, lon, elev0);
+    const { dx, dz } = evaluateGeoDisplacement(t, wAnatolia, wArabia, wEurasia);
+
+    const pastNorm = clamp(-t / 65.0, 0, 1);
+    const futureNorm = clamp(t / 25.0, 0, 1);
+    const pastTarget = 0.14 + 0.20 * (1.0 - orogenyWeight);
+    let upliftScale = 1.0 + (pastTarget - 1.0) * Math.pow(pastNorm, 0.72);
+    upliftScale += futureNorm * (0.28 * orogenyWeight + 0.22 * wArabia);
+
+    const tethysDropM = smoothstep(8.0, 58.0, -t) * (860.0 * (0.52 + 0.48 * orogenyWeight));
+    const paleoElevM = Math.round(elev0 * upliftScale - tethysDropM);
+    const deltaElevM = paleoElevM - Math.round(elev0);
+    const isSubmerged = paleoElevM <= 0;
+
+    const projSlopeDeg = isSubmerged
+      ? 0.4
+      : Math.round(clamp(Math.atan(Math.tan(slope0 * DEG_TO_RAD) * upliftScale) / DEG_TO_RAD, 0, 62) * 10) / 10;
+    const projSlopePct = Math.round(Math.tan(projSlopeDeg * DEG_TO_RAD) * 1000) / 10;
+
+    const projLon = Math.round((lon + dx / GEO_COS_CENTER) * 1000) / 1000;
+    const projLat = Math.round((lat - dz) * 1000) / 1000;
+    const driftEastKm = dx * KM_PER_DEG_LAT;
+    const driftNorthKm = -dz * KM_PER_DEG_LAT;
+    const driftKm = Math.round(Math.hypot(driftEastKm, driftNorthKm));
+    const driftAzDeg = (Math.atan2(driftEastKm, driftNorthKm) / DEG_TO_RAD + 360) % 360;
+    const driftDir = driftKm >= 2 ? DRIFT_DIR_TR[Math.floor(((driftAzDeg + 22.5) % 360) / 45)] : "Sabit";
+
+    let plateName = "Anadolu Mikrolevhası";
+    if (wArabia >= wAnatolia && wArabia >= wEurasia) plateName = "Arap Levhası";
+    else if (wEurasia > wAnatolia && wEurasia > wArabia) plateName = "Avrasya Levhası";
+
+    return {
+      geoTimeMy: Math.round(t * 10) / 10,
+      dx,
+      dz,
+      projLat,
+      projLon,
+      driftKm,
+      driftDir,
+      plateName,
+      wAnatolia,
+      wArabia,
+      wEurasia,
+      orogenyWeight,
+      upliftScale: Math.round(upliftScale * 1000) / 1000,
+      tethysDropM: Math.round(tethysDropM),
+      elevM: paleoElevM,
+      deltaElevM,
+      isSubmerged,
+      seaDepthM: isSubmerged ? Math.abs(paleoElevM) : 0,
+      slopeDeg: projSlopeDeg,
+      slopePct: projSlopePct,
+      era: getGeologicalEra(t)
+    };
+  }
+
+  /**
+   * Seçili konumun geçmiş/gelecek jeolojik zamandaki (-65 My .. +25 My) topoğrafik, iklimsel
+   * ve GBDT yapay zeka uygunluk istatistiklerini hesaplar.
+   */
+  function projectPointAtGeoTime(baseAnalysis, geoTimeMy, mlBundle) {
+    const t = Number(geoTimeMy) || 0;
+    if (!baseAnalysis || !baseAnalysis.in_turkey || Math.abs(t) < 0.35) return null;
+
+    const c = baseAnalysis.coordinates;
+    const m = baseAnalysis.metrics;
+    const g = evaluateGeoStateAt(c.lat, c.lon, m.elevation_m, m.slope_deg, t);
+
+    // 1) Sıcaklık: Adyabatik düşüş (-6.5°C / 1000m yükselim) + çağ iklim rejimi + enlem kayması
+    const lapseC = -0.0065 * g.deltaElevM;
+    const latShiftC = -0.52 * (g.projLat - c.lat);
+    let epochBaseC = 0;
+    if (t < 0) {
+      // Kretase-Eosen sera iklimi (+6.5°C @ -65 My) -> Miyosen (+2.2°C @ -15 My) -> Holosen (0°C)
+      const pNorm = clamp(-t / 65.0, 0, 1);
+      epochBaseC = 6.5 * Math.pow(pNorm, 0.78);
+    } else {
+      // Gelecek Akdeniz subtropikal kuşağının kuzeye kayışı (+2.5°C @ +25 My)
+      const fNorm = clamp(t / 25.0, 0, 1);
+      epochBaseC = 2.5 * Math.pow(fNorm, 0.75);
+    }
+    const projTempC = Math.round(clamp(m.temp_c + lapseC + latShiftC + epochBaseC, -8.0, 32.0) * 10) / 10;
+    const deltaTempC = Math.round((projTempC - m.temp_c) * 10) / 10;
+
+    // 2) Yağış: Tetis denizel nemliliği (geçmiş) vs yükselen sıradağ orografik yağış / iç havza yağış gölgesi (gelecek)
+    let precipMult = 1.0;
+    if (t < 0) {
+      const pNorm = clamp(-t / 65.0, 0, 1);
+      precipMult = 1.0 + pNorm * (g.isSubmerged ? 0.35 : 0.28);
+    } else {
+      const fNorm = clamp(t / 25.0, 0, 1);
+      const isHumidWindward = m.precip_mm >= 720 || (g.orogenyWeight > 0.65 && m.precip_mm >= 560);
+      if (isHumidWindward) {
+        // Yükselen Toros / Karadeniz / Doğu Anadolu rüzgâr üstü yamaçlarında orografik yağış artışı
+        precipMult = 1.0 + fNorm * (0.10 + 0.12 * g.orogenyWeight);
+      } else {
+        // İç ve güney havzalarda artan yağış gölgesi ve subtropikal kuraklaşma
+        const aridBias = clamp((620 - m.precip_mm) / 380, 0.25, 1.0);
+        precipMult = 1.0 - fNorm * (0.14 + 0.14 * aridBias);
+      }
+    }
+    const projPrecipMm = Math.round(clamp(m.precip_mm * precipMult, 110, 2950));
+    const deltaPrecipPct = m.precip_mm > 0 ? Math.round(((projPrecipMm - m.precip_mm) / m.precip_mm) * 100) : 0;
+
+    // 3) Rüzgar ve güneşlenme
+    const windMult = g.isSubmerged
+      ? 1.18
+      : clamp(1.0 + (g.upliftScale - 1.0) * 0.28 + (t > 0 ? 0.04 * (t / 25.0) : -0.05 * (-t / 65.0)), 0.72, 1.38);
+    const projWindMs = Math.round(clamp(m.wind_ms * windMult, 1.1, 11.8) * 100) / 100;
+    const projWindKmh = Math.round(projWindMs * 3.6 * 10) / 10;
+    const projSunH = Math.round(clamp(m.sunshine_h - 0.85 * (precipMult - 1.0) + (t > 0 ? 0.18 * (t / 25.0) : -0.25 * (-t / 65.0)), 3.2, 9.4) * 10) / 10;
+
+    // 4) Arazi sınıfı ve GBDT yapay zeka yeniden değerlendirmesi
+    let terrainType = baseAnalysis.location.terrain_type;
+    if (g.isSubmerged) {
+      terrainType = `Tetis Denizi Tabanı (-${g.seaDepthM} m)`;
+    } else if (g.elevM >= 2200 && g.slopeDeg >= 14) {
+      terrainType = t > 0 ? "Yükselen Genç Kıvrım Dağı" : "Yüksek Dağlık Masif";
+    } else if (g.elevM >= 1400 && g.slopeDeg < 9) {
+      terrainType = t > 0 ? "Yükselmiş Yüksek Plato" : "Yüksek Plato";
+    } else if (g.slopeDeg >= 18) {
+      terrainType = "Sarp Tektonik Yamaç";
+    } else if (g.elevM < 350 && g.slopeDeg < 5) {
+      terrainType = t < -15 ? "Kıyı / Ada Ovası" : "Alçak Kıyı / Ova";
+    }
+
+    const southAsp = Math.round(-Math.cos(((m.aspect_deg || 180) * Math.PI) / 180) * 1000) / 1000;
+    const baseSc = baseAnalysis.ai_scores;
+    let scores = { ges: 0, res: 0, agri: 0, risk: 0 };
+    let xai = { ges: [], res: [], agri: [], risk: [] };
+    let engineering = {
+      optimal_pv_tilt_deg: Math.round(clamp(g.projLat - 5.2, 24, 41) * 10) / 10,
+      est_pv_kwh_kwp: 0,
+      wind_power_80m_wm2: 0,
+      recommended_crops: []
+    };
+
+    const ML = window.MLPredictor;
+    if (!g.isSubmerged && mlBundle?.models && ML?.predictGBDT) {
+      const x = [g.elevM, g.slopeDeg, projPrecipMm, projWindMs, projTempC, projSunH, southAsp, g.projLat];
+      scores = {
+        ges: ML.predictGBDT(mlBundle.models.ges, x),
+        res: ML.predictGBDT(mlBundle.models.res, x),
+        agri: ML.predictGBDT(mlBundle.models.agri, x),
+        risk: ML.predictGBDT(mlBundle.models.risk, x)
+      };
+      if (ML.explainGBDT) {
+        xai = {
+          ges: ML.explainGBDT(mlBundle, "ges", x),
+          res: ML.explainGBDT(mlBundle, "res", x),
+          agri: ML.explainGBDT(mlBundle, "agri", x),
+          risk: ML.explainGBDT(mlBundle, "risk", x)
+        };
+      }
+      const v80 = projWindMs * Math.pow(80 / 10, 0.16);
+      const airRho = 1.225 * Math.exp(-g.elevM / 8500);
+      const crops = ML.recommendCropsLocal
+        ? ML.recommendCropsLocal(g.elevM, g.slopeDeg, projPrecipMm, projTempC, baseAnalysis.location.region)
+        : baseAnalysis.engineering.recommended_crops;
+
+      engineering = {
+        optimal_pv_tilt_deg: Math.round(clamp(g.projLat - 5.2, 24, 41) * 10) / 10,
+        est_pv_kwh_kwp: Math.round(projSunH * 365 * 0.76 * (1 + 0.04 * southAsp)),
+        wind_power_80m_wm2: Math.round(0.5 * airRho * v80 * v80 * v80),
+        recommended_crops: crops
+      };
+    } else if (g.isSubmerged) {
+      engineering.recommended_crops = ["Denizel Çökelme Havzası (Su Altı)"];
+    }
+
+    const deltas = {
+      ges: Math.round((scores.ges - baseSc.ges) * 10) / 10,
+      res: Math.round((scores.res - baseSc.res) * 10) / 10,
+      agri: Math.round((scores.agri - baseSc.agri) * 10) / 10,
+      risk: Math.round((scores.risk - baseSc.risk) * 10) / 10
+    };
+
+    // 5) Aylık klimagram kaydırması
+    let monthly = baseAnalysis.monthly;
+    if (baseAnalysis.monthly?.temp_c && baseAnalysis.monthly?.precip_mm) {
+      const signT = t > 0 ? "+" : "";
+      monthly = {
+        ...baseAnalysis.monthly,
+        source: `geo_${signT}${g.geoTimeMy}My`,
+        temp_c: baseAnalysis.monthly.temp_c.map((v) => Math.round((v + deltaTempC) * 10) / 10),
+        precip_mm: baseAnalysis.monthly.precip_mm.map((v) => Math.max(2, Math.round(v * precipMult)))
+      };
+    }
+
+    return {
+      geo: g,
+      coordinates: { lat: g.projLat, lon: g.projLon },
+      terrain_type: terrainType,
+      metrics: {
+        ...m,
+        elevation_m: g.elevM,
+        delta_elev_m: g.deltaElevM,
+        slope_deg: g.slopeDeg,
+        slope_pct: g.slopePct,
+        precip_mm: projPrecipMm,
+        delta_precip_pct: deltaPrecipPct,
+        temp_c: projTempC,
+        delta_temp_c: deltaTempC,
+        wind_ms: projWindMs,
+        wind_kmh: projWindKmh,
+        sunshine_h: projSunH
+      },
+      scores,
+      deltas,
+      engineering,
+      xai,
+      monthly
+    };
+  }
+
   // =========================================================================
   // 3. YEREL ZEMİN (WALD & ALLEN 2007 VS30) VE TBDY 2018 SINIFLANDIRMASI
   // =========================================================================
@@ -1867,6 +2093,8 @@
     computeTectonicWeights,
     evaluateGeoDisplacement,
     getGeologicalEra,
+    evaluateGeoStateAt,
+    projectPointAtGeoTime,
     classifyTBDY2018,
     estimateSiteVs30,
     sampleTerrainSite,

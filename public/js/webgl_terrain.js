@@ -1773,6 +1773,29 @@
       }
     }
 
+    _sampleGeoSurface(wx, wz) {
+      let lat = zToLat(wz);
+      let lon = xToLon(wx);
+      const tGeo = this.geoTimeMy || 0;
+      if (Math.abs(tGeo) < 0.05 || !window.EarthSim?.evaluateGeoStateAt) {
+        return { lat, lon, y: this._sampleBaseElevNorm(lat, lon) * this.exag };
+      }
+      // 2 sabit-nokta iterasyonu ile kaymış dünya (wx, wz) koordinatından alttaki tektonik bloğun (lat, lon) koordinatını çöz
+      let gs = null;
+      for (let it = 0; it < 2; it++) {
+        const baseElevM = this._sampleBaseElevNorm(lat, lon) / HEIGHT_UNIT * 1000.0;
+        gs = window.EarthSim.evaluateGeoStateAt(lat, lon, Math.max(0, baseElevM), 0, tGeo);
+        lon = xToLon(wx - gs.dx);
+        lat = zToLat(wz - gs.dz);
+      }
+      const baseElevFinal = this._sampleBaseElevNorm(lat, lon) / HEIGHT_UNIT * 1000.0;
+      const isSeaNow = baseElevFinal <= 0.5;
+      if (isSeaNow) return { lat, lon, y: -0.008 };
+      gs = window.EarthSim.evaluateGeoStateAt(lat, lon, baseElevFinal, 0, tGeo);
+      const y = gs.elevM > 0 ? (gs.elevM / 1000.0) * HEIGHT_UNIT * this.exag : -0.008;
+      return { lat, lon, y };
+    }
+
     _raycastScreen(clientX, clientY) {
       if (!this.invVPMatrix) return null;
       const rect = this.canvas.getBoundingClientRect();
@@ -1788,7 +1811,7 @@
       const len = Math.hypot(dx, dy, dz) || 1;
       dx /= len; dy /= len; dz /= len;
 
-      const maxH = 0.62 * this.exag;
+      const maxH = 0.78 * this.exag;
       const minH = -0.04;
       if (Math.abs(dy) < 1e-5) return null;
 
@@ -1806,23 +1829,21 @@
         const wx = pNear[0] + dx * t;
         const wy = pNear[1] + dy * t;
         const wz = pNear[2] + dz * t;
-        const lat = zToLat(wz);
-        const lon = xToLon(wx);
-        const surfY = this._sampleBaseElevNorm(lat, lon) * this.exag;
-        if (wy <= surfY) {
+        const surf = this._sampleGeoSurface(wx, wz);
+        if (wy <= surf.y) {
           let lo = prevT, hi = t;
           for (let b = 0; b < 8; b++) {
             const mid = 0.5 * (lo + hi);
             const my = pNear[1] + dy * mid;
-            const mLat = zToLat(pNear[2] + dz * mid);
-            const mLon = xToLon(pNear[0] + dx * mid);
-            if (my <= this._sampleBaseElevNorm(mLat, mLon) * this.exag) hi = mid;
+            const ms = this._sampleGeoSurface(pNear[0] + dx * mid, pNear[2] + dz * mid);
+            if (my <= ms.y) hi = mid;
             else lo = mid;
           }
           const hitT = 0.5 * (lo + hi);
+          const finalHit = this._sampleGeoSurface(pNear[0] + dx * hitT, pNear[2] + dz * hitT);
           return {
-            lat: zToLat(pNear[2] + dz * hitT),
-            lon: xToLon(pNear[0] + dx * hitT)
+            lat: finalHit.lat,
+            lon: finalHit.lon
           };
         }
         prevT = t;
@@ -2709,12 +2730,48 @@
       }
 
       const drawBeacon = (marker, mainCol, labelTxt) => {
-        if (!marker || isDeepGeo) return;
-        const wx = lonToX(marker.lon);
-        const wz = latToZ(marker.lat);
-        const wyBase = Math.max(0.0, this._sampleBaseElevNorm(marker.lat, marker.lon) * this.exag);
-        const wyTop = wyBase + 0.34;
+        if (!marker) return;
+        const wx0 = lonToX(marker.lon);
+        const wz0 = latToZ(marker.lat);
+        const baseElevNorm = Math.max(0.0, this._sampleBaseElevNorm(marker.lat, marker.lon));
+        let wx = wx0;
+        let wz = wz0;
+        let wyBase = baseElevNorm * this.exag;
+        let geoSuffix = "";
 
+        if (Math.abs(this.geoTimeMy) >= 0.35 && window.EarthSim?.evaluateGeoStateAt) {
+          const baseElevM = marker.elev != null ? marker.elev : (baseElevNorm / HEIGHT_UNIT) * 1000.0;
+          const gs = window.EarthSim.evaluateGeoStateAt(marker.lat, marker.lon, baseElevM, 0, this.geoTimeMy);
+          wx = wx0 + gs.dx;
+          wz = wz0 + gs.dz;
+          wyBase = gs.elevM > 0 ? (gs.elevM / 1000.0) * HEIGHT_UNIT * this.exag : 0.004;
+          const signT = gs.geoTimeMy > 0 ? "+" : "";
+          geoSuffix = gs.isSubmerged ? ` · Su Altı (-${gs.seaDepthM}m)` : ` (${signT}${gs.geoTimeMy} My)`;
+
+          // 0 My günümüz konumundan geleceğe/geçmişe kesikli tektonik kayma izi
+          if (gs.driftKm >= 5) {
+            const pOrig = projectToScreen(wx0, Math.max(0.01, baseElevNorm * this.exag * 0.5), wz0, this.vpMatrix, cw, ch);
+            const pDest = projectToScreen(wx, wyBase, wz, this.vpMatrix, cw, ch);
+            if (pOrig && pDest) {
+              ctx.save();
+              ctx.strokeStyle = "rgba(251, 191, 36, 0.72)";
+              ctx.lineWidth = 1.6;
+              ctx.setLineDash([4, 4]);
+              ctx.beginPath();
+              ctx.moveTo(pOrig.x, pOrig.y);
+              ctx.lineTo(pDest.x, pDest.y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.fillStyle = "rgba(251, 191, 36, 0.78)";
+              ctx.beginPath();
+              ctx.arc(pOrig.x, pOrig.y, 2.8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+
+        const wyTop = wyBase + 0.34;
         const pBase = projectToScreen(wx, wyBase, wz, this.vpMatrix, cw, ch);
         const pTop = projectToScreen(wx, wyTop, wz, this.vpMatrix, cw, ch);
         if (!pBase || !pTop) return;
@@ -2742,13 +2799,14 @@
         ctx.stroke();
 
         if (labelTxt) {
+          const fullLbl = `${labelTxt}${geoSuffix}`;
           ctx.font = "700 12px 'IBM Plex Sans', system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.strokeStyle = "rgba(5,12,24,0.9)";
           ctx.lineWidth = 3.2;
-          ctx.strokeText(labelTxt, pTop.x, pTop.y - 10);
+          ctx.strokeText(fullLbl, pTop.x, pTop.y - 10);
           ctx.fillStyle = "#ffffff";
-          ctx.fillText(labelTxt, pTop.x, pTop.y - 10);
+          ctx.fillText(fullLbl, pTop.x, pTop.y - 10);
         }
       };
 

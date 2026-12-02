@@ -747,6 +747,9 @@
   }
 
   window.MLPredictor = {
+    predictGBDT,
+    explainGBDT,
+    recommendCropsLocal,
     buildAiGrids,
     predictScenarioPoint,
     findTopSites,
