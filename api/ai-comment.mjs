@@ -1,26 +1,99 @@
 import { GoogleGenAI } from "@google/genai";
 
 const MAX_QUESTION_LEN = 400;
+const MAX_BODY_BYTES = 16_384;
+const BURST_WINDOW_MS = 10_000;
+const BURST_MAX_REQ = 6;
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQ = 30;
+const RATE_MAX_REQ = 24;
+const MAX_TRACKED_IPS = 2_000;
 const rateBuckets = new Map();
 
+function getClientIp(req) {
+  const real = req.headers.get("x-vercel-forwarded-for") || req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
+  return real.split(",")[0].trim().slice(0, 64) || "unknown";
+}
+
 function checkRateLimit(req) {
-  const fwd = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
-  const ip = fwd.split(",")[0].trim() || "unknown";
+  const ip = getClientIp(req);
   const now = Date.now();
-  const bucket = rateBuckets.get(ip);
-  if (!bucket || now - bucket.start > RATE_WINDOW_MS) {
-    rateBuckets.set(ip, { start: now, count: 1 });
-    if (rateBuckets.size > 500) {
+  let bucket = rateBuckets.get(ip);
+
+  if (!bucket) {
+    if (rateBuckets.size >= MAX_TRACKED_IPS) {
       for (const [k, v] of rateBuckets) {
-        if (now - v.start > RATE_WINDOW_MS) rateBuckets.delete(k);
+        if (now - v.winStart > RATE_WINDOW_MS) rateBuckets.delete(k);
+        if (rateBuckets.size < MAX_TRACKED_IPS * 0.85) break;
+      }
+      if (rateBuckets.size >= MAX_TRACKED_IPS) {
+        const oldestKey = rateBuckets.keys().next().value;
+        if (oldestKey) rateBuckets.delete(oldestKey);
       }
     }
-    return true;
+    bucket = { winStart: now, winCount: 0, burstStart: now, burstCount: 0 };
   }
-  bucket.count += 1;
-  return bucket.count <= RATE_MAX_REQ;
+
+  if (now - bucket.winStart > RATE_WINDOW_MS) {
+    bucket.winStart = now;
+    bucket.winCount = 0;
+  }
+  if (now - bucket.burstStart > BURST_WINDOW_MS) {
+    bucket.burstStart = now;
+    bucket.burstCount = 0;
+  }
+
+  bucket.winCount += 1;
+  bucket.burstCount += 1;
+  rateBuckets.set(ip, bucket);
+
+  if (bucket.burstCount > BURST_MAX_REQ) {
+    const retrySec = Math.max(1, Math.ceil((BURST_WINDOW_MS - (now - bucket.burstStart)) / 1000));
+    return { allowed: false, retrySec, remaining: 0, limit: RATE_MAX_REQ };
+  }
+  if (bucket.winCount > RATE_MAX_REQ) {
+    const retrySec = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - bucket.winStart)) / 1000));
+    return { allowed: false, retrySec, remaining: 0, limit: RATE_MAX_REQ };
+  }
+
+  return {
+    allowed: true,
+    retrySec: 0,
+    remaining: Math.max(0, RATE_MAX_REQ - bucket.winCount),
+    limit: RATE_MAX_REQ,
+  };
+}
+
+function isAllowedOrigin(req) {
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  try {
+    const u = new URL(origin);
+    const reqHost = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(":")[0].toLowerCase();
+    const h = u.hostname.toLowerCase();
+    if (reqHost && h === reqHost) return true;
+    if (h === "localhost" || h === "127.0.0.1") return true;
+    if (h === "turkiye-3d-iklim-ai.vercel.app" || h.endsWith(".vercel.app")) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function readBoundedJson(req, maxBytes) {
+  const declaredLen = Number(req.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    return { tooLarge: true, body: null };
+  }
+  const raw = await req.text().catch(() => null);
+  if (raw === null) return { tooLarge: false, body: null };
+  if (Buffer.byteLength(raw, "utf8") > maxBytes) {
+    return { tooLarge: true, body: null };
+  }
+  try {
+    return { tooLarge: false, body: JSON.parse(raw) };
+  } catch {
+    return { tooLarge: false, body: null };
+  }
 }
 
 function buildFallbackExpertReport(analysis, question, extra = {}, note = "") {
@@ -192,17 +265,47 @@ async function generateWithTimeout(genAI, model, contents, timeoutMs = 7500) {
   }
 }
 
+export async function GET() {
+  return Response.json(
+    { error: "Yalnızca POST istekleri kabul edilir." },
+    { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } }
+  );
+}
+
 export async function POST(req) {
-  if (!checkRateLimit(req)) {
+  if (!isAllowedOrigin(req)) {
     return Response.json(
-      { error: "Çok fazla istek gönderildi. Lütfen bir dakika sonra tekrar deneyin." },
-      { status: 429 }
+      { error: "Yetkisiz kaynak (Origin) reddedildi." },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
     );
   }
 
-  const body = await req.json().catch(() => null);
+  const rl = checkRateLimit(req);
+  const baseHeaders = {
+    "Cache-Control": "no-store",
+    "X-RateLimit-Limit": String(rl.limit),
+    "X-RateLimit-Remaining": String(rl.remaining),
+  };
+
+  if (!rl.allowed) {
+    return Response.json(
+      { error: "Çok fazla istek gönderildi. Lütfen kısa süre sonra tekrar deneyin." },
+      {
+        status: 429,
+        headers: { ...baseHeaders, "Retry-After": String(rl.retrySec) },
+      }
+    );
+  }
+
+  const { tooLarge, body } = await readBoundedJson(req, MAX_BODY_BYTES);
+  if (tooLarge) {
+    return Response.json(
+      { error: "İstek boyutu güvenlik sınırını aşıyor." },
+      { status: 413, headers: baseHeaders }
+    );
+  }
   if (!body || !body.analysis || !body.analysis.in_turkey) {
-    return Response.json({ error: "Geçerli arazi analiz verisi gerekli." }, { status: 400 });
+    return Response.json({ error: "Geçerli arazi analiz verisi gerekli." }, { status: 400, headers: baseHeaders });
   }
 
   const analysis = body.analysis;
@@ -210,7 +313,7 @@ export async function POST(req) {
   if (rawQuestion.length > MAX_QUESTION_LEN) {
     return Response.json(
       { error: `Soru en fazla ${MAX_QUESTION_LEN} karakter olabilir.` },
-      { status: 400 }
+      { status: 400, headers: baseHeaders }
     );
   }
 
@@ -236,12 +339,15 @@ export async function POST(req) {
         const result = await generateWithTimeout(genAI, mdl, prompt, 7500);
         const text = result.text?.trim();
         if (text) {
-          return Response.json({
-            mode: "gemini_live",
-            model: mdl,
-            env_configured: true,
-            text,
-          });
+          return Response.json(
+            {
+              mode: "gemini_live",
+              model: mdl,
+              env_configured: true,
+              text,
+            },
+            { headers: baseHeaders }
+          );
         }
       } catch (err) {
         console.error(`Gemini model (${mdl}) error, trying fallback:`, err?.message || err);
@@ -249,9 +355,12 @@ export async function POST(req) {
     }
   }
 
-  return Response.json({
-    mode: "hybrid_expert",
-    env_configured: Boolean(geminiApiKey),
-    text: buildFallbackExpertReport(analysis, rawQuestion, extra),
-  });
+  return Response.json(
+    {
+      mode: "hybrid_expert",
+      env_configured: Boolean(geminiApiKey),
+      text: buildFallbackExpertReport(analysis, rawQuestion, extra),
+    },
+    { headers: baseHeaders }
+  );
 }

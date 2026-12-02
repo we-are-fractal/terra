@@ -18,6 +18,7 @@
   <meta property="og:image" content="https://turkiye-3d-iklim-ai.vercel.app/img/og-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/print.css" media="print" />
 </head>
 <body>
   <a href="#analysisDock" class="skip-link">Analiz paneline atla</a>
@@ -133,7 +134,7 @@
             <div id="geoEraBanner" class="geo-era-banner hidden" role="status" aria-live="polite">
               <span class="geo-era-pill" id="geoBannerYear">-32.0 My</span>
               <span id="geoBannerTitle">Alp-Himalaya Orojenezi</span>
-              <button type="button" id="btnGeoBannerReset" class="mini-close">Günümüz</button>
+              <button type="button" id="btnGeoBannerReset" class="mini-close">Günümüz (0 My)</button>
             </div>
 
             <!-- 3D DOĞA SİMÜLASYON STÜDYOSU (Yağmur · Deprem & Tsunami · Orman Yangını · Jeolojik Zaman) -->
@@ -145,6 +146,16 @@
                   <button type="button" class="sim-tab" role="tab" aria-selected="false" data-simtab="simTabFire">Yangın</button>
                   <button type="button" class="sim-tab" role="tab" aria-selected="false" data-simtab="simTabGeo">Jeoloji</button>
                 </div>
+                <button type="button" id="btnAudioToggle" class="sim-audio-btn" aria-pressed="false" title="Ortam seslerini aç veya kapat (Yağmur, Deprem, Yangın)">
+                  <svg class="audio-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <line class="audio-mute-x" x1="22" y1="9" x2="16" y2="15"></line>
+                    <line class="audio-mute-x" x1="16" y1="9" x2="22" y2="15"></line>
+                    <path class="audio-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    <path class="audio-waves" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                  </svg>
+                  <span id="lblAudioToggle">Ses</span>
+                </button>
                 <button type="button" id="btnCloseSimStudio" class="sim-close-btn" aria-label="Simülasyon panelini kapat" title="Kapat">✕</button>
               </div>
 
@@ -178,57 +189,18 @@
                   <input type="range" id="sliderQuakeMag" min="4.0" max="8.5" step="0.1" value="7.4" />
                 </label>
 
-                <div class="sim-dual-select">
-                  <select id="selectQuakeDepth" class="sim-inline-select" aria-label="Odak derinliği">
-                    <option value="7">7 km (Sığ)</option>
-                    <option value="12" selected>12 km (Orta)</option>
-                    <option value="20">20 km (Alt Kabuk)</option>
-                    <option value="35">35 km (Derin)</option>
-                  </select>
-                  <select id="selectQuakeMech" class="sim-inline-select" aria-label="Fay mekanizması">
-                    <option value="AUTO" selected>Oto (MTA Fayı)</option>
-                    <option value="SS_RL">Sağ Yanal (KAF)</option>
-                    <option value="SS_LL">Sol Yanal (DAF)</option>
-                    <option value="NORMAL">Normal (Ege)</option>
-                    <option value="REVERSE">Ters / Bindirme</option>
-                  </select>
-                </div>
-
                 <div class="sim-primary-row">
-                  <button type="button" id="btnTriggerQuake" class="sim-action-btn sim-quake-btn">Deprem Yarat</button>
+                  <button type="button" id="btnTriggerQuake" class="sim-action-btn sim-quake-btn">Deprem Başlat</button>
                   <select id="selectQuakeSpeed" class="sim-inline-select" aria-label="Sismik dalga hızı">
-                    <option value="1">1x Gerçek</option>
-                    <option value="5" selected>5x</option>
-                    <option value="15">15x</option>
+                    <option value="1">1x Hız</option>
+                    <option value="5" selected>5x Hız</option>
+                    <option value="15">15x Hız</option>
                   </select>
                   <button type="button" id="btnQuakePlayPause" class="sim-mini-btn hidden" title="Oynat / Duraklat" aria-label="Deprem oynatımını duraklat">❚❚</button>
                   <button type="button" id="btnQuakeClear" class="sim-mini-btn hidden" title="ShakeMap ve depremi temizle" aria-label="Depremi temizle">✕</button>
                 </div>
 
-                <div class="sim-toggle-grid">
-                  <label class="sim-toggle-chip" title="3D haritada tıkladığınız yerde deprem tetikle">
-                    <input type="checkbox" id="chkQuakeClickMode" />
-                    <span>Tıkla-Tetikle</span>
-                  </label>
-                  <label class="sim-toggle-chip" title="AFAD/USGS ShakeMap şiddet & sıvılaşma haritası">
-                    <input type="checkbox" id="chkQuakeShakeMap" checked />
-                    <span>ShakeMap · Sıv.</span>
-                  </label>
-                  <label class="sim-toggle-chip" title="TBDY 2018 yerel zemin büyütme (VS30)">
-                    <input type="checkbox" id="chkQuakeSiteVs30" />
-                    <span>Zemin (VS30)</span>
-                  </label>
-                  <label class="sim-toggle-chip" title="Omori-Utsu / Båth Yasası artçı deprem dizisi">
-                    <input type="checkbox" id="chkQuakeAftershocks" checked />
-                    <span>Artçılar</span>
-                  </label>
-                  <label class="sim-toggle-chip sim-toggle-wide" title="MTA Türkiye Diri Fay Haritası (12 ana fay zonu)">
-                    <input type="checkbox" id="chkSimFaults" />
-                    <span>MTA Diri Fay Hatları (12 Zon)</span>
-                  </label>
-                </div>
-
-                <div class="sim-sub-label">Kalibre Türkiye Deprem Senaryoları</div>
+                <div class="sim-sub-label">Hazır Deprem Senaryoları</div>
                 <div id="quakePresetGrid" class="sim-preset-grid"></div>
 
                 <!-- Canlı Türkiye Depremleri (EMSC/AFAD-KOERI & USGS) -->
@@ -243,6 +215,50 @@
                 </div>
                 <div id="liveQuakeList" class="live-quake-list hidden"></div>
 
+                <!-- Aşamalı Gösterim: Uzman Fay, Zemin ve Katman Seçenekleri -->
+                <details class="sim-advanced" id="detailsQuakeAdvanced">
+                  <summary>Fay, zemin ve katman ayarları</summary>
+                  <div class="sim-advanced-body">
+                    <div class="sim-dual-select">
+                      <select id="selectQuakeDepth" class="sim-inline-select" aria-label="Odak derinliği">
+                        <option value="7">7 km (Sığ)</option>
+                        <option value="12" selected>12 km (Orta)</option>
+                        <option value="20">20 km (Alt Kabuk)</option>
+                        <option value="35">35 km (Derin)</option>
+                      </select>
+                      <select id="selectQuakeMech" class="sim-inline-select" aria-label="Fay mekanizması">
+                        <option value="AUTO" selected>Oto (MTA Fayı)</option>
+                        <option value="SS_RL">Sağ Yanal (KAF)</option>
+                        <option value="SS_LL">Sol Yanal (DAF)</option>
+                        <option value="NORMAL">Normal (Ege)</option>
+                        <option value="REVERSE">Ters / Bindirme</option>
+                      </select>
+                    </div>
+                    <div class="sim-toggle-grid">
+                      <label class="sim-toggle-chip" title="3D haritada tıkladığınız yerde deprem tetikle">
+                        <input type="checkbox" id="chkQuakeClickMode" />
+                        <span>Tıkla-Tetikle</span>
+                      </label>
+                      <label class="sim-toggle-chip" title="AFAD/USGS şiddet ve sıvılaşma katmanı">
+                        <input type="checkbox" id="chkQuakeShakeMap" checked />
+                        <span>Şiddet &amp; Sıvılaşma</span>
+                      </label>
+                      <label class="sim-toggle-chip" title="TBDY 2018 yerel zemin büyütme (VS30)">
+                        <input type="checkbox" id="chkQuakeSiteVs30" />
+                        <span>Zemin (VS30)</span>
+                      </label>
+                      <label class="sim-toggle-chip" title="Omori-Utsu / Båth Yasası artçı deprem dizisi">
+                        <input type="checkbox" id="chkQuakeAftershocks" checked />
+                        <span>Artçılar</span>
+                      </label>
+                      <label class="sim-toggle-chip sim-toggle-wide" title="MTA Türkiye Diri Fay Haritası (12 ana fay zonu)">
+                        <input type="checkbox" id="chkSimFaults" />
+                        <span>MTA Diri Fay Hatları (12 Zon)</span>
+                      </label>
+                    </div>
+                  </div>
+                </details>
+
                 <div id="quakeLiveSection" class="quake-live-section hidden">
                   <div id="quakeRuptureSummary" class="sim-impact-meta"></div>
 
@@ -250,13 +266,13 @@
                   <div id="quakeTsunamiBox" class="tsunami-alert-box hidden"></div>
 
                   <div class="shakemap-scale" aria-label="ShakeMap MMI şiddet ölçeği">
-                    <span class="sm-swatch" style="background:#6bd1e6">IV</span>
-                    <span class="sm-swatch" style="background:#61d68f">V</span>
-                    <span class="sm-swatch" style="background:#f2e042;color:#0b0f14">VI</span>
-                    <span class="sm-swatch" style="background:#f59924;color:#0b0f14">VII</span>
-                    <span class="sm-swatch" style="background:#eb4724">VIII</span>
-                    <span class="sm-swatch" style="background:#c21424">IX</span>
-                    <span class="sm-swatch" style="background:#75081f">X</span>
+                    <span class="sm-swatch sm-dark" style="background:#6bd1e6">IV</span>
+                    <span class="sm-swatch sm-dark" style="background:#61d68f">V</span>
+                    <span class="sm-swatch sm-dark" style="background:#f2e042">VI</span>
+                    <span class="sm-swatch sm-dark" style="background:#f59924">VII</span>
+                    <span class="sm-swatch" style="background:#c81e1e">VIII</span>
+                    <span class="sm-swatch" style="background:#991b1b">IX</span>
+                    <span class="sm-swatch" style="background:#5c081a">X</span>
                     <span class="sm-swatch sm-liq">Sıv</span>
                   </div>
 
@@ -302,7 +318,7 @@
                   <span>Haritada Tıkla-Yak Modu</span>
                 </label>
 
-                <div class="sim-sub-label">Kritik Türkiye Orman Yangını Senaryoları</div>
+                <div class="sim-sub-label">Orman Yangını Senaryoları</div>
                 <div id="firePresetGrid" class="sim-preset-grid"></div>
 
                 <div id="fireTelemetryGrid" class="seismo-grid hidden"></div>
@@ -323,14 +339,14 @@
                   <span class="geo-axis-ticks"><span>-65 My (Tetis)</span><span>0 My</span><span>+25 My</span></span>
                 </label>
                 <div class="sim-primary-row">
-                  <button type="button" id="btnGeoPlay" class="sim-action-btn" aria-pressed="false">▶ Zamanı Hızlandır</button>
+                  <button type="button" id="btnGeoPlay" class="sim-action-btn" aria-pressed="false">Zamanı Oynat</button>
                   <select id="selectGeoSpeed" class="sim-inline-select" aria-label="Zaman hızlandırma oranı">
                     <option value="2">2 My/sn</option>
                     <option value="6" selected>6 My/sn</option>
                     <option value="14">14 My/sn</option>
                     <option value="26">26 My/sn</option>
                   </select>
-                  <button type="button" id="btnGeoReset" class="sim-mini-btn" title="Günümüze dön (0 My)">0 My</button>
+                  <button type="button" id="btnGeoReset" class="sim-mini-btn" title="Günümüze dön (0 My)">Günümüz</button>
                 </div>
                 <div class="sim-preset-row">
                   <button type="button" class="sim-chip" data-geotime="-65">Tetis</button>
@@ -355,133 +371,170 @@
               <span id="hoverCoords"></span>
             </div>
 
-            <button type="button" id="btnSimStudio" class="map-tool-btn sim-launch-btn" aria-expanded="false" aria-controls="simStudioPanel" title="Aktif Yağmur, Deprem, Orman Yangını ve Jeolojik Zaman Simülasyonu">
-              Simülasyon
-            </button>
+            <!-- Birleşik, Sakin Harita Araç Çubuğu (4 Net Seçenek) -->
+            <div class="map-toolbar-group" id="mapToolbarGroup" role="toolbar" aria-label="3D harita araçları">
+              <button type="button" id="btnSimStudio" class="map-tool-btn sim-launch-btn" aria-expanded="false" aria-controls="simStudioPanel" title="Aktif Yağmur, Deprem, Orman Yangını ve Jeolojik Zaman Simülasyonu">
+                <span>Simülasyon</span>
+                <span id="simActiveDot" class="status-dot hidden" aria-hidden="true"></span>
+              </button>
 
-            <details class="view-popover" id="tourControls">
-              <summary class="view-popover-btn" title="TÜBİTAK 4006 Rehberli 3D Sinematik Turlar">Turlar</summary>
-              <div class="view-popover-panel tour-popover-panel">
-                <div class="popover-section">
-                  <div class="popover-section-title">Rehberli 3D Sinematik Turlar</div>
-                  <button type="button" class="tour-item-btn" data-tour="anatolia_birth">
-                    <strong>Anadolu'nun 65 My Doğuşu</strong>
-                    <span>Tetis Denizi → Alp-Himalaya → +20 My Gelecek</span>
-                  </button>
-                  <button type="button" class="tour-item-btn" data-tour="seismic_turkey">
-                    <strong>Türkiye Sismoloji &amp; Tsunami Turu</strong>
-                    <span>6 Şubat DAF Kırılması → Marmara &amp; Tsunami → Kırılganlık</span>
-                  </button>
-                  <button type="button" class="tour-item-btn" data-tour="night_energy">
-                    <strong>Gece Işıklarında Türkiye &amp; İklim</strong>
-                    <span>İstanbul Boğazı Gece → Kış Karı → GES/RES Koridoru</span>
-                  </button>
-                </div>
-              </div>
-            </details>
-
-            <button type="button" id="btnCompareToggle" class="map-tool-btn" aria-pressed="false" title="İki konumu yan yana ve 3D yükselti kesitiyle kıyasla">
-              Kıyasla
-            </button>
-
-            <button type="button" id="btnAudioToggle" class="map-tool-btn audio-toggle-btn" aria-pressed="false" title="Prosedürel ortam seslerini aç/kapat (Yağmur, Deprem, Yangın)">
-              🔇
-            </button>
-
-            <!-- Kamera, Gece/Gündüz, Mevsim Kar Sınırı, Saha Filtresi ve 2035 Senaryosu Açılır Menüsü -->
-            <details class="view-popover" id="webglControls">
-              <summary class="view-popover-btn">Araçlar</summary>
-              <div class="view-popover-panel">
-                <div class="popover-section">
-                  <div class="popover-section-title">Görünüm, Gece/Gündüz ve Mevsim</div>
-                  <label class="popover-row" title="Dağların 3D dikey kabartma oranını ayarlar">
-                    <span>Kabartma Oranı: <strong id="lblExag">1.9x</strong></span>
-                    <input type="range" id="sliderExag" min="1.0" max="4.0" step="0.1" value="1.9" />
-                  </label>
-
-                  <label class="popover-row" title="Günün saatine göre güneş açısı, altın saat ve gece 81 il ışıkları">
-                    <span>Günün Saati: <strong id="lblTimeOfDay">13:30 · Gündüz</strong></span>
-                    <input type="range" id="sliderTimeOfDay" min="0" max="23.5" step="0.5" value="13.5" />
-                  </label>
-                  <div class="atmos-chip-row">
-                    <button type="button" class="sim-chip atmos-chip" data-hour="6.5">Şafak</button>
-                    <button type="button" class="sim-chip atmos-chip" data-hour="13.5">Öğle</button>
-                    <button type="button" class="sim-chip atmos-chip" data-hour="18.5">Batım</button>
-                    <button type="button" class="sim-chip atmos-chip" data-hour="22.5">Gece</button>
-                    <button type="button" id="btnDayCyclePlay" class="sim-mini-btn" title="24 saatlik gün döngüsünü oynat/duraklat" aria-pressed="false">▶</button>
-                  </div>
-
-                  <label class="popover-row" title="Mevsime göre Anadolu kar sınırı (Ocak ~1.300 m → Temmuz ~3.400 m) ve kurak göl kıyısı">
-                    <span>Mevsim &amp; Kar Sınırı: <strong id="lblSeasonMonth">Mayıs · ~2.850 m</strong></span>
-                    <input type="range" id="sliderSeasonMonth" min="1" max="12" step="1" value="5" />
-                  </label>
-
-                  <label class="popover-check">
-                    <input type="checkbox" id="chkCities3D" checked />
-                    <span>81 il 3D şehir blokları</span>
-                  </label>
-                  <label class="popover-check">
-                    <input type="checkbox" id="chkFaultLines" />
-                    <span>Aktif fay hatları (KAF · DAF)</span>
-                  </label>
-                  <label class="popover-check">
-                    <input type="checkbox" id="chkWindAnim" checked />
-                    <span>Rüzgar akış animasyonu</span>
-                  </label>
-                  <label class="popover-check">
-                    <input type="checkbox" id="chkLabels" checked />
-                    <span>İl ve zirve etiketleri</span>
-                  </label>
-                  <button type="button" id="btnResetCam" class="popover-reset-btn">Kamerayı Sıfırla</button>
-                </div>
-
-                <div class="popover-section">
-                  <div class="popover-section-title">Saha Filtresi (MCDA)</div>
-                  <label class="popover-check">
-                    <input type="checkbox" id="chkMcdaFilter" />
-                    <span>En uygun sahaları 3D vurgula</span>
-                  </label>
-                  <div id="mcdaControls" class="popover-subgrid hidden">
-                    <label class="popover-inline-field">
-                      <span>Kriter</span>
-                      <select id="selectMcdaLayer" aria-label="Filtre kriteri">
-                        <option value="ai_ges">GES Skoru (≥)</option>
-                        <option value="ai_res">RES Skoru (≥)</option>
-                        <option value="ai_agri">Tarım Skoru (≥)</option>
-                        <option value="ai_risk">Yüksek Afet Riski (≥)</option>
-                      </select>
-                    </label>
-                    <label class="popover-row">
-                      <span>Eşik Skor: <strong id="lblMcdaScore">78</strong></span>
-                      <input type="range" id="sliderMcdaScore" min="45" max="92" step="1" value="78" />
-                    </label>
-                    <label class="popover-row">
-                      <span>Maks. Eğim: <strong id="lblMcdaSlope">12°</strong></span>
-                      <input type="range" id="sliderMcdaSlope" min="4" max="32" step="1" value="12" />
-                    </label>
-                    <div id="mcdaSummary" class="mcda-summary">Türkiye karasının %0'ı eşleşiyor</div>
-                    <div id="mcdaTopList" class="mcda-top-list"></div>
+              <details class="view-popover" id="tourControls">
+                <summary class="view-popover-btn" title="TÜBİTAK 4006 Rehberli 3D Sinematik Turlar">Turlar</summary>
+                <div class="view-popover-panel tour-popover-panel">
+                  <div class="popover-section">
+                    <div class="popover-section-title">Rehberli 3D Sinematik Turlar</div>
+                    <button type="button" class="tour-item-btn" data-tour="anatolia_birth">
+                      <strong>Anadolu'nun 65 My Doğuşu</strong>
+                      <span>Tetis Denizi → Alp-Himalaya → +20 My Gelecek</span>
+                    </button>
+                    <button type="button" class="tour-item-btn" data-tour="seismic_turkey">
+                      <strong>Türkiye Sismoloji &amp; Tsunami Turu</strong>
+                      <span>6 Şubat DAF Kırılması → Marmara &amp; Tsunami → Kırılganlık</span>
+                    </button>
+                    <button type="button" class="tour-item-btn" data-tour="night_energy">
+                      <strong>Gece Işıklarında Türkiye &amp; İklim</strong>
+                      <span>İstanbul Boğazı Gece → Kış Karı → GES/RES Koridoru</span>
+                    </button>
                   </div>
                 </div>
+              </details>
 
-                <div class="popover-section">
-                  <div class="popover-section-head">
-                    <span class="popover-section-title">2035 Senaryosu (What-If)</span>
-                    <button type="button" id="btnResetScenario" class="popover-link-reset hidden">Sıfırla</button>
+              <button type="button" id="btnCompareToggle" class="map-tool-btn" aria-pressed="false" title="İki konumu yan yana ve 3D yükselti kesitiyle kıyasla">
+                Kıyasla
+              </button>
+
+              <!-- 3 Sekmeli Sade Araçlar Menüsü (Görünüm · Filtre · 2035) -->
+              <details class="view-popover" id="webglControls">
+                <summary class="view-popover-btn">
+                  <span>Araçlar</span>
+                  <span id="toolsActiveDot" class="status-dot is-amber hidden" aria-hidden="true"></span>
+                </summary>
+                <div class="view-popover-panel">
+                  <div class="popover-tabs" role="tablist" aria-label="Harita araç kategorileri">
+                    <button type="button" class="popover-tab active" role="tab" aria-selected="true" data-tooltab="toolTabView">Görünüm</button>
+                    <button type="button" class="popover-tab" role="tab" aria-selected="false" data-tooltab="toolTabMcda">
+                      <span>Filtre</span>
+                      <span id="mcdaTabDot" class="tab-dot hidden" aria-hidden="true"></span>
+                    </button>
+                    <button type="button" class="popover-tab" role="tab" aria-selected="false" data-tooltab="toolTabScenario">
+                      <span>2035</span>
+                      <span id="scenTabDot" class="tab-dot is-amber hidden" aria-hidden="true"></span>
+                    </button>
                   </div>
-                  <label class="popover-row" title="Tüm Türkiye için sıcaklık artış senaryosu">
-                    <span>Sıcaklık Farkı: <strong id="lblScenTemp">+0.0°C</strong></span>
-                    <input type="range" id="sliderScenTemp" min="0" max="3.0" step="0.5" value="0" />
-                  </label>
-                  <label class="popover-row" title="Tüm Türkiye için yıllık yağış değişim senaryosu">
-                    <span>Yağış Değişimi: <strong id="lblScenPrecip">%0</strong></span>
-                    <input type="range" id="sliderScenPrecip" min="-25" max="15" step="5" value="0" />
-                  </label>
-                </div>
 
-                <div class="popover-Hint">Sol tık: Analiz · Sürükle: Döndür · Sağ tık / 2 parmak: Kaydır</div>
-              </div>
-            </details>
+                  <!-- ARAÇ SEKME 1: GÖRÜNÜM, ATMOSFER VE MEVSİM -->
+                  <div id="toolTabView" class="popover-pane active" role="tabpanel">
+                    <label class="popover-row" title="Günün saatine göre güneş açısı, altın saat ve gece 81 il ışıkları">
+                      <span>Günün Saati: <strong id="lblTimeOfDay">13:30 · Gündüz</strong></span>
+                      <input type="range" id="sliderTimeOfDay" min="0" max="23.5" step="0.5" value="13.5" />
+                    </label>
+                    <div class="atmos-chip-row">
+                      <button type="button" class="sim-chip atmos-chip" data-hour="6.5">Şafak</button>
+                      <button type="button" class="sim-chip atmos-chip" data-hour="13.5">Öğle</button>
+                      <button type="button" class="sim-chip atmos-chip" data-hour="18.5">Batım</button>
+                      <button type="button" class="sim-chip atmos-chip" data-hour="22.5">Gece</button>
+                      <button type="button" id="btnDayCyclePlay" class="sim-mini-btn atmos-play-btn" title="24 saatlik gün döngüsünü oynat/duraklat" aria-pressed="false">Oynat</button>
+                    </div>
+
+                    <label class="popover-row" title="Mevsime göre Anadolu kar sınırı (Ocak ~1.300 m → Temmuz ~3.400 m) ve kurak göl kıyısı">
+                      <span>Mevsim &amp; Kar Sınırı: <strong id="lblSeasonMonth">Mayıs · ~2.850 m</strong></span>
+                      <input type="range" id="sliderSeasonMonth" min="1" max="12" step="1" value="5" />
+                    </label>
+
+                    <label class="popover-row" title="Dağların 3D dikey kabartma oranını ayarlar">
+                      <span>3D Kabartma: <strong id="lblExag">1.9x</strong></span>
+                      <input type="range" id="sliderExag" min="1.0" max="4.0" step="0.1" value="1.9" />
+                    </label>
+
+                    <div class="popover-checks-grid">
+                      <label class="popover-check">
+                        <input type="checkbox" id="chkCities3D" checked />
+                        <span>3D Şehirler</span>
+                      </label>
+                      <label class="popover-check">
+                        <input type="checkbox" id="chkFaultLines" />
+                        <span>Fay Hatları</span>
+                      </label>
+                      <label class="popover-check">
+                        <input type="checkbox" id="chkWindAnim" checked />
+                        <span>Rüzgar Akışı</span>
+                      </label>
+                      <label class="popover-check">
+                        <input type="checkbox" id="chkLabels" checked />
+                        <span>İl &amp; Zirveler</span>
+                      </label>
+                      <label class="popover-check popover-check-wide">
+                        <input type="checkbox" id="chkAmbientAudio" />
+                        <span>Ortam sesleri (Yağmur · Deprem · Yangın)</span>
+                      </label>
+                    </div>
+
+                    <button type="button" id="btnResetCam" class="popover-reset-btn">Kamerayı Sıfırla</button>
+                    <div class="popover-Hint">Sol tık: Analiz · Sürükle: Döndür · Sağ tık: Kaydır</div>
+                  </div>
+
+                  <!-- ARAÇ SEKME 2: UYGUN SAHA FİLTRESİ (MCDA) -->
+                  <div id="toolTabMcda" class="popover-pane" role="tabpanel">
+                    <div class="popover-section-head">
+                      <span class="popover-section-title">Uygun Saha Filtresi</span>
+                      <span class="popover-subtle-tag" title="Çok Kriterli Karar Analizi">MCDA</span>
+                    </div>
+                    <label class="popover-check">
+                      <input type="checkbox" id="chkMcdaFilter" />
+                      <span>Kriteri sağlayan sahaları 3D vurgula</span>
+                    </label>
+                    <p id="mcdaEmptyHint" class="popover-helper-text">
+                      Filtreyi açtığınızda seçtiğiniz uygunluk skoru ve eğim sınırını sağlayan bölgeler Türkiye haritasında öne çıkarılır.
+                    </p>
+                    <div id="mcdaControls" class="popover-subgrid hidden">
+                      <label class="popover-inline-field">
+                        <span>Kriter</span>
+                        <select id="selectMcdaLayer" aria-label="Filtre kriteri">
+                          <option value="ai_ges">GES Skoru (≥)</option>
+                          <option value="ai_res">RES Skoru (≥)</option>
+                          <option value="ai_agri">Tarım Skoru (≥)</option>
+                          <option value="ai_risk">Yüksek Afet Riski (≥)</option>
+                        </select>
+                      </label>
+                      <label class="popover-row">
+                        <span>Eşik Skor: <strong id="lblMcdaScore">78</strong></span>
+                        <input type="range" id="sliderMcdaScore" min="45" max="92" step="1" value="78" />
+                      </label>
+                      <label class="popover-row">
+                        <span>Maks. Eğim: <strong id="lblMcdaSlope">12°</strong></span>
+                        <input type="range" id="sliderMcdaSlope" min="4" max="32" step="1" value="12" />
+                      </label>
+                      <div id="mcdaSummary" class="mcda-summary">Türkiye karasının %0'ı eşleşiyor</div>
+                      <div id="mcdaTopList" class="mcda-top-list"></div>
+                    </div>
+                  </div>
+
+                  <!-- ARAÇ SEKME 3: 2035 İKLİM SENARYOSU -->
+                  <div id="toolTabScenario" class="popover-pane" role="tabpanel">
+                    <div class="popover-section-head">
+                      <span class="popover-section-title">2035 İklim Senaryosu</span>
+                      <button type="button" id="btnResetScenario" class="popover-link-reset hidden">Sıfırla</button>
+                    </div>
+                    <div class="sim-preset-row">
+                      <button type="button" class="sim-chip scenario-preset-btn" data-dt="0" data-dp="0">Mevcut</button>
+                      <button type="button" class="sim-chip scenario-preset-btn" data-dt="1.5" data-dp="-10">+1.5°C Ilımlı</button>
+                      <button type="button" class="sim-chip scenario-preset-btn" data-dt="2.5" data-dp="-20">+2.5°C Kurak</button>
+                    </div>
+                    <label class="popover-row" title="Tüm Türkiye için sıcaklık artış senaryosu">
+                      <span>Sıcaklık Artışı: <strong id="lblScenTemp">+0.0°C</strong></span>
+                      <input type="range" id="sliderScenTemp" min="0" max="3.0" step="0.5" value="0" />
+                    </label>
+                    <label class="popover-row" title="Tüm Türkiye için yıllık yağış değişim senaryosu">
+                      <span>Yağış Değişimi: <strong id="lblScenPrecip">%0</strong></span>
+                      <input type="range" id="sliderScenPrecip" min="-25" max="15" step="5" value="0" />
+                    </label>
+                    <p class="popover-helper-text">
+                      Değişiklikler 3D sıcaklık/yağış haritası, kar sınırı ve tüm yapay zeka uygunluk skorlarına anlık yansır.
+                    </p>
+                  </div>
+                </div>
+              </details>
+            </div>
           </div>
         </div>
 
@@ -491,6 +544,7 @@
             <span id="tourHudBadge" class="tour-hud-badge">TUR · 1/4</span>
             <strong id="tourHudTitle">Sahne Başlığı</strong>
             <div class="tour-hud-actions">
+              <button type="button" id="btnTourAudio" class="mini-close" aria-pressed="false" title="Ortam seslerini aç/kapat">Ses: Kapalı</button>
               <button type="button" id="btnTourNext" class="mini-close">Sonraki →</button>
               <button type="button" id="btnTourStop" class="mini-close">Durdur</button>
             </div>
@@ -499,18 +553,21 @@
           <div class="tour-hud-track"><div id="tourHudProgress" class="tour-hud-fill"></div></div>
         </div>
 
-        <!-- Alt Orta Birleşik 9 Katman Seçici ve Kompakt Ölçek -->
+        <!-- Alt Orta İki Gruplu (Coğrafya | AI Skor) Katman Seçici ve Kompakt Ölçek -->
         <div class="map-bottom-dock">
           <div class="floating-layers" id="floatingLayersBar" role="tablist" aria-label="3D harita katmanları">
+            <span class="layer-group-label" aria-hidden="true">Harita</span>
             <button type="button" class="layer-pill active" role="tab" aria-selected="true" data-layer="elev">Fiziki</button>
             <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="slope">Eğim</button>
             <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="temp">Sıcaklık</button>
             <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="precip">Yağış</button>
             <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="wind">Rüzgar</button>
-            <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="ai_ges">GES</button>
-            <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="ai_res">RES</button>
-            <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="ai_agri">Tarım</button>
-            <button type="button" class="layer-pill" role="tab" aria-selected="false" data-layer="ai_risk">Afet</button>
+            <span class="layer-group-sep" aria-hidden="true"></span>
+            <span class="layer-group-label is-ai" aria-hidden="true">AI</span>
+            <button type="button" class="layer-pill is-ai-layer" role="tab" aria-selected="false" data-layer="ai_ges">GES</button>
+            <button type="button" class="layer-pill is-ai-layer" role="tab" aria-selected="false" data-layer="ai_res">RES</button>
+            <button type="button" class="layer-pill is-ai-layer" role="tab" aria-selected="false" data-layer="ai_agri">Tarım</button>
+            <button type="button" class="layer-pill is-ai-layer" role="tab" aria-selected="false" data-layer="ai_risk">Afet</button>
           </div>
 
           <div class="legend-box" id="legendBox">
@@ -544,18 +601,21 @@
           </div>
           <div class="loc-title-row">
             <h2 id="locTitle">Ankara</h2>
-            <span id="dataSourceTag" class="source-pill" title="Kullanılan yükselti ve iklim veri kaynağı">340×160 DEM</span>
+            <span id="dataSourceTag" class="source-pill" title="SRTM 340×160 DEM + ERA5 iklim verisi">SRTM</span>
           </div>
           <p id="locAddressLine" class="loc-address-line">Açık adres çözümleniyor...</p>
           <div class="loc-action-row">
             <button type="button" id="btnInspectParcel" class="parcel-link-btn">
-              Uydu &amp; Parsel →
+              Uydu &amp; Parsel İncele →
             </button>
-            <div class="loc-utility-btns">
-              <button type="button" id="btnShareLink" class="loc-util-btn" title="Bu konumun paylaşım bağlantısını kopyala">Paylaş</button>
-              <button type="button" id="btnPrintReport" class="loc-util-btn" title="Bilimsel arazi raporunu PDF olarak yazdır">PDF</button>
-              <button type="button" id="btnExportGeoJson" class="loc-util-btn" title="Aktif parsel poligonunu GeoJSON olarak indir">GeoJSON</button>
-            </div>
+            <details class="loc-more-menu" id="locExportMenu">
+              <summary class="loc-util-btn" aria-label="Paylaş ve dışa aktar">Paylaş · Rapor ▾</summary>
+              <div class="loc-more-panel">
+                <button type="button" id="btnShareLink" class="loc-menu-item">Konum Bağlantısını Kopyala</button>
+                <button type="button" id="btnPrintReport" class="loc-menu-item">PDF Rapor Yazdır</button>
+                <button type="button" id="btnExportGeoJson" class="loc-menu-item">Parsel GeoJSON İndir</button>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -568,7 +628,7 @@
         <!-- Aktif Jeolojik Zaman Projeksiyonu Şeridi (-65 My .. +25 My) -->
         <div id="geoTimeStrip" class="scenario-strip geo-time-strip hidden" role="status">
           <span id="geoTimeStripText">Jeolojik Projeksiyon: +22.0 My</span>
-          <button type="button" id="btnResetGeoStrip" class="scenario-strip-reset" title="Günümüze (0 My) dön">0 My</button>
+          <button type="button" id="btnResetGeoStrip" class="scenario-strip-reset" title="Günümüze (0 My) dön">Günümüz (0 My)</button>
         </div>
 
         <!-- İki Nokta Kıyaslama + 3D Yükselti/Yağış Kesiti (Yalnızca 2. nokta seçildiğinde görünür) -->
@@ -635,6 +695,7 @@
                 <div class="score-info">
                   <span class="score-name">Güneş Enerjisi (GES)</span>
                   <div class="score-right">
+                    <span class="score-band" id="bandGes">Yüksek</span>
                     <span class="score-delta hidden" id="deltaGes"></span>
                     <strong class="score-num" id="scoreGes">76<span>/100</span></strong>
                   </div>
@@ -647,6 +708,7 @@
                 <div class="score-info">
                   <span class="score-name">Rüzgar Enerjisi (RES)</span>
                   <div class="score-right">
+                    <span class="score-band" id="bandRes">Düşük</span>
                     <span class="score-delta hidden" id="deltaRes"></span>
                     <strong class="score-num" id="scoreRes">38<span>/100</span></strong>
                   </div>
@@ -659,6 +721,7 @@
                 <div class="score-info">
                   <span class="score-name">Tarımsal Üretim</span>
                   <div class="score-right">
+                    <span class="score-band" id="bandAgri">Yüksek</span>
                     <span class="score-delta hidden" id="deltaAgri"></span>
                     <strong class="score-num" id="scoreAgri">72<span>/100</span></strong>
                   </div>
@@ -671,6 +734,7 @@
                 <div class="score-info">
                   <span class="score-name">Heyelan ve Erozyon Riski</span>
                   <div class="score-right">
+                    <span class="score-band" id="bandRisk">Düşük</span>
                     <span class="score-delta hidden" id="deltaRisk"></span>
                     <strong class="score-num" id="scoreRisk">21<span>/100</span></strong>
                   </div>
@@ -682,7 +746,7 @@
 
             <!-- İkincil Detay: Açılır XAI Kutusu -->
             <details class="clean-disclosure" id="detailsXai">
-              <summary>Skorları etkileyen faktörler (XAI)</summary>
+              <summary>Skor gerekçeleri (Açıklanabilir AI)</summary>
               <div class="disclosure-body">
                 <div class="xai-header">
                   <span>İncelenen Model</span>
@@ -776,6 +840,9 @@
                   <span id="aiEngineBadge" class="mini-tag">Gemini AI</span>
                 </div>
               </div>
+              <p class="ai-transparency-note">
+                Seçili konumun SRTM, iklim ve GBDT verileriyle üretilir; ön karar destek amaçlıdır, resmi saha etüdü yerine geçmez.
+              </p>
               <div id="aiChatThread" class="ai-chat-thread" aria-live="polite">
                 <div id="aiReportBody" class="ai-msg ai-msg-assistant">
                   Harita üzerinden bir noktaya tıkladığınızda yapay zeka değerlendirmesi burada oluşturulur.

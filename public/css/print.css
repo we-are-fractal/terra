@@ -1,0 +1,107 @@
+/* =========================================================================
+   TÜR·3D İKLİM — Yazdırılabilir Bilimsel Arazi Raporu (PDF / Print)
+   ========================================================================= */
+@media print {
+  html:has(body.is-printing),
+  body.is-printing {
+    overflow: visible !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body.is-printing .topbar,
+  body.is-printing .map-stage,
+  body.is-printing .dock-tabs,
+  body.is-printing .loc-action-row,
+  body.is-printing .ai-ask-box,
+  body.is-printing .ai-transparency-note,
+  body.is-printing .chat-clear-btn,
+  body.is-printing .scenario-strip-reset,
+  body.is-printing .compare-inline-btn,
+  body.is-printing .modal-backdrop,
+  body.is-printing .skip-link,
+  body.is-printing .toast-region {
+    display: none !important;
+  }
+
+  body.is-printing .app-shell,
+  body.is-printing .workspace,
+  body.is-printing .analysis-dock {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  body.is-printing .print-only-header {
+    display: flex !important;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 2px solid #0f172a;
+    color: #0f172a;
+  }
+
+  body.is-printing .print-only-header span {
+    font-size: 12px;
+    color: #475569;
+  }
+
+  body.is-printing .tab-pane {
+    display: flex !important;
+    margin-top: 16px;
+    page-break-inside: avoid;
+  }
+
+  body.is-printing .metric-card,
+  body.is-printing .chart-card,
+  body.is-printing .p-strip-item,
+  body.is-printing .compare-panel {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #0f172a !important;
+  }
+
+  body.is-printing h2,
+  body.is-printing h3,
+  body.is-printing h4,
+  body.is-printing strong,
+  body.is-printing .metric-value,
+  body.is-printing .score-name,
+  body.is-printing .score-num,
+  body.is-printing .ai-msg-assistant {
+    color: #0f172a !important;
+  }
+
+  body.is-printing .metric-label,
+  body.is-printing .metric-sub,
+  body.is-printing .score-meta,
+  body.is-printing .loc-address-line,
+  body.is-printing .dev-summary-text,
+  body.is-printing .p-stat-lbl,
+  body.is-printing .p-stat-sub {
+    color: #334155 !important;
+  }
+
+  body.is-printing .loc-kicker {
+    color: #047857 !important;
+  }
+
+  body.is-printing .score-bar {
+    background: #e2e8f0 !important;
+  }
+
+  body.is-printing .crop-tag,
+  body.is-printing .source-pill,
+  body.is-printing .mini-tag,
+  body.is-printing .score-band {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+}

@@ -480,7 +480,13 @@
   }
 
   // Paylaş, PDF Rapor ve GeoJSON Dışa Aktarım
+  const closeLocExportMenu = () => {
+    const m = document.getElementById("locExportMenu");
+    if (m) m.open = false;
+  };
+
   document.getElementById("btnShareLink").addEventListener("click", async () => {
+    closeLocExportMenu();
     syncUrlState();
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -490,8 +496,13 @@
     }
   });
 
+  window.addEventListener("beforeprint", () => document.body.classList.add("is-printing"));
+  window.addEventListener("afterprint", () => document.body.classList.remove("is-printing"));
+
   document.getElementById("btnPrintReport").addEventListener("click", async () => {
+    closeLocExportMenu();
     if (!state.primaryAnalysis) return;
+    document.body.classList.add("is-printing");
     const metaEl = document.getElementById("printReportMeta");
     const nowStr = new Date().toLocaleString("tr-TR");
     const { lat, lon } = state.primaryAnalysis.coordinates;
@@ -509,6 +520,7 @@
   });
 
   document.getElementById("btnExportGeoJson").addEventListener("click", () => {
+    closeLocExportMenu();
     if (!state.primaryAnalysis) return;
     const ring = getActiveParcelRing();
     const gj = window.SearchAndParcel.buildParcelGeoJSON(ring, state.primaryAnalysis, state.devData);
@@ -1587,11 +1599,33 @@
       el.className = `score-delta ${good ? "delta-pos" : "delta-neg"}`;
     };
 
+    const updateScoreBand = (id, val, isRisk) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (isSubmerged) {
+        el.textContent = "Su Altı";
+        el.className = "score-band band-neutral";
+        return;
+      }
+      if (isRisk) {
+        const lbl = val >= 68 ? "Yüksek" : val >= 38 ? "Orta" : "Düşük";
+        const cls = val >= 68 ? "band-low" : val >= 38 ? "band-mid" : "band-high";
+        el.textContent = lbl;
+        el.className = `score-band ${cls}`;
+      } else {
+        const lbl = val >= 70 ? "Yüksek" : val >= 45 ? "Orta" : "Düşük";
+        const cls = val >= 70 ? "band-high" : val >= 45 ? "band-mid" : "band-low";
+        el.textContent = lbl;
+        el.className = `score-band ${cls}`;
+      }
+    };
+
     document.getElementById("scoreGes").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.ges}<span>/100</span>`;
     document.getElementById("barGes").style.transform = `scaleX(${isSubmerged ? 0 : Math.max(0, Math.min(1, sc.ges / 100))})`;
     document.getElementById("metaGes").textContent = isSubmerged
       ? "Tetis Denizi altında (karasal GES uygulanamaz)"
       : `Panel açısı ${eng.optimal_pv_tilt_deg}° Güney · ~${eng.est_pv_kwh_kwp.toLocaleString("tr-TR")} kWh/kWp`;
+    updateScoreBand("bandGes", sc.ges, false);
     updateDeltaBadge("deltaGes", deltas?.ges || 0, false);
 
     document.getElementById("scoreRes").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.res}<span>/100</span>`;
@@ -1599,6 +1633,7 @@
     document.getElementById("metaRes").textContent = isSubmerged
       ? "Açık deniz / sığ Tetis şelfi (su altı)"
       : `80m kule güç yoğunluğu ~${eng.wind_power_80m_wm2} W/m²`;
+    updateScoreBand("bandRes", sc.res, false);
     updateDeltaBadge("deltaRes", deltas?.res || 0, false);
 
     document.getElementById("scoreAgri").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.agri}<span>/100</span>`;
@@ -1606,6 +1641,7 @@
     document.getElementById("cropTags").innerHTML = eng.recommended_crops
       .map((cr) => `<span class="crop-tag">${escapeHtml(cr)}</span>`)
       .join("");
+    updateScoreBand("bandAgri", sc.agri, false);
     updateDeltaBadge("deltaAgri", deltas?.agri || 0, false);
 
     document.getElementById("scoreRisk").innerHTML = isSubmerged ? `—<span>/100</span>` : `${sc.risk}<span>/100</span>`;
@@ -1618,6 +1654,7 @@
           ? "Orta Risk"
           : "Düşük Risk";
     document.getElementById("metaRisk").textContent = riskLvl;
+    updateScoreBand("bandRisk", sc.risk, true);
     updateDeltaBadge("deltaRisk", deltas?.risk || 0, true);
   }
 
@@ -1656,13 +1693,17 @@
     if (srcEl) {
       if (isGeoActive) {
         const signT = geoProj.geo.geoTimeMy > 0 ? "+" : "";
-        srcEl.textContent = `${signT}${geoProj.geo.geoTimeMy} My Sim`;
+        srcEl.textContent = `${signT}${geoProj.geo.geoTimeMy} My`;
+        srcEl.title = `Jeolojik zaman projeksiyonu (${signT}${geoProj.geo.geoTimeMy} My)`;
         srcEl.classList.remove("is-live");
         srcEl.classList.toggle("is-geo", geoProj.geo.geoTimeMy > 0);
         srcEl.classList.toggle("is-geo-past", geoProj.geo.geoTimeMy < 0);
       } else {
         const isLive = data.data_source === "online_live";
-        srcEl.textContent = isLive ? "Canlı 90m SRTM" : "340×160 DEM";
+        srcEl.textContent = isLive ? "Canlı Uydu" : "SRTM";
+        srcEl.title = isLive
+          ? "Canlı 90m SRTM yükselti ve bölgesel iklim verisi"
+          : "SRTM 340×160 sayısal yükselti modeli ve ERA5 iklim verisi";
         srcEl.classList.toggle("is-live", isLive);
         srcEl.classList.remove("is-geo", "is-geo-past");
       }
@@ -2018,7 +2059,64 @@
     if (tourPop?.open && !e.target.closest("#tourControls")) {
       tourPop.open = false;
     }
+    const expMenu = document.getElementById("locExportMenu");
+    if (expMenu?.open && !e.target.closest("#locExportMenu")) {
+      expMenu.open = false;
+    }
   });
+
+  // Araçlar Popover 3 Sekmeli Gezinme (Görünüm · Filtre · 2035)
+  document.querySelectorAll(".popover-tab[data-tooltab]").forEach((tabBtn) => {
+    tabBtn.addEventListener("click", () => {
+      const targetId = tabBtn.dataset.tooltab;
+      document.querySelectorAll(".popover-tab[data-tooltab]").forEach((b) => {
+        const act = b === tabBtn;
+        b.classList.toggle("active", act);
+        b.setAttribute("aria-selected", String(act));
+      });
+      document.querySelectorAll(".popover-pane").forEach((p) => {
+        p.classList.toggle("active", p.id === targetId);
+      });
+    });
+  });
+
+  // Harita üzerindeki açılır panellerin çakışmasını önle (aynı anda tek panel açık)
+  const webglControlsEl = document.getElementById("webglControls");
+  const tourControlsEl = document.getElementById("tourControls");
+  webglControlsEl?.addEventListener("toggle", () => {
+    if (webglControlsEl.open) {
+      if (tourControlsEl) tourControlsEl.open = false;
+      if (typeof setSimStudioOpen === "function") setSimStudioOpen(false);
+    }
+  });
+  tourControlsEl?.addEventListener("toggle", () => {
+    if (tourControlsEl.open) {
+      if (webglControlsEl) webglControlsEl.open = false;
+      if (typeof setSimStudioOpen === "function") setSimStudioOpen(false);
+    }
+  });
+
+  // Aktif simülasyon ve filtre durum göstergeleri (Recognition rather than recall)
+  function syncToolbarDots() {
+    const simDot = document.getElementById("simActiveDot");
+    const toolsDot = document.getElementById("toolsActiveDot");
+    const mcdaDot = document.getElementById("mcdaTabDot");
+    const scenDot = document.getElementById("scenTabDot");
+
+    const simActive = Boolean(
+      state.terrain3D?.rain?.active ||
+      state.terrain3D?.quake?.hasEvent ||
+      state.terrain3D?.fire?.active ||
+      Math.abs(state.terrain3D?.geoTimeMy || 0) >= 0.4
+    );
+    const mcdaActive = Boolean(state.mcda?.active);
+    const scenActive = Boolean(state.scenario.deltaTempC !== 0 || state.scenario.deltaPrecipPct !== 0);
+
+    simDot?.classList.toggle("hidden", !simActive);
+    mcdaDot?.classList.toggle("hidden", !mcdaActive);
+    scenDot?.classList.toggle("hidden", !scenActive);
+    toolsDot?.classList.toggle("hidden", !(mcdaActive || scenActive));
+  }
 
   document.querySelectorAll(".dock-tab").forEach((btn) => {
     btn.addEventListener("click", () => activateTab(btn.dataset.tab));
@@ -2063,7 +2161,7 @@
     if (sliderTimeOfDay) sliderTimeOfDay.value = String(Math.round(h * 2) / 2);
     if (lblTimeOfDay) lblTimeOfDay.textContent = formatTimeOfDayLabel(h);
     if (btnDayCyclePlay) {
-      btnDayCyclePlay.textContent = playing ? "❚❚" : "▶";
+      btnDayCyclePlay.textContent = playing ? "Duraklat" : "Oynat";
       btnDayCyclePlay.setAttribute("aria-pressed", String(playing));
     }
     document.querySelectorAll(".atmos-chip[data-hour]").forEach((ch) => {
@@ -2107,13 +2205,40 @@
   updateAtmosphereUI();
 
   const btnAudioToggle = document.getElementById("btnAudioToggle");
-  btnAudioToggle?.addEventListener("click", () => {
+  const lblAudioToggle = document.getElementById("lblAudioToggle");
+  const chkAmbientAudio = document.getElementById("chkAmbientAudio");
+  const btnTourAudio = document.getElementById("btnTourAudio");
+
+  function setAudioState(enable, notify = true) {
     if (!window.SoundFX) return;
-    const next = window.SoundFX.setEnabled(!window.SoundFX.isEnabled());
-    btnAudioToggle.textContent = next ? "🔊" : "🔇";
-    btnAudioToggle.classList.toggle("is-active", next);
-    btnAudioToggle.setAttribute("aria-pressed", String(next));
-    showToast(next ? "Ortam sesleri açıldı (Yağmur · Deprem · Yangın)." : "Ortam sesleri kapatıldı.");
+    const next = window.SoundFX.setEnabled(Boolean(enable));
+    if (btnAudioToggle) {
+      btnAudioToggle.classList.toggle("is-active", next);
+      btnAudioToggle.setAttribute("aria-pressed", String(next));
+    }
+    if (lblAudioToggle) {
+      lblAudioToggle.textContent = next ? "Ses Açık" : "Ses";
+    }
+    if (chkAmbientAudio) {
+      chkAmbientAudio.checked = next;
+    }
+    if (btnTourAudio) {
+      btnTourAudio.textContent = next ? "Ses: Açık" : "Ses: Kapalı";
+      btnTourAudio.setAttribute("aria-pressed", String(next));
+    }
+    if (notify) {
+      showToast(next ? "Ortam sesleri açıldı (Yağmur · Deprem · Yangın)." : "Ortam sesleri kapatıldı.");
+    }
+  }
+
+  btnAudioToggle?.addEventListener("click", () => {
+    setAudioState(!window.SoundFX?.isEnabled(), true);
+  });
+  chkAmbientAudio?.addEventListener("change", (e) => {
+    setAudioState(e.target.checked, true);
+  });
+  btnTourAudio?.addEventListener("click", () => {
+    setAudioState(!window.SoundFX?.isEnabled(), true);
   });
 
   chkWindAnim.addEventListener("change", (e) => {
@@ -2157,6 +2282,10 @@
 
   function setSimStudioOpen(open) {
     if (!simStudioPanel || !btnSimStudio) return;
+    if (open) {
+      if (webglControlsEl) webglControlsEl.open = false;
+      if (tourControlsEl) tourControlsEl.open = false;
+    }
     simStudioPanel.classList.toggle("hidden", !open);
     btnSimStudio.classList.toggle("is-active", open);
     btnSimStudio.setAttribute("aria-expanded", String(open));
@@ -2208,6 +2337,7 @@
     btnToggleRain.textContent = active ? "Yağmuru Durdur" : "Yağmuru Başlat";
     btnToggleRain.classList.toggle("is-running", active);
     btnToggleRain.setAttribute("aria-pressed", String(active));
+    syncToolbarDots();
 
     const satPct = Math.round((state.terrain3D.rain.accum || 0) * 100);
     if (active) {
@@ -2570,8 +2700,10 @@
       quakeTsunamiBox?.classList.add("hidden");
       btnQuakePlayPause?.classList.add("hidden");
       btnQuakeClear?.classList.add("hidden");
+      syncToolbarDots();
       return;
     }
+    syncToolbarDots();
     if (btnQuakePlayPause) {
       btnQuakePlayPause.classList.remove("hidden");
       btnQuakePlayPause.textContent = qState.playing ? "❚❚" : "▶";
@@ -2918,6 +3050,7 @@
     btnToggleFire.classList.toggle("is-running", f.active);
     btnToggleFire.setAttribute("aria-pressed", String(f.active));
     btnClearFire?.classList.toggle("hidden", !hasTrace);
+    syncToolbarDots();
 
     if (!hasTrace) {
       fireTelemetryGrid?.classList.add("hidden");
@@ -3055,7 +3188,7 @@
     lblGeoEra.textContent = `${info.era} · ${info.title}`;
     lblGeoDesc.textContent = info.desc;
 
-    btnGeoPlay.textContent = playing ? "❚❚ Duraklat" : "▶ Zamanı Hızlandır";
+    btnGeoPlay.textContent = playing ? "Duraklat" : "Zamanı Oynat";
     btnGeoPlay.classList.toggle("is-running", playing);
     btnGeoPlay.setAttribute("aria-pressed", String(playing));
 
@@ -3065,6 +3198,7 @@
       geoBannerYear.textContent = txt;
       geoBannerTitle.textContent = info.title;
     }
+    syncToolbarDots();
 
     // Seçili noktanın gelecek/geçmiş topoğrafya, iklim ve yapay zeka istatistiklerini canlı güncelle
     if (state.primaryAnalysis && state.mode === "webgl") {
@@ -3132,6 +3266,8 @@
     document.getElementById("lblMcdaScore").textContent = String(state.mcda.threshold);
     document.getElementById("lblMcdaSlope").textContent = `${state.mcda.maxSlope}°`;
     mcdaControls.classList.toggle("hidden", !state.mcda.active);
+    document.getElementById("mcdaEmptyHint")?.classList.toggle("hidden", state.mcda.active);
+    syncToolbarDots();
 
     if (!state.mcda.active) {
       state.terrain3D.setSuitabilityFilter(null);
@@ -3201,6 +3337,11 @@
     document.getElementById("lblScenPrecip").textContent = `${dp > 0 ? "+" : ""}%${dp}`;
     const isActive = dt !== 0 || dp !== 0;
     btnResetScenario.classList.toggle("hidden", !isActive);
+    document.querySelectorAll(".scenario-preset-btn").forEach((b) => {
+      const match = Math.abs(parseFloat(b.dataset.dt) - dt) < 0.05 && parseInt(b.dataset.dp, 10) === dp;
+      b.classList.toggle("is-active", match);
+    });
+    syncToolbarDots();
 
     state.aiGrids = isActive
       ? window.MLPredictor.buildAiGrids(state.grid, state.mlBundle, state.scenario)
@@ -3229,6 +3370,13 @@
   sliderScenPrecip.addEventListener("input", applyClimateScenario);
   btnResetScenario.addEventListener("click", resetClimateScenario);
   document.getElementById("btnClearScenarioStrip").addEventListener("click", resetClimateScenario);
+  document.querySelectorAll(".scenario-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sliderScenTemp.value = btn.dataset.dt;
+      sliderScenPrecip.value = btn.dataset.dp;
+      applyClimateScenario();
+    });
+  });
 
   document.getElementById("selectXaiModel").addEventListener("change", renderXaiFactors);
 
@@ -3434,7 +3582,7 @@
     if (tourHudBadge) tourHudBadge.textContent = `${activeTour.name.toUpperCase()} · ${idx + 1}/${total}`;
     if (tourHudTitle) tourHudTitle.textContent = step.title;
     if (tourHudCaption) tourHudCaption.textContent = step.caption;
-    if (tourHudProgress) tourHudProgress.style.width = `${Math.round(((idx + 1) / total) * 100)}%`;
+    if (tourHudProgress) tourHudProgress.style.transform = `scaleX(${Math.max(0.05, Math.min(1, (idx + 1) / total))})`;
     if (btnTourNext) btnTourNext.textContent = idx === total - 1 ? "Bitir ✓" : "Sonraki →";
     tourHudBar?.classList.remove("hidden");
 
@@ -3672,6 +3820,11 @@
     }
     if (tourControls?.open) {
       tourControls.open = false;
+      return;
+    }
+    const expMenu = document.getElementById("locExportMenu");
+    if (expMenu?.open) {
+      expMenu.open = false;
       return;
     }
     if (simStudioPanel && !simStudioPanel.classList.contains("hidden")) {

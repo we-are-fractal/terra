@@ -166,31 +166,71 @@ async function fetchFromUSGS(startIso, minMag, limit) {
     .filter(Boolean);
 }
 
-export async function GET(req) {
-  const url = new URL(req.url);
-  const hours = Math.max(12, Math.min(168, parseInt(url.searchParams.get("hours") || "72", 10) || 72));
-  const minMag = Math.max(1.5, Math.min(6.0, parseFloat(url.searchParams.get("minmag") || "2.2") || 2.2));
-  const limit = Math.max(5, Math.min(40, parseInt(url.searchParams.get("limit") || "24", 10) || 24));
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQ = 45;
+const MAX_TRACKED_IPS = 2_000;
+const WARM_CACHE_TTL_MS = 90_000;
+const rateBuckets = new Map();
+const responseCache = new Map();
+const inflightFetches = new Map();
 
+function checkQuakeRateLimit(req) {
+  const raw = req.headers.get("x-vercel-forwarded-for") || req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
+  const ip = raw.split(",")[0].trim().slice(0, 64) || "unknown";
+  const now = Date.now();
+  let bucket = rateBuckets.get(ip);
+  if (!bucket || now - bucket.start > RATE_WINDOW_MS) {
+    if (!bucket && rateBuckets.size >= MAX_TRACKED_IPS) {
+      for (const [k, v] of rateBuckets) {
+        if (now - v.start > RATE_WINDOW_MS) rateBuckets.delete(k);
+        if (rateBuckets.size < MAX_TRACKED_IPS * 0.85) break;
+      }
+      if (rateBuckets.size >= MAX_TRACKED_IPS) {
+        const oldestKey = rateBuckets.keys().next().value;
+        if (oldestKey) rateBuckets.delete(oldestKey);
+      }
+    }
+    bucket = { start: now, count: 1 };
+    rateBuckets.set(ip, bucket);
+    return { allowed: true, retrySec: 0, remaining: RATE_MAX_REQ - 1 };
+  }
+  bucket.count += 1;
+  if (bucket.count > RATE_MAX_REQ) {
+    const retrySec = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - bucket.start)) / 1000));
+    return { allowed: false, retrySec, remaining: 0 };
+  }
+  return { allowed: true, retrySec: 0, remaining: Math.max(0, RATE_MAX_REQ - bucket.count) };
+}
+
+function quantizeParams(url) {
+  const rawH = parseInt(url.searchParams.get("hours") || "72", 10) || 72;
+  const hours = rawH <= 24 ? 24 : rawH <= 72 ? 72 : 168;
+
+  const rawMag = parseFloat(url.searchParams.get("minmag") || "2.2");
+  const minMag = Number.isFinite(rawMag)
+    ? (Math.abs(rawMag - 2.2) < 0.08 ? 2.2 : Math.round(Math.max(1.5, Math.min(6.0, rawMag)) * 2) / 2)
+    : 2.2;
+
+  const rawLim = parseInt(url.searchParams.get("limit") || "20", 10) || 20;
+  const limit = rawLim <= 12 ? 12 : rawLim <= 24 ? 20 : 40;
+
+  return { hours, minMag, limit, key: `${hours}|${minMag}|${limit}` };
+}
+
+async function resolveQuakePayload(hours, minMag, limit) {
   const startIso = new Date(Date.now() - hours * 3600 * 1000).toISOString();
-  const headers = {
-    "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300"
-  };
 
   try {
     const events = await fetchFromEMSC(startIso, minMag, limit);
     if (events.length > 0) {
-      return Response.json(
-        {
-          live: true,
-          provider: "EMSC / AFAD-KOERI",
-          fetchedAt: new Date().toISOString(),
-          windowHours: hours,
-          count: events.length,
-          events
-        },
-        { headers }
-      );
+      return {
+        live: true,
+        provider: "EMSC / AFAD-KOERI",
+        fetchedAt: new Date().toISOString(),
+        windowHours: hours,
+        count: events.length,
+        events
+      };
     }
   } catch (err) {
     console.warn("EMSC canlı deprem çekimi başarısız, USGS deneniyor:", err?.message || err);
@@ -199,31 +239,80 @@ export async function GET(req) {
   try {
     const events = await fetchFromUSGS(startIso, minMag, limit);
     if (events.length > 0) {
-      return Response.json(
-        {
-          live: true,
-          provider: "USGS FDSN",
-          fetchedAt: new Date().toISOString(),
-          windowHours: hours,
-          count: events.length,
-          events
-        },
-        { headers }
-      );
+      return {
+        live: true,
+        provider: "USGS FDSN",
+        fetchedAt: new Date().toISOString(),
+        windowHours: hours,
+        count: events.length,
+        events
+      };
     }
   } catch (err) {
     console.warn("USGS canlı deprem çekimi başarısız, referans katalog dönülüyor:", err?.message || err);
   }
 
-  return Response.json(
-    {
-      live: false,
-      provider: "Referans Katalog (Çevrimdışı Yedek)",
-      fetchedAt: new Date().toISOString(),
-      windowHours: hours,
-      count: FALLBACK_QUAKES.length,
-      events: FALLBACK_QUAKES
-    },
-    { headers: { "Cache-Control": "public, s-maxage=60" } }
-  );
+  return {
+    live: false,
+    provider: "Referans Katalog (Çevrimdışı Yedek)",
+    fetchedAt: new Date().toISOString(),
+    windowHours: hours,
+    count: FALLBACK_QUAKES.length,
+    events: FALLBACK_QUAKES
+  };
+}
+
+export async function GET(req) {
+  const rl = checkQuakeRateLimit(req);
+  if (!rl.allowed) {
+    return Response.json(
+      { error: "Çok fazla canlı deprem isteği gönderildi. Lütfen kısa süre sonra tekrar deneyin." },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rl.retrySec),
+          "X-RateLimit-Limit": String(RATE_MAX_REQ),
+          "X-RateLimit-Remaining": "0",
+          "Cache-Control": "no-store"
+        }
+      }
+    );
+  }
+
+  const url = new URL(req.url);
+  const { hours, minMag, limit, key } = quantizeParams(url);
+  const now = Date.now();
+  const cached = responseCache.get(key);
+
+  let payload;
+  if (cached && now - cached.ts < WARM_CACHE_TTL_MS) {
+    payload = cached.payload;
+  } else {
+    let p = inflightFetches.get(key);
+    if (!p) {
+      p = resolveQuakePayload(hours, minMag, limit).finally(() => inflightFetches.delete(key));
+      inflightFetches.set(key, p);
+    }
+    payload = await p;
+    responseCache.set(key, { ts: Date.now(), payload });
+    if (responseCache.size > 32) {
+      const oldestKey = responseCache.keys().next().value;
+      if (oldestKey) responseCache.delete(oldestKey);
+    }
+  }
+
+  const cacheVal = payload.live
+    ? "public, max-age=30, s-maxage=120, stale-while-revalidate=300"
+    : "public, max-age=15, s-maxage=60";
+
+  return Response.json(payload, {
+    headers: {
+      "Cache-Control": cacheVal,
+      "CDN-Cache-Control": payload.live
+        ? "public, s-maxage=120, stale-while-revalidate=300"
+        : "public, s-maxage=60",
+      "X-RateLimit-Limit": String(RATE_MAX_REQ),
+      "X-RateLimit-Remaining": String(rl.remaining)
+    }
+  });
 }
