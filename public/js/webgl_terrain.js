@@ -447,11 +447,11 @@
         float stormDim = 1.0 - localRain * 0.22 + uLightning * rainMask * 0.45;
         vec3 finalSea = ((seaBase + shoreGlow) * vignette * stormDim) + vec3(spec);
 
-        // Denizde yalnızca ince S-dalgası geçiş izi (kaba kırmızı daire yok!)
+        // Denizde yalnızca hissedilen bölge içi ince S-dalgası geçiş izi
         if (uQuake.w > 0.5 && uQuakeOpts.z > 0.5) {
           float dtSea = uQuake.x - vSeismic.y;
-          float seaPulse = exp(-pow(dtSea / 2.2, 2.0)) * exp(-vSeismic.y * 0.018);
-          finalSea += vec3(0.18, 0.38, 0.52) * seaPulse * 0.22;
+          float seaPulse = exp(-pow(dtSea / 2.0, 2.0)) * exp(-vSeismic.y * 0.032);
+          finalSea += vec3(0.18, 0.38, 0.52) * seaPulse * 0.20;
         }
 
         gl_FragColor = vec4(finalSea, 1.0);
@@ -497,9 +497,9 @@
         float dtS = uQuake.x - vSeismic.y;
         float arrived = smoothstep(-1.8, 2.2, dtS);
 
-        if (uQuakeOpts.x > 0.5 && mmi > 3.45 && arrived > 0.01) {
+        if (uQuakeOpts.x > 0.5 && mmi > 3.85 && arrived > 0.01) {
           vec3 smCol = shakeMapColor(mmi);
-          float smAlpha = smoothstep(3.45, 5.2, mmi) * (0.34 + 0.44 * smoothstep(5.0, 9.2, mmi)) * arrived;
+          float smAlpha = smoothstep(3.85, 5.2, mmi) * (0.34 + 0.44 * smoothstep(5.0, 9.2, mmi)) * arrived;
           baseCol = mix(baseCol, smCol, clamp(smAlpha, 0.0, 0.78));
 
           // Alüvyon havzalarda sıvılaşma riski tarama deseni (vSeismic.w > 0.30)
@@ -510,9 +510,9 @@
           }
         }
 
-        // Aktif S-dalgası varış cephesi ince sismik parlama bandı (sonlu fay geometrisini birebir takip eder!)
-        if (uQuakeOpts.z > 0.5 && mmi > 3.6) {
-          float frontBand = exp(-pow(dtS / 1.9, 2.0)) * smoothstep(3.6, 7.6, mmi);
+        // Aktif S-dalgası varış cephesi ince sismik parlama bandı (yalnızca hissedilen MMI IV+ bölgede!)
+        if (uQuakeOpts.z > 0.5 && mmi > 3.9) {
+          float frontBand = exp(-pow(dtS / 1.8, 2.0)) * smoothstep(3.9, 7.6, mmi);
           waveFrontGlow = frontBand * 0.30;
         }
       }
@@ -2464,14 +2464,20 @@
         ctx.restore();
 
         // 6c) Gerçek Hızlı P-Dalgası (6.1 km/s, kesikli çelik mavi) & Sonlu-Fay Eliptik S-Dalgası Zarfı (3.5 km/s)
-        const waveFade = Math.max(0, 1 - Math.max(0, tSec - 115) / 55);
-        if (waveFade > 0.03 && tSec > 0.15) {
-          // P-dalgası cephesi (hiposantrdan 6.1 km/s hızla yayılır)
+        // Dalga cepheleri depremin gerçek GMPE hissedilme yarıçapında (feltRadiusKm) fiziksel olarak söner — tüm Türkiye'yi taramaz!
+        const feltKm = Math.max(45, this.quake.impact.feltRadiusKm || 240);
+        if (tSec > 0.15) {
+          // P-dalgası cephesi (hiposantrdan 6.1 km/s hızla yayılır, hissedilme bölgesi dışında söner)
           const pDistKm = Math.sqrt(Math.max(0, (tSec * VP) ** 2 - depthKm * depthKm));
+          const pMaxKm = feltKm * 1.18;
+          const pFadeStart = feltKm * 0.72;
+          const pFade = pDistKm < pMaxKm
+            ? Math.max(0, Math.min(1, 1 - Math.max(0, pDistKm - pFadeStart) / Math.max(25, pMaxKm - pFadeStart)))
+            : 0;
           const pRadW = pDistKm / kmPerWorld;
-          if (pRadW > 0.03 && pRadW < 10.2) {
+          if (pFade > 0.03 && pRadW > 0.03) {
             ctx.save();
-            ctx.strokeStyle = `rgba(96, 165, 250, ${(0.72 * waveFade).toFixed(3)})`;
+            ctx.strokeStyle = `rgba(96, 165, 250, ${(0.72 * pFade).toFixed(3)})`;
             ctx.lineWidth = 1.65;
             ctx.setLineDash([6, 5]);
             ctx.beginPath();
@@ -2492,28 +2498,30 @@
               else ctx.lineTo(p.x, p.y);
             }
             ctx.stroke();
-            if (labelPt && labelPt.x > 40 && labelPt.x < cw - 40 && labelPt.y > 40 && labelPt.y < ch - 40) {
+            if (pFade > 0.18 && labelPt && labelPt.x > 40 && labelPt.x < cw - 40 && labelPt.y > 40 && labelPt.y < ch - 40) {
               ctx.setLineDash([]);
               ctx.font = "700 11px 'IBM Plex Mono', monospace";
               ctx.textAlign = "center";
               ctx.lineWidth = 3;
-              ctx.strokeStyle = "rgba(5, 12, 24, 0.92)";
+              ctx.strokeStyle = `rgba(5, 12, 24, ${(0.92 * pFade).toFixed(3)})`;
               const pLbl = `P · ${Math.round(pDistKm)} km`;
               ctx.strokeText(pLbl, labelPt.x, labelPt.y - 6);
-              ctx.fillStyle = "#93c5fd";
+              ctx.fillStyle = `rgba(147, 197, 253, ${pFade.toFixed(3)})`;
               ctx.fillText(pLbl, labelPt.x, labelPt.y - 6);
             }
             ctx.restore();
           }
 
-          // S-dalgası gerçek sonlu-fay dış zarfı (tüm ateşlenmiş segmentlerin 3.5 km/s birleşim zarfı -> eliptik/stadyum cephe!)
+          // S-dalgası gerçek sonlu-fay dış zarfı (tüm ateşlenmiş segmentlerin 3.5 km/s birleşim zarfı -> hissedilme sınırında söner)
           if (ignitedNodes.length > 0) {
             let cx = 0, cz = 0;
+            let maxNodeSKm = 0;
             const ignW = [];
             for (let k = 0; k < ignitedNodes.length; k++) {
               const nd = ignitedNodes[k];
               const dtN = tSec - nd.igniteSec;
               const sKm = Math.sqrt(Math.max(0, (dtN * VS) ** 2 - (depthKm * 0.72) ** 2));
+              if (sKm > maxNodeSKm) maxNodeSKm = sKm;
               const rW = sKm / kmPerWorld;
               if (rW <= 0.015) continue;
               const wx = lonToX(nd.lon);
@@ -2522,7 +2530,13 @@
               cx += wx;
               cz += wz;
             }
-            if (ignW.length > 0) {
+            const sMaxKm = feltKm * 1.06;
+            const sFadeStart = feltKm * 0.62;
+            const sFade = maxNodeSKm < sMaxKm
+              ? Math.max(0, Math.min(1, 1 - Math.max(0, maxNodeSKm - sFadeStart) / Math.max(25, sMaxKm - sFadeStart)))
+              : 0;
+
+            if (ignW.length > 0 && sFade > 0.03) {
               cx /= ignW.length;
               cz /= ignW.length;
               const segs = 72;
@@ -2548,9 +2562,9 @@
                 envPts.push([cx + ux * bestS, cz + uz * bestS]);
               }
 
-              if (maxR > 0.03 && maxR < 9.6) {
+              if (maxR > 0.03) {
                 ctx.save();
-                ctx.strokeStyle = `rgba(251, 113, 133, ${(0.88 * waveFade).toFixed(3)})`;
+                ctx.strokeStyle = `rgba(251, 113, 133, ${(0.88 * sFade).toFixed(3)})`;
                 ctx.lineWidth = 2.1;
                 ctx.beginPath();
                 let started = false;
@@ -2569,14 +2583,14 @@
                 }
                 ctx.stroke();
 
-                if (sLabelPt && sLabelPt.x > 40 && sLabelPt.x < cw - 40 && sLabelPt.y > 40 && sLabelPt.y < ch - 40) {
+                if (sFade > 0.18 && sLabelPt && sLabelPt.x > 40 && sLabelPt.x < cw - 40 && sLabelPt.y > 40 && sLabelPt.y < ch - 40) {
                   ctx.font = "700 11px 'IBM Plex Mono', monospace";
                   ctx.textAlign = "center";
                   ctx.lineWidth = 3;
-                  ctx.strokeStyle = "rgba(5, 12, 24, 0.92)";
-                  const sLbl = `S · ${Math.round(maxR * kmPerWorld)} km`;
+                  ctx.strokeStyle = `rgba(5, 12, 24, ${(0.92 * sFade).toFixed(3)})`;
+                  const sLbl = `S · ${Math.round(maxNodeSKm)} km`;
                   ctx.strokeText(sLbl, sLabelPt.x, sLabelPt.y + 14);
-                  ctx.fillStyle = "#fda4af";
+                  ctx.fillStyle = `rgba(253, 164, 175, ${sFade.toFixed(3)})`;
                   ctx.fillText(sLbl, sLabelPt.x, sLabelPt.y + 14);
                 }
                 ctx.restore();

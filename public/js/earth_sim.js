@@ -194,7 +194,7 @@
       maxMw: 6.8,
       color: [0.88, 0.68, 0.34, 0.72],
       points: [
-        [39.15, 33.42], [38.78, 33.76], [38.36, 34.08], [37.94, 34.48]
+        [39.15, 33.42], [38.78, 33.76], [38.36, 34.08], [38.05, 34.42], [37.88, 34.62]
       ]
     },
     {
@@ -683,11 +683,12 @@
     const depth = clamp(Number(depthKm) || 12, 5, 55);
 
     const nearest = findNearestFault(epiLat, epiLon, opts.faultId || null);
-    const snapToFault = Boolean(nearest && (opts.faultId || nearest.distKm <= 58));
+    const snapToFault = Boolean(nearest && (opts.faultId || nearest.distKm <= 16));
+    const useRegionalFaultStyle = Boolean(nearest && !snapToFault && nearest.distKm <= 58);
 
     let mechanismCode = opts.mechanism && opts.mechanism !== "AUTO"
       ? opts.mechanism
-      : snapToFault
+      : (snapToFault || useRegionalFaultStyle)
         ? nearest.fault.mechanism
         : epiLat < 38.9 && epiLon < 30.8
           ? "NORMAL"
@@ -714,15 +715,15 @@
       1.5,
       360
     );
-    const ruptureWidthKm = clamp(Math.pow(10, rwLog), 2.5, 28.0);
+    const ruptureWidthKm = clamp(Math.pow(10, rwLog), 2.5, 30.0);
 
     const momentNm = Math.pow(10, 1.5 * M + 9.1);
     const energyJ = Math.pow(10, 1.5 * M + 4.8);
     const tntKt = energyJ / 4.184e12;
     const shearModulus = 3.2e10;
     const areaM2 = (ruptureLengthKm * 1000) * (ruptureWidthKm * 1000);
-    const avgSlipM = clamp(momentNm / (shearModulus * areaM2), 0.02, 12.0);
-    const maxSlipM = clamp(avgSlipM * 2.15, 0.04, 18.0);
+    const avgSlipM = clamp(momentNm / (shearModulus * areaM2), 0.02, 9.5);
+    const maxSlipM = clamp(avgSlipM * 2.05, 0.04, 15.0);
 
     const bias = opts.bilateralBias != null ? clamp(opts.bilateralBias, 0.15, 0.85) : 0.50;
     const lenPos = ruptureLengthKm * bias;
@@ -779,8 +780,13 @@
         });
       }
     } else {
-      const strikeDeg = mechanismCode === "NORMAL" ? 95 : mechanismCode === "REVERSE" ? 72 : 80;
-      const strikeRad = strikeDeg * DEG_TO_RAD;
+      let strikeRad = (mechanismCode === "NORMAL" ? 95 : mechanismCode === "REVERSE" ? 72 : 80) * DEG_TO_RAD;
+      if (useRegionalFaultStyle && nearest?.fault) {
+        const refSp = samplePolylineAtKm(nearest.fault.points, nearest.alongKm);
+        strikeRad = refSp.strikeRad;
+        faultName = `${nearest.fault.name} (Yakın Segment)`;
+        faultId = nearest.fault.id;
+      }
       const cosLat = Math.cos(epiLat * DEG_TO_RAD);
       for (let i = 0; i < nSegs; i++) {
         const u = i / (nSegs - 1);
@@ -917,13 +923,15 @@
   }
 
   /**
-   * Worden vd. (2012) USGS ShakeMap GMICE denklemi (log10 uzayında doğrudan çalışır)
+   * Worden vd. (2012) USGS ShakeMap GMICE denklemi (log10 uzayında doğrudan çalışır;
+   * ampirik kalibrasyon üst sınırı olan 260 km üzerinde logR doygunlaşır).
    */
   function computeWordenMMIFromLogs(logPgaCmS2, logPgvCmS, logR, M) {
+    const logRCap = logR > 2.415 ? 2.415 : logR;
     const mmiPga =
       logPgaCmS2 <= 1.57
-        ? 1.78 + 1.55 * logPgaCmS2 - 0.91 + 1.02 * logR - 0.17 * M
-        : -1.60 + 3.70 * logPgaCmS2 - 0.91 + 1.02 * logR - 0.17 * M;
+        ? 1.78 + 1.55 * logPgaCmS2 - 0.91 + 1.02 * logRCap - 0.17 * M
+        : -1.60 + 3.70 * logPgaCmS2 - 0.91 + 1.02 * logRCap - 0.17 * M;
 
     const mmiPgv =
       logPgvCmS <= 0.53
@@ -957,16 +965,17 @@
       ? 0.52 * mDiff - 0.028 * mDiff * mDiff
       : 0.38 * mDiff;
 
-    // Büyüklüğe bağlı geometrik yayılım + Anadolu anelastik Q-sönümlemesi
+    // Büyüklüğe bağlı geometrik yayılım + Anadolu anelastik Q-sönümlemesi (150 km+ uzak saha Lg sönümü dahil)
     const geoSlopePga = -1.08 + 0.135 * clamp(M - 5.5, -1.5, 2.0);
     const geoSlopePgv = -0.96 + 0.125 * clamp(M - 5.5, -1.5, 2.0);
-    const anelPga = 0.00195;
-    const anelPgv = 0.00138;
+    const farExcess = Math.max(0, rEff - 150.0);
+    const anelPgaTerm = 0.00215 * rEff + 0.00085 * farExcess;
+    const anelPgvTerm = 0.00165 * rEff + 0.00065 * farExcess;
 
     const log10PgaRockCmS2 =
-      3.40 + fMagPga + geoSlopePga * logR - anelPga * rEff + Math.log10(mech.pgaFactor * geom.dirFactorPga);
+      3.40 + fMagPga + geoSlopePga * logR - anelPgaTerm + Math.log10(mech.pgaFactor * geom.dirFactorPga);
     const log10PgvRockCmS =
-      2.20 + fMagPgv + geoSlopePgv * logR - anelPgv * rEff + Math.log10(mech.pgvFactor * geom.dirFactorPgv);
+      2.20 + fMagPgv + geoSlopePgv * logR - anelPgvTerm + Math.log10(mech.pgvFactor * geom.dirFactorPgv);
 
     const pgaRockG = Math.exp(log10PgaRockCmS2 * Math.LN10) / 980.665;
 
@@ -990,9 +999,9 @@
     const log10PgaCmS2 = log10PgaRockCmS2 + Math.log10(siteAmpPga);
     const log10PgvCmS = log10PgvRockCmS + Math.log10(siteAmpPgv);
 
-    const pgaCmS2 = clamp(Math.exp(log10PgaCmS2 * Math.LN10), 0.3, 1815);
+    const pgaCmS2 = clamp(Math.exp(log10PgaCmS2 * Math.LN10), 0.02, 1815);
     const pgaG = pgaCmS2 / 980.665;
-    const pgvCmS = clamp(Math.exp(log10PgvCmS * Math.LN10), 0.02, 240.0);
+    const pgvCmS = clamp(Math.exp(log10PgvCmS * Math.LN10), 0.004, 240.0);
 
     const mmi = computeWordenMMIFromLogs(Math.log10(pgaCmS2), Math.log10(pgvCmS), logR, M);
 
@@ -1187,16 +1196,30 @@
         shakeNorm: gm.shakeNorm
       };
       perCity.set(pv.id, entry);
-      if (gm.mmi >= 3.5) affected.push(entry);
+      if (gm.mmi >= 4.0) affected.push(entry);
     }
 
     affected.sort((a, b) => b.mmi - a.mmi || b.pgaG - a.pgaG || a.rJbKm - b.rJbKm);
     const strongCount = affected.filter((c) => c.mmi >= 6.0).length;
     const aftershocks = generateAftershocks(rupture);
 
+    // ZC zemininde MMI ~3.8 (hissedilme sınırı) mesafesini fay doğrultusuna dik olarak GMPE ile bul
+    const refSite = { vs30: 420, slope: 2.0, elev: 500, basinWeight: 0, tbdyClass: "ZC", tbdyLabel: "Sıkı Zemin", tbdyShort: "Sıkı Zemin" };
+    const midNd = rupture.nodes[rupture.nodes.length >> 1] || { lat: rupture.hypoLat, lon: rupture.hypoLon, strikeRad: Math.PI * 0.5 };
+    const perpRad = midNd.strikeRad + Math.PI * 0.5;
+    const cosMid = Math.cos(midNd.lat * DEG_TO_RAD);
+    let feltRadiusKm = 45;
+    for (let dKm = 25; dKm <= 380; dKm += 15) {
+      const sLat = midNd.lat + (Math.cos(perpRad) * dKm) / KM_PER_DEG_LAT;
+      const sLon = midNd.lon + (Math.sin(perpRad) * dKm) / (KM_PER_DEG_LAT * cosMid);
+      const sample = computeGroundMotionAtSite(rupture, sLat, sLon, refSite);
+      if (sample.mmi >= 3.85) feltRadiusKm = dKm + 15;
+      else break;
+    }
+    feltRadiusKm = Math.round(clamp(feltRadiusKm, 40, 360));
+
     const maxCityMmi = affected.length ? affected[0].mmi : 3.0;
     const maxCityPga = affected.length ? affected[0].pgaG : 0.01;
-    const feltRadiusKm = Math.round(clamp(Math.pow(10, 0.36 * rupture.mag + 0.02), 35, 920));
 
     return {
       lat: rupture.epiLat,
@@ -1459,8 +1482,9 @@
           logDirPga = Math.log(1.0 + dirScore * 0.14 * dirScale) * invLn10;
           logDirPgv = Math.log(1.0 + dirScore * 0.28 * dirScale) * invLn10;
         }
-        cLogPgaRock[ci] = basePga + geoSlopePga * logR - 0.00195 * rEff + logDirPga;
-        cLogPgvRock[ci] = basePgv + geoSlopePgv * logR - 0.00138 * rEff + logDirPgv;
+        const farExcess = rEff > 150.0 ? rEff - 150.0 : 0.0;
+        cLogPgaRock[ci] = basePga + geoSlopePga * logR - (0.00215 * rEff + 0.00085 * farExcess) + logDirPga;
+        cLogPgvRock[ci] = basePgv + geoSlopePgv * logR - (0.00165 * rEff + 0.00065 * farExcess) + logDirPgv;
         cLogR[ci] = logR;
         cTS[ci] = earliestS;
       }
@@ -1517,8 +1541,8 @@
         const ampPga = clamp(sc.linPga[idx] * nlPga, 0.62, 2.55);
         const ampPgv = clamp(sc.linPgv[idx] * nlPgv, 0.58, 3.25);
 
-        const logPga = clamp(logPgaRock + Math.log(ampPga) * invLn10, -0.52, 3.26);
-        const logPgv = clamp(logPgvRock + Math.log(ampPgv) * invLn10, -1.70, 2.38);
+        const logPga = clamp(logPgaRock + Math.log(ampPga) * invLn10, -1.70, 3.26);
+        const logPgv = clamp(logPgvRock + Math.log(ampPgv) * invLn10, -2.40, 2.38);
         const mmi = computeWordenMMIFromLogs(logPga, logPgv, logR, M);
 
         let liqScore = 0;

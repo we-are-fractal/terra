@@ -3,7 +3,7 @@
  * Uygulama kabuğunu ve yerel DEM / GBDT / Timestral-5M ağırlıklarını önbelleğe alır;
  * internet bağlantısı kesildiğinde dahi tam 3D analiz ve 2035 projeksiyonu çalışır.
  */
-const CACHE_NAME = "tur3d-iklim-v4";
+const CACHE_NAME = "tur3d-iklim-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -55,8 +55,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Büyük Timestral ikili ağırlıkları için Cache-First (bir kez indirilir, çevrimdışı hazır kalır)
-  if (url.pathname.endsWith(".bin")) {
+  // Büyük statik veri / ağırlık dosyaları (.bin, /data/*.json) için Cache-First
+  if (url.pathname.endsWith(".bin") || url.pathname.includes("/data/")) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;
@@ -72,19 +72,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Diğer statik uygulama dosyaları için Stale-While-Revalidate
+  // Uygulama kodu (HTML, JS, CSS) için Network-First -> her deploy anında görünür, çevrimdışıyken önbellekten açılır
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((resp) => {
-          if (resp && resp.ok) {
-            const clone = resp.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, clone));
-          }
-          return resp;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(req)
+      .then((resp) => {
+        if (resp && resp.ok) {
+          const clone = resp.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, clone));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(req))
   );
 });

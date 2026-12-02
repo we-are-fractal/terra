@@ -2252,9 +2252,9 @@
       const mmiCls = gm.mmi >= 7.5 ? "is-danger" : gm.mmi >= 5.5 ? "is-warn" : "is-good";
       const liqCls = gm.liqScore >= 0.55 ? "is-danger" : gm.liqScore >= 0.25 ? "is-warn" : "";
       seismoStationGrid.innerHTML = `
-        <div class="seismo-stat">
-          <span>Fay Mesafesi (R_JB)</span>
-          <strong>${gm.rJbKm} km (Üs ${gm.epiDistKm})</strong>
+        <div class="seismo-stat" title="Fay kırığına en kısa yatay mesafe (R_JB) ve deprem merkezüssüne (episantr) olan uzaklık">
+          <span>Fay · Merkezüssü</span>
+          <strong>${gm.rJbKm} km · ${gm.epiDistKm} km</strong>
         </div>
         <div class="seismo-stat">
           <span>TBDY 2018 · VS30</span>
@@ -2305,7 +2305,8 @@
 
     if (quakeRuptureSummary) {
       quakeRuptureSummary.innerHTML = `
-        <strong>Mw ${impact.mag.toFixed(1)}</strong> · ${escapeHtml(impact.mechanismShort)} · Kırık <strong>${impact.ruptureKm} km</strong> · Azami Atım <strong>${impact.maxSlipM} m</strong> · Süre <strong>${impact.ruptureDurationSec}s</strong> · ${tntTxt}
+        <strong>Mw ${impact.mag.toFixed(1)}</strong> · ${escapeHtml(impact.mechanismShort)} · Kırık <strong>${impact.ruptureKm} km</strong> · Atım <strong>${impact.maxSlipM} m</strong> · ${tntTxt}<br/>
+        Hissedilen (IV+): <strong>${impact.affectedCount} il</strong> · Hasar Riski (VI+): <strong>${impact.strongCount} il</strong> · Etki ~${impact.feltRadiusKm} km
         <small>${escapeHtml(impact.faultName)}${impact.note ? " — " + escapeHtml(impact.note) : ""}</small>
       `;
     }
@@ -2325,7 +2326,7 @@
           </button>`;
           })
           .join("")
-      : `<div class="sim-telemetry">Hissedilen eşik üzerinde şehir merkezi yok.</div>`;
+      : `<div class="sim-telemetry">Hissedilen eşik (MMI IV) üzerinde şehir merkezi yok.</div>`;
 
     quakeImpactBox.innerHTML = `
       <div class="sim-sub-label">En Çok Etkilenen İller (Tıkla → Sismogram &amp; Konum)</div>
@@ -2347,7 +2348,7 @@
 
     onQuakeTickUI(qState || state.terrain3D.quake);
     showToast(
-      `Mw ${impact.mag.toFixed(1)} (${impact.mechanismShort}): ~${impact.ruptureKm} km fay kırığı · ${impact.affectedCount} ilde hissedildi (${impact.strongCount} ilde MMI VI+).`,
+      `Mw ${impact.mag.toFixed(1)} (${impact.mechanismShort}): ~${impact.ruptureKm} km kırık · ${impact.affectedCount} ilde hissedildi (${impact.strongCount} ilde MMI VI+ hasar riski).`,
       "warn",
       4200
     );
