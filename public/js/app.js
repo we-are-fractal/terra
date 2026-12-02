@@ -286,7 +286,7 @@
       const lat = parseFloat(latS);
       const lon = parseFloat(lonS);
       if (layerKey) setActiveLayerUI(layerKey);
-      if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, 5.4);
+      if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, layerKey ? 4.8 : 3.1);
       else state.liveMap.flyTo(lat, lon, 11.5);
       selectPoint(lat, lon, { resetCustomParcel: true });
     });
@@ -573,7 +573,7 @@
     if (item.isParcelLevel) {
       const switched = await switchToLiveMode({ lat: item.lat, lon: item.lon, zoom: item.zoom || 16.4 });
       if (!switched) {
-        state.terrain3D.flyTo(item.lat, item.lon, 4.2);
+        state.terrain3D.flyTo(item.lat, item.lon, 2.6);
       }
       await selectPoint(item.lat, item.lon, {
         resetCustomParcel: !item.polygonRing,
@@ -581,7 +581,7 @@
         openParcelTab: true
       });
     } else {
-      if (state.mode === "webgl") state.terrain3D.flyTo(item.lat, item.lon, 5.2);
+      if (state.mode === "webgl") state.terrain3D.flyTo(item.lat, item.lon, 3.1);
       else state.liveMap.flyTo(item.lat, item.lon, item.zoom || 12.0);
       await selectPoint(item.lat, item.lon, {
         resetCustomParcel: true,

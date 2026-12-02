@@ -1863,74 +1863,216 @@
   }
 
   // =========================================================================
-  // 9. 81 İL MERKEZİ İÇİN SİMGESEL 3D MİMARİ ŞEHİR BLOKLARI ÜRETİCİSİ
+  // 9. GERÇEK COĞRAFİ ÇOK-MAHALLELİ, ÇOK-DETAYLI (MULTI-LOD) 3D ŞEHİR MOTORU
+  //    + CANLI ARCGIS UYDU GÖRÜNTÜSÜNDEN PİKSEL TABANLI 3D BİNA ÇIKARICI
   // =========================================================================
   const CITY_SIGNATURES = {
-    34: { style: "istanbul", scale: 1.58, accent: [0.96, 0.76, 0.32], base: [0.68, 0.77, 0.86] },
-    6:  { style: "ankara",   scale: 1.46, accent: [0.94, 0.82, 0.56], base: [0.80, 0.74, 0.64] },
-    35: { style: "izmir",    scale: 1.38, accent: [0.32, 0.84, 0.78], base: [0.78, 0.82, 0.86] },
-    42: { style: "konya",    scale: 1.24, accent: [0.12, 0.78, 0.58], base: [0.82, 0.75, 0.60] },
-    7:  { style: "coastal",  scale: 1.26, accent: [0.96, 0.68, 0.24], base: [0.84, 0.80, 0.72] },
-    1:  { style: "metropolis", scale: 1.25, accent: [0.95, 0.64, 0.25], base: [0.80, 0.74, 0.66] },
-    16: { style: "ottoman",  scale: 1.28, accent: [0.16, 0.76, 0.54], base: [0.74, 0.80, 0.78] },
-    27: { style: "citadel",  scale: 1.22, accent: [0.88, 0.62, 0.34], base: [0.80, 0.70, 0.56] },
-    63: { style: "citadel",  scale: 1.18, accent: [0.90, 0.68, 0.36], base: [0.84, 0.74, 0.58] },
-    21: { style: "citadel",  scale: 1.20, accent: [0.76, 0.56, 0.42], base: [0.46, 0.50, 0.56] },
-    47: { style: "terrace",  scale: 1.10, accent: [0.92, 0.74, 0.46], base: [0.84, 0.72, 0.54] },
-    61: { style: "blacksea", scale: 1.16, accent: [0.22, 0.82, 0.56], base: [0.64, 0.74, 0.76] },
-    53: { style: "blacksea", scale: 1.08, accent: [0.16, 0.84, 0.50], base: [0.58, 0.72, 0.66] },
-    55: { style: "coastal",  scale: 1.18, accent: [0.34, 0.76, 0.88], base: [0.70, 0.78, 0.84] },
-    25: { style: "highland", scale: 1.18, accent: [0.56, 0.78, 0.94], base: [0.72, 0.76, 0.82] },
-    65: { style: "highland", scale: 1.14, accent: [0.44, 0.80, 0.92], base: [0.74, 0.76, 0.78] },
-    38: { style: "seljuk",   scale: 1.20, accent: [0.92, 0.70, 0.34], base: [0.76, 0.72, 0.66] },
-    50: { style: "cappadocia", scale: 1.08, accent: [0.94, 0.76, 0.48], base: [0.86, 0.76, 0.62] },
-    17: { style: "monument", scale: 1.12, accent: [0.94, 0.78, 0.42], base: [0.78, 0.80, 0.84] },
-    22: { style: "ottoman",  scale: 1.12, accent: [0.28, 0.82, 0.66], base: [0.80, 0.78, 0.74] },
-    41: { style: "metropolis", scale: 1.20, accent: [0.46, 0.78, 0.92], base: [0.66, 0.74, 0.82] },
-    26: { style: "metropolis", scale: 1.16, accent: [0.36, 0.82, 0.72], base: [0.76, 0.78, 0.82] },
-    33: { style: "coastal",  scale: 1.18, accent: [0.96, 0.72, 0.28], base: [0.80, 0.78, 0.72] },
-    48: { style: "coastal",  scale: 1.12, accent: [0.28, 0.82, 0.84], base: [0.88, 0.86, 0.82] },
-    31: { style: "citadel",  scale: 1.14, accent: [0.92, 0.64, 0.32], base: [0.80, 0.74, 0.64] },
-    58: { style: "seljuk",   scale: 1.12, accent: [0.86, 0.72, 0.44], base: [0.76, 0.74, 0.70] },
-    44: { style: "seljuk",   scale: 1.12, accent: [0.96, 0.68, 0.26], base: [0.80, 0.74, 0.64] }
+    34: { style: "istanbul",   scale: 1.48, accent: [0.96, 0.76, 0.34], base: [0.68, 0.77, 0.86], roof: [0.76, 0.38, 0.26] },
+    6:  { style: "ankara",     scale: 1.38, accent: [0.94, 0.82, 0.56], base: [0.80, 0.75, 0.66], roof: [0.72, 0.36, 0.25] },
+    35: { style: "izmir",      scale: 1.32, accent: [0.32, 0.84, 0.78], base: [0.80, 0.84, 0.88], roof: [0.78, 0.40, 0.26] },
+    42: { style: "konya",      scale: 1.20, accent: [0.12, 0.78, 0.58], base: [0.84, 0.78, 0.66], roof: [0.70, 0.42, 0.28] },
+    7:  { style: "coastal",    scale: 1.22, accent: [0.96, 0.68, 0.24], base: [0.88, 0.84, 0.76], roof: [0.80, 0.40, 0.26] },
+    1:  { style: "adana",      scale: 1.22, accent: [0.95, 0.66, 0.28], base: [0.82, 0.76, 0.68], roof: [0.76, 0.42, 0.28] },
+    16: { style: "ottoman",    scale: 1.24, accent: [0.16, 0.76, 0.54], base: [0.76, 0.80, 0.78], roof: [0.74, 0.37, 0.25] },
+    27: { style: "citadel",    scale: 1.18, accent: [0.88, 0.64, 0.36], base: [0.84, 0.76, 0.64], roof: [0.72, 0.44, 0.30] },
+    63: { style: "citadel",    scale: 1.14, accent: [0.90, 0.70, 0.40], base: [0.86, 0.78, 0.64], roof: [0.76, 0.56, 0.38] },
+    21: { style: "diyarbakir", scale: 1.16, accent: [0.76, 0.56, 0.42], base: [0.54, 0.56, 0.60], roof: [0.64, 0.46, 0.34] },
+    47: { style: "terrace",    scale: 1.08, accent: [0.92, 0.74, 0.46], base: [0.86, 0.76, 0.60], roof: [0.82, 0.68, 0.48] },
+    61: { style: "blacksea",   scale: 1.14, accent: [0.22, 0.82, 0.56], base: [0.70, 0.78, 0.80], roof: [0.68, 0.34, 0.24] },
+    53: { style: "blacksea",   scale: 1.06, accent: [0.16, 0.84, 0.50], base: [0.66, 0.76, 0.72], roof: [0.66, 0.34, 0.24] },
+    55: { style: "coastal",    scale: 1.16, accent: [0.34, 0.76, 0.88], base: [0.74, 0.80, 0.86], roof: [0.72, 0.36, 0.26] },
+    25: { style: "highland",   scale: 1.16, accent: [0.56, 0.78, 0.94], base: [0.76, 0.78, 0.84], roof: [0.62, 0.36, 0.28] },
+    65: { style: "highland",   scale: 1.12, accent: [0.44, 0.80, 0.92], base: [0.78, 0.80, 0.82], roof: [0.66, 0.38, 0.28] },
+    38: { style: "seljuk",     scale: 1.18, accent: [0.92, 0.70, 0.34], base: [0.80, 0.76, 0.70], roof: [0.72, 0.38, 0.26] },
+    50: { style: "cappadocia", scale: 1.06, accent: [0.94, 0.76, 0.48], base: [0.88, 0.78, 0.64], roof: [0.82, 0.64, 0.44] },
+    17: { style: "canakkale",  scale: 1.12, accent: [0.94, 0.78, 0.42], base: [0.80, 0.82, 0.86], roof: [0.76, 0.38, 0.26] },
+    22: { style: "ottoman",    scale: 1.10, accent: [0.28, 0.82, 0.66], base: [0.84, 0.80, 0.74], roof: [0.74, 0.38, 0.26] },
+    41: { style: "metropolis", scale: 1.18, accent: [0.46, 0.78, 0.92], base: [0.70, 0.78, 0.86], roof: [0.70, 0.36, 0.26] },
+    26: { style: "metropolis", scale: 1.14, accent: [0.36, 0.82, 0.72], base: [0.80, 0.82, 0.84], roof: [0.74, 0.38, 0.26] },
+    33: { style: "coastal",    scale: 1.16, accent: [0.96, 0.72, 0.28], base: [0.84, 0.82, 0.76], roof: [0.78, 0.42, 0.28] },
+    48: { style: "coastal",    scale: 1.10, accent: [0.28, 0.82, 0.84], base: [0.92, 0.90, 0.86], roof: [0.82, 0.42, 0.28] },
+    31: { style: "citadel",    scale: 1.12, accent: [0.92, 0.64, 0.32], base: [0.84, 0.78, 0.68], roof: [0.76, 0.40, 0.26] },
+    58: { style: "seljuk",     scale: 1.10, accent: [0.86, 0.72, 0.44], base: [0.80, 0.76, 0.72], roof: [0.70, 0.38, 0.26] },
+    44: { style: "seljuk",     scale: 1.10, accent: [0.96, 0.68, 0.26], base: [0.82, 0.76, 0.68], roof: [0.72, 0.38, 0.26] }
   };
 
   const REGION_STYLES = {
-    "Marmara":           { style: "urban",    accent: [0.44, 0.80, 0.94], base: [0.72, 0.78, 0.84] },
-    "Ege":               { style: "coastal",  accent: [0.32, 0.84, 0.78], base: [0.84, 0.84, 0.82] },
-    "Akdeniz":           { style: "coastal",  accent: [0.96, 0.70, 0.26], base: [0.84, 0.79, 0.70] },
-    "İç Anadolu":        { style: "seljuk",   accent: [0.92, 0.74, 0.36], base: [0.80, 0.75, 0.64] },
-    "Karadeniz":         { style: "blacksea", accent: [0.18, 0.82, 0.56], base: [0.64, 0.74, 0.72] },
-    "Doğu Anadolu":      { style: "highland", accent: [0.58, 0.80, 0.94], base: [0.74, 0.77, 0.82] },
-    "Güneydoğu Anadolu": { style: "citadel",  accent: [0.92, 0.64, 0.32], base: [0.82, 0.72, 0.58] }
+    "Marmara":           { style: "urban",    accent: [0.44, 0.80, 0.94], base: [0.74, 0.80, 0.86], roof: [0.74, 0.38, 0.26] },
+    "Ege":               { style: "coastal",  accent: [0.32, 0.84, 0.78], base: [0.88, 0.86, 0.82], roof: [0.80, 0.42, 0.26] },
+    "Akdeniz":           { style: "coastal",  accent: [0.96, 0.70, 0.26], base: [0.88, 0.83, 0.74], roof: [0.80, 0.42, 0.26] },
+    "İç Anadolu":        { style: "seljuk",   accent: [0.92, 0.74, 0.36], base: [0.82, 0.77, 0.68], roof: [0.72, 0.40, 0.28] },
+    "Karadeniz":         { style: "blacksea", accent: [0.18, 0.82, 0.56], base: [0.68, 0.76, 0.76], roof: [0.68, 0.34, 0.24] },
+    "Doğu Anadolu":      { style: "highland", accent: [0.58, 0.80, 0.94], base: [0.76, 0.79, 0.84], roof: [0.64, 0.36, 0.28] },
+    "Güneydoğu Anadolu": { style: "citadel",  accent: [0.92, 0.64, 0.32], base: [0.86, 0.76, 0.62], roof: [0.76, 0.54, 0.36] }
   };
 
-  function buildCityBlocksMesh(provinces, sampleBaseElevNorm, lonToX, latToZ) {
+  // Gerçek uydu görüntüsü ve kentsel yayılım haritalarına göre Türkiye büyükşehir ilçe kümeleri:
+  // [lat, lon, kind ("cbd"|"historic"|"mid"|"suburb"), radiusDeg, count, maxH]
+  const CITY_DISTRICTS = {
+    34: [ // İstanbul: Boğaz iki yaka, Tarihi Yarımada, Levent/Maslak, Ataşehir/Kadıköy, Batı & Doğu koridorları
+      [41.008, 28.976, "historic", 0.032, 16, 0.036], // Sultanahmet / Fatih
+      [41.028, 28.974, "historic", 0.026, 12, 0.042], // Beyoğlu / Galata
+      [41.080, 29.012, "cbd",      0.034, 18, 0.095], // Levent / Maslak Gökdelenler
+      [40.992, 29.095, "cbd",      0.036, 16, 0.082], // Ataşehir / Kadıköy Finans
+      [41.032, 29.026, "mid",      0.028, 12, 0.044], // Üsküdar / Beşiktaş
+      [40.988, 28.868, "mid",      0.042, 15, 0.048], // Bakırköy / Bahçelievler
+      [41.046, 28.768, "mid",      0.046, 14, 0.050], // Başakşehir / Küçükçekmece
+      [40.926, 29.155, "mid",      0.038, 12, 0.045], // Maltepe / Kartal
+      [40.884, 29.245, "suburb",   0.035, 10, 0.036]  // Pendik / Tuzla
+    ],
+    6: [ // Ankara: Kızılay/Ulus, Anıtkabir, Çankaya/Atakule, Söğütözü CBD, Keçiören, Batıkent, Çayyolu, Mamak
+      [39.936, 32.854, "historic", 0.030, 14, 0.044], // Ulus / Kızılay
+      [39.910, 32.806, "cbd",      0.030, 15, 0.078], // Söğütözü / Çukurambar
+      [39.888, 32.858, "cbd",      0.030, 13, 0.064], // Çankaya / Atakule
+      [39.982, 32.860, "mid",      0.036, 12, 0.044], // Keçiören
+      [39.966, 32.732, "mid",      0.040, 12, 0.046], // Yenimahalle / Batıkent
+      [39.888, 32.692, "mid",      0.036, 11, 0.048], // Çayyolu / Ümitköy
+      [39.928, 32.922, "suburb",   0.032,  9, 0.036]  // Mamak
+    ],
+    35: [ // İzmir: Gerçek Körfez atnalı yayılımı (Bayraklı CBD, Konak/Alsancak, Karşıyaka, Bornova, Buca, Narlıdere)
+      [38.454, 27.176, "cbd",      0.024, 14, 0.078], // Bayraklı Gökdelenler
+      [38.424, 27.136, "historic", 0.026, 13, 0.042], // Konak / Alsancak
+      [38.462, 27.106, "mid",      0.030, 13, 0.046], // Karşıyaka / Bostanlı
+      [38.462, 27.220, "mid",      0.030, 11, 0.044], // Bornova
+      [38.384, 27.176, "mid",      0.032, 11, 0.042], // Buca
+      [38.356, 27.135, "suburb",   0.028,  9, 0.036]  // Karabağlar / Gaziemir
+    ],
+    16: [ // Bursa: Uludağ kuzey etekleri boyunca doğu-batı şeridi
+      [40.186, 29.062, "historic", 0.028, 13, 0.042], // Osmangazi / Ulu Cami
+      [40.214, 28.948, "cbd",      0.036, 14, 0.056], // Nilüfer
+      [40.186, 29.126, "mid",      0.028, 11, 0.040], // Yıldırım
+      [40.228, 28.868, "suburb",   0.026,  8, 0.034]  // Görükle / Özlüce
+    ],
+    7: [ // Antalya: Akdeniz falez hilali (Kaleiçi, Konyaaltı, Lara, Kepez)
+      [36.886, 30.706, "historic", 0.024, 12, 0.040], // Kaleiçi / Muratpaşa
+      [36.882, 30.638, "mid",      0.028, 12, 0.048], // Konyaaltı
+      [36.858, 30.788, "mid",      0.030, 12, 0.048], // Lara
+      [36.932, 30.714, "suburb",   0.034, 10, 0.036]  // Kepez
+    ],
+    1: [ // Adana: Seyhan & Çukurova
+      [36.994, 35.324, "historic", 0.026, 12, 0.044],
+      [37.042, 35.292, "cbd",      0.034, 13, 0.060], // Çukurova / Baraj Gölü güneyi
+      [36.998, 35.374, "mid",      0.030, 10, 0.040]  // Yüreğir
+    ],
+    42: [ // Konya: Düz ova üzerinde ışınsal Selçuklu-Meram-Karatay yayılımı
+      [37.872, 32.494, "historic", 0.028, 12, 0.040], // Mevlana / Karatay
+      [37.926, 32.492, "cbd",      0.040, 14, 0.058], // Selçuklu
+      [37.848, 32.438, "mid",      0.032, 10, 0.038]  // Meram
+    ],
+    27: [ // Gaziantep
+      [37.066, 37.382, "historic", 0.026, 12, 0.042], // Kale / Şahinbey
+      [37.092, 37.362, "cbd",      0.032, 12, 0.056], // Şehitkamil / İbrahimli
+      [37.038, 37.368, "mid",      0.028,  9, 0.038]
+    ],
+    38: [ // Kayseri: Erciyes'in kuzey ovası
+      [38.724, 35.486, "historic", 0.028, 12, 0.044], // Melikgazi
+      [38.752, 35.442, "mid",      0.032, 11, 0.048], // Kocasinan
+      [38.692, 35.556, "mid",      0.024,  9, 0.046]  // Talas
+    ],
+    33: [ // Mersin: Akdeniz kıyı koridoru
+      [36.800, 34.632, "cbd",      0.024, 12, 0.062], // Yenişehir / Mertim
+      [36.764, 34.558, "mid",      0.028, 11, 0.048], // Mezitli
+      [36.826, 34.678, "mid",      0.026,  9, 0.040]  // Akdeniz / Toroslar
+    ],
+    26: [ // Eskişehir: Porsuk vadisi
+      [39.776, 30.520, "historic", 0.024, 11, 0.042], // Odunpazarı
+      [39.792, 30.486, "mid",      0.030, 12, 0.048]  // Tepebaşı
+    ],
+    55: [ // Samsun: Kıyı hilali
+      [41.286, 36.332, "historic", 0.022, 10, 0.042], // İlkadım
+      [41.334, 36.272, "mid",      0.026, 11, 0.048], // Atakum
+      [41.268, 36.368, "suburb",   0.022,  8, 0.036]  // Canik
+    ],
+    61: [ // Trabzon: Dar Karadeniz kıyı şeridi
+      [41.004, 39.724, "historic", 0.020, 11, 0.042], // Ortahisar
+      [41.018, 39.616, "mid",      0.022,  8, 0.038], // Akçaabat
+      [40.972, 39.832, "suburb",   0.020,  8, 0.038]  // Yomra
+    ],
+    21: [ // Diyarbakır: Suriçi + Kayapınar
+      [37.912, 40.236, "historic", 0.022, 11, 0.038], // Sur
+      [37.934, 40.172, "cbd",      0.030, 12, 0.052]  // Kayapınar
+    ],
+    63: [ // Şanlıurfa
+      [37.158, 38.792, "historic", 0.026, 11, 0.040],
+      [37.196, 38.806, "mid",      0.028, 10, 0.044]  // Karaköprü
+    ],
+    25: [ // Erzurum
+      [39.904, 41.272, "historic", 0.026, 11, 0.042], // Yakutiye
+      [39.882, 41.248, "mid",      0.026, 10, 0.046]  // Palandöken
+    ],
+    65: [ // Van: Van Gölü doğu kıyısı
+      [38.498, 43.382, "historic", 0.026, 11, 0.040], // İpekyolu
+      [38.442, 43.306, "suburb",   0.024,  8, 0.036]  // Edremit
+    ],
+    41: [ // Kocaeli / İzmit Körfezi
+      [40.768, 29.936, "cbd",      0.028, 12, 0.052], // İzmit
+      [40.798, 29.436, "mid",      0.030, 11, 0.048], // Gebze
+      [40.722, 29.908, "suburb",   0.022,  8, 0.036]  // Gölcük / Başiskele
+    ],
+    54: [ // Sakarya
+      [40.774, 30.400, "mid",      0.028, 11, 0.040], // Adapazarı
+      [40.764, 30.348, "mid",      0.024,  9, 0.042]  // Serdivan
+    ],
+    31: [ // Hatay: Antakya + İskenderun
+      [36.204, 36.160, "historic", 0.024, 11, 0.040], // Antakya
+      [36.586, 36.170, "mid",      0.024,  9, 0.044]  // İskenderun
+    ],
+    20: [ // Denizli
+      [37.776, 29.088, "mid",      0.030, 12, 0.046],
+      [37.762, 29.044, "suburb",   0.024,  9, 0.040]
+    ],
+    44: [ // Malatya
+      [38.354, 38.308, "mid",      0.030, 11, 0.044],
+      [38.328, 38.258, "suburb",   0.024,  8, 0.038]
+    ],
+    46: [ // Kahramanmaraş
+      [37.580, 36.936, "mid",      0.028, 11, 0.044],
+      [37.594, 36.876, "suburb",   0.024,  8, 0.038]
+    ],
+    17: [ // Çanakkale
+      [40.152, 26.412, "historic", 0.022, 10, 0.040],
+      [40.118, 26.404, "suburb",   0.020,  7, 0.034]
+    ],
+    22: [ // Edirne
+      [41.676, 26.558, "historic", 0.024, 11, 0.040],
+      [41.662, 26.594, "suburb",   0.020,  7, 0.034]
+    ]
+  };
+
+  function mulberry32(seed) {
+    let a = (seed >>> 0) || 1;
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function createCityMeshCollector() {
     const localPos = [];
     const centers = [];
     const normals = [];
     const colors = [];
     const tectonics = [];
     const cityInfos = [];
-    const cityRanges = []; // Her ilin vertex başlangıç ve uzunluğu (aCitySeismic güncellemesi için)
 
-    function pushBox(ctx, ox, oy, oz, sx, sy, sz, rgb, isLandmark) {
+    function pushBox(ctx, ox, oy, oz, sx, sy, sz, rgb, tierCode) {
       const hx = sx * 0.5;
       const hz = sz * 0.5;
       const y0 = oy;
       const y1 = oy + sy;
       const x0 = ox - hx, x1 = ox + hx;
       const z0 = oz - hz, z1 = oz + hz;
-      const hNorm = clamp((y1 + 0.01) / 0.24, 0.1, 1.5);
+      const hNorm = clamp((y1 + 0.01) / 0.16, 0.08, 1.5);
 
       const faces = [
-        { n: [0, 1, 0], shade: 1.08, v: [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]] },
-        { n: [0, 0, 1], shade: 0.96, v: [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]] },
+        { n: [0, 1, 0],  shade: 1.06, v: [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]] },
+        { n: [0, 0, 1],  shade: 0.96, v: [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]] },
         { n: [0, 0, -1], shade: 0.84, v: [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]] },
-        { n: [1, 0, 0], shade: 0.92, v: [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]] },
+        { n: [1, 0, 0],  shade: 0.92, v: [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]] },
         { n: [-1, 0, 0], shade: 0.86, v: [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]] }
       ];
-
       const tris = [0, 1, 2, 0, 2, 3];
       for (const f of faces) {
         const cr = clamp(rgb[0] * f.shade, 0, 1);
@@ -1944,12 +2086,12 @@
           normals.push(f.n[0], f.n[1], f.n[2]);
           colors.push(cr, cg, cb);
           tectonics.push(ctx.tec[0], ctx.tec[1], ctx.tec[2], ctx.tec[3]);
-          cityInfos.push(ctx.lat, ctx.lon, vh, isLandmark ? 1.0 : 0.0);
+          cityInfos.push(ctx.lat, ctx.lon, vh, tierCode);
         }
       }
     }
 
-    function pushPyramidCap(ctx, ox, oy, oz, sx, sy, sz, rgb) {
+    function pushPyramidCap(ctx, ox, oy, oz, sx, sy, sz, rgb, tierCode) {
       const hx = sx * 0.5;
       const hz = sz * 0.5;
       const apex = [ox, oy + sy, oz];
@@ -1957,14 +2099,13 @@
       const c1 = [ox + hx, oy, oz + hz];
       const c2 = [ox + hx, oy, oz - hz];
       const c3 = [ox - hx, oy, oz - hz];
-      const hTop = clamp((oy + sy) / 0.24, 0.2, 1.6);
-      const hBot = clamp(oy / 0.24, 0.1, 1.3);
-
+      const hTop = clamp((oy + sy) / 0.16, 0.18, 1.6);
+      const hBot = clamp(oy / 0.16, 0.08, 1.3);
       const sides = [
-        [c0, c1, apex, [0, 0.55, 0.83]],
-        [c1, c2, apex, [0.83, 0.55, 0]],
-        [c2, c3, apex, [0, 0.55, -0.83]],
-        [c3, c0, apex, [-0.83, 0.55, 0]]
+        [c0, c1, apex, [0, 0.58, 0.81]],
+        [c1, c2, apex, [0.81, 0.58, 0]],
+        [c2, c3, apex, [0, 0.58, -0.81]],
+        [c3, c0, apex, [-0.81, 0.58, 0]]
       ];
       for (const [a, b, tip, n] of sides) {
         const pts = [[a, hBot], [b, hBot], [tip, hTop]];
@@ -1974,110 +2115,399 @@
           normals.push(n[0], n[1], n[2]);
           colors.push(rgb[0], rgb[1], rgb[2]);
           tectonics.push(ctx.tec[0], ctx.tec[1], ctx.tec[2], ctx.tec[3]);
-          cityInfos.push(ctx.lat, ctx.lon, vh, 1.0);
+          cityInfos.push(ctx.lat, ctx.lon, vh, tierCode);
         }
       }
     }
 
-    for (const pv of provinces || []) {
-      const startVert = localPos.length / 3;
-      const cx = lonToX(pv.lon);
-      const cz = latToZ(pv.lat);
-      const cy = Math.max(0.002, sampleBaseElevNorm(pv.lat, pv.lon));
-      const tec = computeTectonicWeights(pv.lat, pv.lon, pv.elev || 500);
+    // Kubbeli Osmanlı/Selçuklu camii + ince minareler (Ayasofya, Sultanahmet, Selimiye, Mevlana, Ulu Cami)
+    function pushMosqueLandmark(ctx, ox, oz, sc, wallCol, domeCol, minarets = 4) {
+      const dip = -0.014;
+      const bodyH = 0.026 * sc;
+      pushBox(ctx, ox, dip, oz, 0.036 * sc, bodyH - dip, 0.036 * sc, wallCol, 0.55);
+      pushBox(ctx, ox, bodyH, oz, 0.024 * sc, 0.011 * sc, 0.024 * sc, domeCol, 0.55);
+      pushPyramidCap(ctx, ox, bodyH + 0.011 * sc, oz, 0.024 * sc, 0.015 * sc, 0.024 * sc, domeCol, 0.55);
+      const mOff = 0.020 * sc;
+      const mPos = minarets === 4
+        ? [[-mOff, -mOff], [mOff, -mOff], [-mOff, mOff], [mOff, mOff]]
+        : [[-mOff, -mOff * 0.5], [mOff, mOff * 0.5]];
+      for (const [mx, mz] of mPos) {
+        pushBox(ctx, ox + mx, dip, oz + mz, 0.0045 * sc, 0.068 * sc - dip, 0.0045 * sc, wallCol, 0.55);
+        pushPyramidCap(ctx, ox + mx, 0.068 * sc, oz + mz, 0.0055 * sc, 0.014 * sc, 0.0055 * sc, domeCol, 0.55);
+      }
+    }
 
+    // Asma Köprü (15 Temmuz Boğaziçi Köprüsü & 1915 Çanakkale Köprüsü)
+    function pushSuspensionBridge(ctx, spanW, deckH, pylonH, pylonCol, deckCol, alongX = true) {
+      const dip = -0.016;
+      const halfSpan = spanW * 0.5;
+      const pOff = halfSpan * 0.54;
+      if (alongX) {
+        pushBox(ctx, 0, deckH, 0, spanW, 0.0045, 0.0085, deckCol, 0.55);
+        for (const sx of [-pOff, pOff]) {
+          pushBox(ctx, sx, dip, -0.005, 0.0045, pylonH - dip, 0.004, pylonCol, 0.55);
+          pushBox(ctx, sx, dip,  0.005, 0.0045, pylonH - dip, 0.004, pylonCol, 0.55);
+          pushBox(ctx, sx, pylonH * 0.86, 0, 0.0045, 0.0035, 0.013, pylonCol, 0.55);
+        }
+        // Parabolik ana taşıyıcı kablo segmentleri
+        for (let i = -3; i <= 3; i++) {
+          const u = i / 3.5;
+          const cx = u * pOff;
+          const cy = deckH + 0.006 + (pylonH - deckH - 0.008) * (u * u);
+          pushBox(ctx, cx, cy, 0, (pOff * 2) / 6.5, 0.0022, 0.0095, [0.92, 0.94, 0.98], 0.55);
+        }
+      } else {
+        pushBox(ctx, 0, deckH, 0, 0.0085, 0.0045, spanW, deckCol, 0.55);
+        for (const sz of [-pOff, pOff]) {
+          pushBox(ctx, -0.005, dip, sz, 0.004, pylonH - dip, 0.0045, pylonCol, 0.55);
+          pushBox(ctx,  0.005, dip, sz, 0.004, pylonH - dip, 0.0045, pylonCol, 0.55);
+          pushBox(ctx, 0, pylonH * 0.86, sz, 0.013, 0.0035, 0.0045, pylonCol, 0.55);
+        }
+      }
+    }
+
+    return {
+      localPos, centers, normals, colors, tectonics, cityInfos,
+      pushBox, pushPyramidCap, pushMosqueLandmark, pushSuspensionBridge,
+      vertexCount: () => localPos.length / 3
+    };
+  }
+
+  function isGridLandBuildable(grid, lat, lon, maxSlopeDeg = 15.0) {
+    if (!grid || !grid.mask) return true;
+    const dLat = grid.lats[1] - grid.lats[0];
+    const dLon = grid.lons[1] - grid.lons[0];
+    const r = Math.round((lat - grid.lats[0]) / dLat);
+    const c = Math.round((lon - grid.lons[0]) / dLon);
+    if (r < 0 || r >= grid.rows || c < 0 || c >= grid.cols) return false;
+    if (grid.mask[r][c] !== 1) return false;
+    if (grid.lake && grid.lake[r] && grid.lake[r][c] === 1) return false;
+    if (grid.slope && grid.slope[r] && grid.slope[r][c] > maxSlopeDeg) return false;
+    return true;
+  }
+
+  function buildCityBlocksMesh(provinces, sampleBaseElevNorm, lonToX, latToZ, grid = null) {
+    const col = createCityMeshCollector();
+    const cityRanges = [];
+
+    function makeCtx(lat, lon, elevFallback) {
+      const cx = lonToX(lon);
+      const cz = latToZ(lat);
+      const cy = Math.max(0.001, sampleBaseElevNorm(lat, lon));
+      const elevM = elevFallback != null ? elevFallback : (cy / 0.088) * 1000.0;
+      const tec = computeTectonicWeights(lat, lon, elevM);
+      return { cx, cy, cz, tec, lat, lon };
+    }
+
+    for (const pv of provinces || []) {
+      const startVert = col.vertexCount();
       const sig = CITY_SIGNATURES[pv.id];
       const reg = REGION_STYLES[pv.region] || REGION_STYLES["İç Anadolu"];
       const style = sig ? sig.style : reg.style;
-      const s = (sig ? sig.scale : 0.92 + ((pv.id * 17) % 10) * 0.020) * 1.30;
+      const s = (sig ? sig.scale : 0.88 + ((pv.id * 17) % 10) * 0.018) * 1.05;
       const baseCol = sig ? sig.base : reg.base;
       const accentCol = sig ? sig.accent : reg.accent;
-      const darkBase = [baseCol[0] * 0.62, baseCol[1] * 0.64, baseCol[2] * 0.68];
+      const roofCol = sig?.roof || reg.roof || [0.74, 0.38, 0.26];
+      const glassCol = [0.46, 0.68, 0.84];
+      const darkBase = [baseCol[0] * 0.64, baseCol[1] * 0.66, baseCol[2] * 0.70];
+      const rand = mulberry32(pv.id * 7919 + 1337);
 
-      const ctx = { cx, cy, cz, tec, lat: pv.lat, lon: pv.lon };
-      const baseDip = -0.022;
-      const plinthH = 0.014 * s;
-      pushBox(ctx, 0, baseDip, 0, 0.088 * s, plinthH - baseDip, 0.088 * s, darkBase, false);
+      // 1) LOD-0 UZAK GÖRÜNÜM KÜME İŞARETİ (Yakınlaşınca yumuşakça geri çekilir, yerini gerçek binalara bırakır)
+      const c0 = makeCtx(pv.lat, pv.lon, pv.elev || 500);
+      const macroDip = -0.016;
+      const plinthH = 0.008 * s;
+      col.pushBox(c0, 0, macroDip, 0, 0.056 * s, plinthH - macroDip, 0.056 * s, darkBase, 0.15);
+      col.pushBox(c0, -0.011 * s, plinthH, -0.006 * s, 0.018 * s, 0.052 * s, 0.018 * s, baseCol, 0.15);
+      col.pushBox(c0,  0.013 * s, plinthH,  0.008 * s, 0.016 * s, 0.036 * s, 0.016 * s, accentCol, 0.15);
 
+      // 2) SİMGESEL GERÇEK MİMARİ ANITLAR (Hem uzaktan hem yakından net görünür — tier = 0.55)
       if (style === "istanbul") {
-        pushBox(ctx, -0.022 * s, plinthH, -0.010 * s, 0.024 * s, 0.145 * s, 0.024 * s, baseCol, true);
-        pushBox(ctx, 0.022 * s, plinthH, 0.008 * s, 0.026 * s, 0.118 * s, 0.026 * s, baseCol, true);
-        pushBox(ctx, 0.000, plinthH, -0.022 * s, 0.020 * s, 0.095 * s, 0.020 * s, accentCol, true);
-        pushPyramidCap(ctx, 0.000, plinthH + 0.095 * s, -0.022 * s, 0.022 * s, 0.036 * s, 0.022 * s, accentCol);
-        pushBox(ctx, -0.024 * s, plinthH, 0.022 * s, 0.022 * s, 0.068 * s, 0.022 * s, baseCol, false);
-        pushBox(ctx, 0.026 * s, plinthH, -0.020 * s, 0.020 * s, 0.074 * s, 0.020 * s, baseCol, false);
+        // Sultanahmet / Ayasofya kubbe & 4 minare
+        col.pushMosqueLandmark(makeCtx(41.008, 28.978, 35), 0, 0, 1.05, [0.90, 0.84, 0.72], [0.68, 0.74, 0.80], 4);
+        // Galata Kulesi (Beyoğlu)
+        const galCtx = makeCtx(41.026, 28.974, 55);
+        col.pushBox(galCtx, 0, -0.014, 0, 0.011, 0.064, 0.011, [0.84, 0.78, 0.66], 0.55);
+        col.pushPyramidCap(galCtx, 0, 0.050, 0, 0.013, 0.022, 0.013, [0.46, 0.50, 0.56], 0.55);
+        // 15 Temmuz Şehitler Köprüsü (Boğaziçi Asma Köprüsü)
+        const brCtx = makeCtx(41.045, 29.034, 8);
+        col.pushSuspensionBridge(brCtx, 0.068, 0.016, 0.048, [0.92, 0.94, 0.98], [0.46, 0.52, 0.60], true);
       } else if (style === "ankara") {
-        pushBox(ctx, 0, plinthH, 0, 0.064 * s, 0.044 * s, 0.044 * s, baseCol, true);
-        pushBox(ctx, 0, plinthH + 0.044 * s, 0, 0.052 * s, 0.034 * s, 0.032 * s, accentCol, true);
-        pushBox(ctx, 0, plinthH + 0.078 * s, 0, 0.058 * s, 0.012 * s, 0.036 * s, [0.98, 0.92, 0.76], true);
-        pushBox(ctx, -0.030 * s, plinthH, 0.024 * s, 0.020 * s, 0.064 * s, 0.018 * s, baseCol, false);
-        pushBox(ctx, 0.030 * s, plinthH, -0.024 * s, 0.020 * s, 0.076 * s, 0.018 * s, baseCol, false);
+        // Anıtkabir (Rasattepe)
+        const anitCtx = makeCtx(39.925, 32.837, 905);
+        col.pushBox(anitCtx, 0, -0.016, 0, 0.044, 0.026, 0.030, [0.86, 0.80, 0.66], 0.55);
+        col.pushBox(anitCtx, 0, 0.010, 0, 0.034, 0.020, 0.020, [0.94, 0.86, 0.68], 0.55);
+        col.pushBox(anitCtx, 0, 0.030, 0, 0.038, 0.007, 0.024, [0.98, 0.94, 0.80], 0.55);
+        // Atakule (Çankaya)
+        const ataCtx = makeCtx(39.886, 32.856, 1040);
+        col.pushBox(ataCtx, 0, -0.014, 0, 0.008, 0.082, 0.008, [0.88, 0.88, 0.90], 0.55);
+        col.pushBox(ataCtx, 0, 0.060, 0, 0.018, 0.010, 0.018, [0.36, 0.78, 0.88], 0.55);
+        col.pushPyramidCap(ataCtx, 0, 0.070, 0, 0.012, 0.018, 0.012, [0.96, 0.78, 0.32], 0.55);
       } else if (style === "izmir") {
-        pushBox(ctx, 0, plinthH, 0, 0.020 * s, 0.112 * s, 0.020 * s, accentCol, true);
-        pushPyramidCap(ctx, 0, plinthH + 0.112 * s, 0, 0.022 * s, 0.030 * s, 0.022 * s, [0.96, 0.98, 1.0]);
-        pushBox(ctx, -0.026 * s, plinthH, 0.012 * s, 0.024 * s, 0.068 * s, 0.022 * s, baseCol, false);
-        pushBox(ctx, 0.026 * s, plinthH, -0.012 * s, 0.022 * s, 0.082 * s, 0.022 * s, baseCol, false);
-      } else if (style === "konya" || style === "ottoman") {
-        pushBox(ctx, 0, plinthH, 0, 0.052 * s, 0.054 * s, 0.052 * s, baseCol, true);
-        pushPyramidCap(ctx, 0, plinthH + 0.054 * s, 0, 0.044 * s, 0.052 * s, 0.044 * s, accentCol);
-        pushBox(ctx, -0.028 * s, plinthH, -0.024 * s, 0.012 * s, 0.098 * s, 0.012 * s, baseCol, true);
-        pushBox(ctx, 0.028 * s, plinthH, 0.024 * s, 0.012 * s, 0.086 * s, 0.012 * s, baseCol, false);
-      } else if (style === "monument") {
-        const leg = 0.012 * s;
-        const lh = 0.086 * s;
-        pushBox(ctx, -0.018 * s, plinthH, -0.018 * s, leg, lh, leg, baseCol, true);
-        pushBox(ctx,  0.018 * s, plinthH, -0.018 * s, leg, lh, leg, baseCol, true);
-        pushBox(ctx, -0.018 * s, plinthH,  0.018 * s, leg, lh, leg, baseCol, true);
-        pushBox(ctx,  0.018 * s, plinthH,  0.018 * s, leg, lh, leg, baseCol, true);
-        pushBox(ctx, 0, plinthH + lh, 0, 0.052 * s, 0.016 * s, 0.052 * s, accentCol, true);
-      } else if (style === "cappadocia") {
-        pushBox(ctx, 0, plinthH, 0, 0.022 * s, 0.072 * s, 0.022 * s, baseCol, true);
-        pushPyramidCap(ctx, 0, plinthH + 0.072 * s, 0, 0.028 * s, 0.036 * s, 0.028 * s, accentCol);
-        pushBox(ctx, -0.024 * s, plinthH, 0.016 * s, 0.018 * s, 0.052 * s, 0.018 * s, baseCol, false);
-        pushPyramidCap(ctx, -0.024 * s, plinthH + 0.052 * s, 0.016 * s, 0.022 * s, 0.026 * s, 0.022 * s, accentCol);
-        pushBox(ctx, 0.022 * s, plinthH, -0.014 * s, 0.016 * s, 0.044 * s, 0.016 * s, baseCol, false);
-      } else if (style === "citadel" || style === "terrace") {
-        pushBox(ctx, 0, plinthH, 0, 0.062 * s, 0.036 * s, 0.058 * s, baseCol, true);
-        pushBox(ctx, -0.006 * s, plinthH + 0.036 * s, -0.004 * s, 0.042 * s, 0.034 * s, 0.040 * s, accentCol, true);
-        pushBox(ctx, 0.022 * s, plinthH + 0.036 * s, 0.018 * s, 0.018 * s, 0.056 * s, 0.018 * s, baseCol, false);
-      } else if (style === "blacksea") {
-        pushBox(ctx, -0.014 * s, plinthH, -0.010 * s, 0.034 * s, 0.068 * s, 0.032 * s, baseCol, true);
-        pushPyramidCap(ctx, -0.014 * s, plinthH + 0.068 * s, -0.010 * s, 0.036 * s, 0.028 * s, 0.034 * s, accentCol);
-        pushBox(ctx, 0.022 * s, plinthH, 0.016 * s, 0.028 * s, 0.048 * s, 0.026 * s, baseCol, false);
+        // Konak Saat Kulesi
+        const konCtx = makeCtx(38.419, 27.129, 10);
+        col.pushBox(konCtx, 0, -0.012, 0, 0.010, 0.056, 0.010, [0.92, 0.86, 0.74], 0.55);
+        col.pushPyramidCap(konCtx, 0, 0.044, 0, 0.012, 0.016, 0.012, accentCol, 0.55);
+        // Bayraklı Folkart İkiz Kuleler
+        const bayCtx = makeCtx(38.455, 27.176, 15);
+        col.pushBox(bayCtx, -0.011, -0.012, 0, 0.013, 0.096, 0.013, glassCol, 0.55);
+        col.pushBox(bayCtx,  0.011, -0.012, 0.004, 0.013, 0.096, 0.013, glassCol, 0.55);
+      } else if (style === "konya") {
+        // Mevlana Türbesi (Kubbe-i Hadra turkuaz kubbe)
+        col.pushMosqueLandmark(makeCtx(37.871, 32.505, 1020), 0, 0, 1.0, [0.88, 0.82, 0.70], [0.10, 0.76, 0.62], 2);
+      } else if (style === "ottoman") {
+        col.pushMosqueLandmark(c0, 0, 0, 0.96, [0.88, 0.84, 0.76], accentCol, pv.id === 22 ? 4 : 2);
+      } else if (style === "adana") {
+        col.pushMosqueLandmark(makeCtx(36.991, 35.334, 24), 0, 0, 0.98, [0.92, 0.86, 0.74], [0.76, 0.80, 0.84], 4);
+      } else if (style === "canakkale") {
+        // 1915 Çanakkale Asma Köprüsü (Lapseki - Gelibolu)
+        const ckBr = makeCtx(40.340, 26.638, 6);
+        col.pushSuspensionBridge(ckBr, 0.072, 0.018, 0.056, [0.88, 0.24, 0.24], [0.54, 0.58, 0.64], true);
+        // Şehitler Abidesi (Gelibolu)
+        const abCtx = makeCtx(40.050, 26.218, 45);
+        for (const [lx, lz] of [[-0.009, -0.009], [0.009, -0.009], [-0.009, 0.009], [0.009, 0.009]]) {
+          col.pushBox(abCtx, lx, -0.012, lz, 0.006, 0.056, 0.006, [0.86, 0.84, 0.80], 0.55);
+        }
+        col.pushBox(abCtx, 0, 0.044, 0, 0.028, 0.009, 0.028, accentCol, 0.55);
+      } else if (style === "diyarbakir") {
+        // Bazalt Sur Kalesi
+        col.pushBox(c0, 0, -0.014, 0, 0.044, 0.022, 0.040, [0.36, 0.38, 0.42], 0.55);
+        col.pushBox(c0, 0, 0.008, 0, 0.024, 0.024, 0.022, accentCol, 0.55);
       } else if (style === "highland") {
-        pushBox(ctx, 0, plinthH, 0, 0.052 * s, 0.048 * s, 0.044 * s, baseCol, true);
-        pushBox(ctx, -0.016 * s, plinthH + 0.048 * s, 0, 0.015 * s, 0.046 * s, 0.015 * s, accentCol, true);
-        pushBox(ctx,  0.016 * s, plinthH + 0.048 * s, 0, 0.015 * s, 0.046 * s, 0.015 * s, accentCol, true);
-      } else if (style === "coastal") {
-        pushBox(ctx, -0.014 * s, plinthH, 0, 0.034 * s, 0.066 * s, 0.034 * s, baseCol, true);
-        pushBox(ctx, -0.014 * s, plinthH + 0.066 * s, 0, 0.026 * s, 0.014 * s, 0.026 * s, accentCol, true);
-        pushBox(ctx, 0.022 * s, plinthH, 0.014 * s, 0.026 * s, 0.048 * s, 0.026 * s, baseCol, false);
-        pushBox(ctx, 0.016 * s, plinthH, -0.020 * s, 0.022 * s, 0.038 * s, 0.022 * s, baseCol, false);
-      } else if (style === "metropolis") {
-        pushBox(ctx, -0.014 * s, plinthH, -0.010 * s, 0.026 * s, 0.104 * s, 0.026 * s, baseCol, true);
-        pushBox(ctx, -0.014 * s, plinthH + 0.104 * s, -0.010 * s, 0.020 * s, 0.012 * s, 0.020 * s, accentCol, true);
-        pushBox(ctx, 0.020 * s, plinthH, 0.012 * s, 0.026 * s, 0.076 * s, 0.026 * s, baseCol, false);
-        pushBox(ctx, 0.018 * s, plinthH, -0.020 * s, 0.022 * s, 0.058 * s, 0.022 * s, baseCol, false);
+        // Çifte Minareli Medrese silueti
+        col.pushBox(c0, 0, -0.014, 0, 0.032, 0.028, 0.026, baseCol, 0.55);
+        col.pushBox(c0, -0.010, 0.014, 0, 0.007, 0.038, 0.007, accentCol, 0.55);
+        col.pushBox(c0,  0.010, 0.014, 0, 0.007, 0.038, 0.007, accentCol, 0.55);
+      } else if (style === "cappadocia") {
+        // Peri Bacaları & Kaya Kalesi
+        col.pushBox(c0, 0, -0.014, 0, 0.015, 0.050, 0.015, baseCol, 0.55);
+        col.pushPyramidCap(c0, 0, 0.036, 0, 0.020, 0.024, 0.020, accentCol, 0.55);
+        col.pushBox(c0, -0.018, -0.014, 0.012, 0.012, 0.036, 0.012, baseCol, 0.55);
+        col.pushPyramidCap(c0, -0.018, 0.022, 0.012, 0.016, 0.018, 0.016, accentCol, 0.55);
       } else {
-        const hMain = (0.064 + ((pv.id * 11) % 7) * 0.005) * s;
-        pushBox(ctx, -0.008 * s, plinthH, -0.006 * s, 0.036 * s, hMain, 0.036 * s, baseCol, true);
-        pushPyramidCap(ctx, -0.008 * s, plinthH + hMain, -0.006 * s, 0.034 * s, 0.024 * s, 0.034 * s, accentCol);
-        pushBox(ctx, 0.022 * s, plinthH, 0.018 * s, 0.026 * s, hMain * 0.64, 0.024 * s, baseCol, false);
+        // Şehir merkezi simgesel kule/kubbe
+        col.pushBox(c0, 0, -0.014, 0, 0.022 * s, 0.038 * s, 0.022 * s, baseCol, 0.55);
+        col.pushPyramidCap(c0, 0, 0.024 * s, 0, 0.022 * s, 0.016 * s, 0.022 * s, accentCol, 0.55);
       }
 
-      const endVert = localPos.length / 3;
+      // 3) LOD-1 GERÇEK COĞRAFİ MAHALLE & İLÇE YAYILIMI (Yakınlaştıkça topoğrafyadan yükselir!)
+      const districts = CITY_DISTRICTS[pv.id];
+      const clusterList = districts || [
+        [pv.lat, pv.lon, "historic", 0.022, 8, 0.034],
+        [pv.lat + 0.012, pv.lon + 0.016, "mid", 0.026, 7, 0.030],
+        [pv.lat - 0.010, pv.lon - 0.016, "suburb", 0.026, 6, 0.024]
+      ];
+
+      for (const [dLat, dLon, kind, radDeg, count, maxH] of clusterList) {
+        let placed = 0;
+        let tries = 0;
+        while (placed < count && tries < count * 4) {
+          tries++;
+          const ang = rand() * Math.PI * 2;
+          const rFrac = Math.pow(rand(), 0.68);
+          const bLat = dLat + Math.sin(ang) * radDeg * rFrac * 0.85;
+          const bLon = dLon + Math.cos(ang) * radDeg * rFrac * 1.15;
+          if (grid && !isGridLandBuildable(grid, bLat, bLon, 15.0)) continue;
+
+          const bCtx = makeCtx(bLat, bLon, null);
+          const coreFactor = 1.0 - rFrac * 0.55;
+          const h = maxH * (0.38 + rand() * 0.62) * coreFactor;
+          const w = (kind === "cbd" ? 0.0085 : kind === "suburb" ? 0.0125 : 0.0105) * (0.72 + rand() * 0.65);
+          const d = w * (0.70 + rand() * 0.60);
+          const dip = -0.012;
+          const shade = 0.86 + rand() * 0.24;
+
+          if (kind === "cbd") {
+            const cRgb = [clamp(glassCol[0] * shade, 0, 1), clamp(glassCol[1] * shade, 0, 1), clamp(glassCol[2] * shade, 0, 1)];
+            col.pushBox(bCtx, 0, dip, 0, w, h - dip, d, cRgb, 1.2);
+            // Modern kademeli gökdelen üst çekirdeği
+            if (h > 0.048 && rand() > 0.35) {
+              col.pushBox(bCtx, 0, h, 0, w * 0.64, h * 0.24, d * 0.64, [clamp(cRgb[0] * 1.12, 0, 1), clamp(cRgb[1] * 1.12, 0, 1), clamp(cRgb[2] * 1.14, 0, 1)], 1.2);
+            }
+          } else if (kind === "historic") {
+            const wRgb = [clamp(baseCol[0] * shade, 0, 1), clamp(baseCol[1] * shade, 0, 1), clamp(baseCol[2] * shade, 0, 1)];
+            col.pushBox(bCtx, 0, dip, 0, w, h - dip, d, wRgb, 3.2);
+            if (rand() > 0.25) {
+              const rRgb = [clamp(roofCol[0] * shade, 0, 1), clamp(roofCol[1] * shade, 0, 1), clamp(roofCol[2] * shade, 0, 1)];
+              col.pushPyramidCap(bCtx, 0, h, 0, w * 1.04, Math.min(0.011, w * 0.55), d * 1.04, rRgb, 3.2);
+            }
+          } else {
+            const wRgb = [clamp(baseCol[0] * shade * 1.02, 0, 1), clamp(baseCol[1] * shade * 1.02, 0, 1), clamp(baseCol[2] * shade * 1.02, 0, 1)];
+            col.pushBox(bCtx, 0, dip, 0, w, h - dip, d, wRgb, 2.2);
+            if (rand() > 0.30) {
+              const rRgb = [clamp(roofCol[0] * shade, 0, 1), clamp(roofCol[1] * shade, 0, 1), clamp(roofCol[2] * shade, 0, 1)];
+              col.pushPyramidCap(bCtx, 0, h, 0, w * 1.02, Math.min(0.009, w * 0.48), d * 1.02, rRgb, 2.2);
+            }
+          }
+          placed++;
+        }
+      }
+
+      const endVert = col.vertexCount();
       cityRanges.push({ id: pv.id, startVert, count: endVert - startVert });
     }
 
     return {
-      localPos: new Float32Array(localPos),
-      centers: new Float32Array(centers),
-      normals: new Float32Array(normals),
-      colors: new Float32Array(colors),
-      tectonics: new Float32Array(tectonics),
-      cityInfos: new Float32Array(cityInfos),
+      localPos: new Float32Array(col.localPos),
+      centers: new Float32Array(col.centers),
+      normals: new Float32Array(col.normals),
+      colors: new Float32Array(col.colors),
+      tectonics: new Float32Array(col.tectonics),
+      cityInfos: new Float32Array(col.cityInfos),
       cityRanges,
-      vertexCount: localPos.length / 3
+      vertexCount: col.vertexCount()
+    };
+  }
+
+  /**
+   * Canlı ArcGIS World Imagery uydu görüntüsünü (512x512 canvas) piksel düzeyinde analiz ederek
+   * deniz, göl, orman ve çıplak dağları ayıklar; yalnızca gerçek yapılaşmış kentsel dokunun
+   * üzerine yüzlerce detaylı LOD-2 3D bina yerleştirir.
+   */
+  function buildSatelliteCityMesh(canvas, bounds, grid, sampleBaseElevNorm, lonToX, latToZ, centerProv) {
+    const [lonW, lonE, latS, latN] = bounds;
+    const w = canvas.width;
+    const h = canvas.height;
+    let imgData;
+    try {
+      const ctx2d = canvas.getContext("2d", { willReadFrequently: true });
+      imgData = ctx2d.getImageData(0, 0, w, h).data;
+    } catch (_) {
+      return null;
+    }
+
+    const col = createCityMeshCollector();
+    const gridN = 46;
+    const pad = 0.10; // Dış yumuşatma çerçevesinden uzak dur
+    const candidates = [];
+
+    for (let gy = 0; gy < gridN; gy++) {
+      const v = pad + (gy / (gridN - 1)) * (1 - 2 * pad);
+      const lat = latN - v * (latN - latS);
+      const py0 = Math.floor(v * h);
+      for (let gx = 0; gx < gridN; gx++) {
+        const u = pad + (gx / (gridN - 1)) * (1 - 2 * pad);
+        const lon = lonW + u * (lonE - lonW);
+        const px0 = Math.floor(u * w);
+
+        // Yumuşak dairesel uydu yaması içinde kal
+        const ru = (u - 0.5) * 2.0;
+        const rv = (v - 0.5) * 2.0;
+        const rDist = Math.hypot(ru, rv);
+        if (rDist > 0.84) continue;
+
+        if (grid && !isGridLandBuildable(grid, lat, lon, 16.0)) continue;
+
+        // 7x7 uydu penceresinden ortalama RGB, bitki indeksi (ExG), su maskesi ve çatı/sokak kontrastı (texVar)
+        let sumR = 0, sumG = 0, sumB = 0, sumL = 0, sumL2 = 0, nPx = 0;
+        let warmRoofPx = 0, brightPx = 0;
+        for (let dy = -3; dy <= 3; dy++) {
+          const py = clamp(py0 + dy, 0, h - 1);
+          for (let dx = -3; dx <= 3; dx++) {
+            const px = clamp(px0 + dx, 0, w - 1);
+            const idx = (py * w + px) * 4;
+            const r = imgData[idx];
+            const g = imgData[idx + 1];
+            const b = imgData[idx + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            sumR += r; sumG += g; sumB += b;
+            sumL += lum; sumL2 += lum * lum;
+            if (r > g + 10 && r > b + 16 && lum > 68 && lum < 210) warmRoofPx++;
+            if (lum > 145 && Math.abs(r - b) < 28) brightPx++;
+            nPx++;
+          }
+        }
+        const mR = sumR / nPx;
+        const mG = sumG / nPx;
+        const mB = sumB / nPx;
+        const mL = sumL / nPx;
+        const lStd = Math.sqrt(Math.max(0, sumL2 / nPx - mL * mL));
+
+        // 1) Su reddi (Boğaz, Körfez, deniz, göl, nehir)
+        if (mL < 62 && mB >= mR - 6) continue;
+        if (mB > mR + 12 && mB > mG + 6 && mL < 130) continue;
+
+        // 2) Bitki örtüsü / orman / tarım parseli reddi (ExG)
+        const exG = mG - 0.5 * (mR + mB);
+        if (exG > 6.5) continue;
+        if (mG > mR + 5 && mG > mB + 6) continue;
+
+        // 3) Kentsel çatı/sokak dokusu skoru (yüksek yerel kontrast + yapısal yansıma)
+        const roofFrac = warmRoofPx / nPx;
+        const brightFrac = brightPx / nPx;
+        const urbanScore = lStd * 0.82 + roofFrac * 42.0 + brightFrac * 26.0 + (mL > 85 && mL < 225 ? 8.0 : 0.0) - Math.max(0, exG) * 3.0;
+        const minStd = roofFrac >= 0.16 ? 9.5 : 13.5;
+        if (urbanScore < 24.0 || lStd < minStd) continue;
+
+        candidates.push({
+          lat, lon, u, v, rDist,
+          mR, mG, mB, mL, lStd, roofFrac, brightFrac, urbanScore
+        });
+      }
+    }
+
+    // En yüksek kentsel güven skoruna sahip ilk 720 gerçek yapı hücresini seç
+    candidates.sort((a, b) => b.urbanScore - a.urbanScore);
+    const selected = candidates.slice(0, 720);
+    const seedBase = (centerProv?.id || 34) * 9973 + Math.round(lonW * 100);
+    const rand = mulberry32(seedBase);
+    const cellW = ((lonE - lonW) * (1 - 2 * pad)) / gridN;
+
+    for (let i = 0; i < selected.length; i++) {
+      const it = selected[i];
+      const jitterLat = (rand() - 0.5) * cellW * 0.45;
+      const jitterLon = (rand() - 0.5) * cellW * 0.45;
+      const bLat = it.lat + jitterLat;
+      const bLon = it.lon + jitterLon;
+      const cx = lonToX(bLon);
+      const cz = latToZ(bLat);
+      const cy = Math.max(0.001, sampleBaseElevNorm(bLat, bLon));
+      const elevM = (cy / 0.088) * 1000.0;
+      const tec = computeTectonicWeights(bLat, bLon, elevM);
+      const bCtx = { cx, cy, cz, tec, lat: bLat, lon: bLon };
+
+      const densityNorm = clamp((it.urbanScore - 24) / 42, 0, 1);
+      const centerBoost = 1.0 - it.rDist * 0.45;
+      const isGlassCbd = it.brightFrac > 0.28 && it.roofFrac < 0.14 && densityNorm > 0.45 && it.rDist < 0.55;
+      const isTerracotta = it.roofFrac >= 0.14 || (it.mR > it.mG + 7 && it.mR > it.mB + 10);
+
+      const bw = clamp(cellW * 0.56 * (0.72 + rand() * 0.58), 0.0042, 0.0115);
+      const bd = bw * (0.68 + rand() * 0.62);
+      const dip = -0.010;
+
+      if (isGlassCbd) {
+        const bh = (0.022 + densityNorm * 0.048 * centerBoost) * (0.75 + rand() * 0.55);
+        const tint = 0.85 + rand() * 0.25;
+        const gCol = [clamp(0.46 * tint, 0, 1), clamp(0.68 * tint, 0, 1), clamp(0.84 * tint, 0, 1)];
+        col.pushBox(bCtx, 0, dip, 0, bw * 0.88, bh - dip, bd * 0.88, gCol, 4.2);
+        if (bh > 0.042 && rand() > 0.4) {
+          col.pushBox(bCtx, 0, bh, 0, bw * 0.56, bh * 0.22, bd * 0.56, [clamp(gCol[0] * 1.12, 0, 1), clamp(gCol[1] * 1.12, 0, 1), clamp(gCol[2] * 1.15, 0, 1)], 4.2);
+        }
+      } else if (isTerracotta) {
+        const bh = (0.011 + densityNorm * 0.022 * centerBoost) * (0.72 + rand() * 0.56);
+        const wallR = clamp((it.mR / 255) * 0.35 + 0.58, 0.62, 0.90);
+        const wallG = clamp((it.mG / 255) * 0.35 + 0.54, 0.58, 0.86);
+        const wallB = clamp((it.mB / 255) * 0.35 + 0.48, 0.50, 0.80);
+        col.pushBox(bCtx, 0, dip, 0, bw, bh - dip, bd, [wallR, wallG, wallB], 5.2);
+        const rR = clamp((it.mR / 255) * 0.45 + 0.46, 0.64, 0.88);
+        const rG = clamp((it.mG / 255) * 0.35 + 0.20, 0.30, 0.48);
+        const rB = clamp((it.mB / 255) * 0.30 + 0.14, 0.20, 0.34);
+        col.pushPyramidCap(bCtx, 0, bh, 0, bw * 1.03, Math.min(0.0065, bw * 0.45), bd * 1.03, [rR, rG, rB], 5.2);
+      } else {
+        const bh = (0.012 + densityNorm * 0.028 * centerBoost) * (0.70 + rand() * 0.55);
+        const lMix = clamp((it.mL / 255) * 0.42 + 0.46, 0.56, 0.90);
+        col.pushBox(bCtx, 0, dip, 0, bw * 1.05, bh - dip, bd * 1.05, [lMix, lMix * 0.99, lMix * 0.97], 6.2);
+      }
+    }
+
+    return {
+      localPos: new Float32Array(col.localPos),
+      centers: new Float32Array(col.centers),
+      normals: new Float32Array(col.normals),
+      colors: new Float32Array(col.colors),
+      tectonics: new Float32Array(col.tectonics),
+      cityInfos: new Float32Array(col.cityInfos),
+      vertexCount: col.vertexCount(),
+      buildingCount: selected.length
     };
   }
 
@@ -2108,6 +2538,7 @@
     mmiLabel,
     mmiToRgb,
     mmiBadgeColor,
-    buildCityBlocksMesh
+    buildCityBlocksMesh,
+    buildSatelliteCityMesh
   };
 })();
