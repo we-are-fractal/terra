@@ -2376,6 +2376,345 @@ button:active:not(:disabled) {
 }
 
 /* =========================================================================
+   3D DOĞA SİMÜLASYON STÜDYOSU (YAĞMUR · DEPREM · JEOLOJİK ZAMAN)
+   ========================================================================= */
+.sim-launch-btn.is-active {
+  background: #064e3b;
+  border-color: var(--accent-emerald-light);
+  color: #ffffff;
+}
+
+.geo-era-banner {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(16, 22, 29, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #f8fafc;
+  padding: 6px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-floating);
+}
+
+.geo-era-pill {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 700;
+  background: #78350f;
+  color: #fffbeb;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.sim-studio-panel {
+  pointer-events: auto;
+  width: 300px;
+  max-height: calc(100vh - 170px);
+  overflow-y: auto;
+  background: rgba(16, 22, 29, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: var(--shadow-floating);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.sim-studio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sim-studio-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  flex: 1;
+  gap: 3px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.sim-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 5px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease-out-quart), color 0.16s var(--ease-out-quart), border-color 0.16s var(--ease-out-quart);
+}
+
+.sim-tab:hover {
+  color: #ffffff;
+}
+
+.sim-tab.active {
+  background: var(--bg-card-hover);
+  border-color: var(--border-subtle);
+  color: #ffffff;
+}
+
+.sim-close-btn {
+  background: transparent;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sim-close-btn:hover {
+  color: #ffffff;
+  border-color: var(--border-subtle);
+  background: var(--bg-card);
+}
+
+.sim-pane {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sim-pane.active {
+  display: flex;
+}
+
+.sim-primary-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sim-action-btn {
+  flex: 1;
+  background: #064e3b;
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  color: #ecfdf5;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease-out-quart), border-color 0.16s var(--ease-out-quart);
+}
+
+.sim-action-btn:hover {
+  background: #047857;
+  border-color: #6ee7b7;
+}
+
+.sim-action-btn.is-running {
+  background: #78350f;
+  border-color: var(--accent-amber-light);
+  color: #fffbeb;
+}
+
+.sim-quake-btn {
+  background: #881337;
+  border-color: rgba(251, 113, 133, 0.72);
+  color: #fff1f2;
+}
+
+.sim-quake-btn:hover {
+  background: #be123c;
+  border-color: #fda4af;
+}
+
+.sim-inline-select {
+  background: var(--bg-deep);
+  color: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sim-mini-btn {
+  background: var(--bg-card);
+  color: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sim-mini-btn:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--accent-amber-light);
+}
+
+.sim-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sim-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.sim-chip {
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-hairline);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 0.15s var(--ease-out-quart), color 0.15s var(--ease-out-quart), border-color 0.15s var(--ease-out-quart);
+}
+
+.sim-chip:hover {
+  background: var(--bg-card-hover);
+  color: #ffffff;
+  border-color: var(--border-subtle);
+}
+
+.sim-check-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sim-sub-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sim-telemetry {
+  background: var(--bg-deep);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.sim-telemetry strong {
+  color: #ffffff;
+  font-family: var(--font-mono);
+}
+
+.sim-impact-box {
+  background: var(--bg-deep);
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sim-impact-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: #fda4af;
+}
+
+.sim-impact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sim-impact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sim-impact-row:hover {
+  background: var(--bg-card-hover);
+  border-color: rgba(251, 113, 133, 0.55);
+}
+
+.sim-impact-row strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: #fbbf24;
+}
+
+.geo-readout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.geo-time-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.geo-era-badge {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #78350f;
+  color: #fffbeb;
+}
+
+.geo-era-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-amber-light);
+  margin-top: -4px;
+}
+
+.geo-axis-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* =========================================================================
    DUYARLI YERLEŞİM (1120px · 900px · 680px · 420px / 320px SIFIR TAŞMA)
    ========================================================================= */
 @media (max-width: 1120px) {
@@ -2456,8 +2795,10 @@ button:active:not(:disabled) {
   .hover-hud {
     display: none;
   }
-  .view-popover-panel {
-    width: min(280px, calc(100vw - 24px));
+  .view-popover-panel,
+  .sim-studio-panel {
+    width: min(286px, calc(100vw - 24px));
+    max-height: 44vh;
   }
   .parcel-summary-strip {
     grid-template-columns: minmax(0, 1fr);

@@ -124,12 +124,124 @@
               <span><strong>Kıyaslama Modu:</strong> Haritadan 2. bir noktaya tıklayın (3D kesit otomatik oluşur).</span>
               <button type="button" id="btnClearCompare" class="mini-close">Kapat</button>
             </div>
+
+            <!-- Aktif Jeolojik Zaman Göstergesi (Zaman != 0 My iken panel kapalı olsa da görünür) -->
+            <div id="geoEraBanner" class="geo-era-banner hidden" role="status" aria-live="polite">
+              <span class="geo-era-pill" id="geoBannerYear">-32.0 My</span>
+              <span id="geoBannerTitle">Alp-Himalaya Orojenezi</span>
+              <button type="button" id="btnGeoBannerReset" class="mini-close">Günümüz</button>
+            </div>
+
+            <!-- 3D DOĞA SİMÜLASYON STÜDYOSU (Yağmur · Deprem · Jeolojik Zaman & Kıta Kayması) -->
+            <section id="simStudioPanel" class="sim-studio-panel hidden" aria-label="3D doğa simülasyonu kontrolleri">
+              <div class="sim-studio-head">
+                <div class="sim-studio-tabs" role="tablist" aria-label="Simülasyon modları">
+                  <button type="button" class="sim-tab active" role="tab" aria-selected="true" data-simtab="simTabRain">Yağmur</button>
+                  <button type="button" class="sim-tab" role="tab" aria-selected="false" data-simtab="simTabQuake">Deprem</button>
+                  <button type="button" class="sim-tab" role="tab" aria-selected="false" data-simtab="simTabGeo">Jeoloji</button>
+                </div>
+                <button type="button" id="btnCloseSimStudio" class="sim-close-btn" aria-label="Simülasyon panelini kapat" title="Kapat">✕</button>
+              </div>
+
+              <!-- 1. YAĞMUR SİMÜLASYONU -->
+              <div id="simTabRain" class="sim-pane active" role="tabpanel">
+                <div class="sim-primary-row">
+                  <button type="button" id="btnToggleRain" class="sim-action-btn" aria-pressed="false">Yağmuru Başlat</button>
+                  <select id="selectRainScope" class="sim-inline-select" aria-label="Yağmur etki alanı">
+                    <option value="all">Tüm Türkiye</option>
+                    <option value="local">Seçili Bölge</option>
+                  </select>
+                </div>
+                <label class="popover-row">
+                  <span>Yağış Şiddeti: <strong id="lblRainIntensity">%65 · Sağanak (78 mm/sa)</strong></span>
+                  <input type="range" id="sliderRainIntensity" min="10" max="100" step="5" value="65" />
+                </label>
+                <div class="sim-preset-row">
+                  <button type="button" class="sim-chip" data-rain="25">Çiseleme</button>
+                  <button type="button" class="sim-chip" data-rain="60">Sağanak</button>
+                  <button type="button" class="sim-chip" data-rain="100">Fırtına</button>
+                </div>
+                <div id="rainStatusReadout" class="sim-telemetry">
+                  Yağmur kapalı · Başlattığınızda rüzgar yönlü 3D yağış, vadi sel birikimi ve dik yamaç doygunluğu oluşur.
+                </div>
+              </div>
+
+              <!-- 2. DEPREM & SİSMİK DALGA SİMÜLASYONU -->
+              <div id="simTabQuake" class="sim-pane" role="tabpanel">
+                <label class="popover-row">
+                  <span>Deprem Büyüklüğü: <strong id="lblQuakeMag">Mw 7.2 · Çok Güçlü</strong></span>
+                  <input type="range" id="sliderQuakeMag" min="4.0" max="8.5" step="0.1" value="7.2" />
+                </label>
+                <div class="sim-primary-row">
+                  <button type="button" id="btnTriggerQuake" class="sim-action-btn sim-quake-btn">Deprem Yarat</button>
+                  <select id="selectQuakeDepth" class="sim-inline-select" aria-label="Odak derinliği">
+                    <option value="7">7 km (Sığ)</option>
+                    <option value="12" selected>12 km (Orta)</option>
+                    <option value="32">32 km (Derin)</option>
+                  </select>
+                </div>
+                <div class="sim-check-group">
+                  <label class="popover-check">
+                    <input type="checkbox" id="chkQuakeClickMode" />
+                    <span>Haritada tıkladığım yerde deprem yarat</span>
+                  </label>
+                  <label class="popover-check">
+                    <input type="checkbox" id="chkSimFaults" />
+                    <span>Aktif fay hatlarını göster (KAF · DAF)</span>
+                  </label>
+                </div>
+                <div class="sim-sub-label">Gerçek Fay Senaryoları</div>
+                <div id="quakePresetGrid" class="sim-preset-grid"></div>
+                <div id="quakeImpactBox" class="sim-impact-box hidden"></div>
+              </div>
+
+              <!-- 3. JEOLOJİK ZAMAN, YER ŞEKİLLERİ & KITA KAYMASI -->
+              <div id="simTabGeo" class="sim-pane" role="tabpanel">
+                <div class="geo-readout-head">
+                  <strong id="lblGeoTime" class="geo-time-val">0.0 My</strong>
+                  <span id="lblGeoTag" class="geo-era-badge">GÜNÜMÜZ</span>
+                </div>
+                <div id="lblGeoEra" class="geo-era-name">Holosen — Modern Türkiye Topoğrafyası</div>
+                <label class="popover-row">
+                  <input type="range" id="sliderGeoTime" min="-65" max="25" step="0.5" value="0" aria-label="Jeolojik zaman milyon yıl" />
+                  <span class="geo-axis-ticks"><span>-65 My (Tetis)</span><span>0 My</span><span>+25 My</span></span>
+                </label>
+                <div class="sim-primary-row">
+                  <button type="button" id="btnGeoPlay" class="sim-action-btn" aria-pressed="false">▶ Zamanı Hızlandır</button>
+                  <select id="selectGeoSpeed" class="sim-inline-select" aria-label="Zaman hızlandırma oranı">
+                    <option value="2">2 My/sn</option>
+                    <option value="6" selected>6 My/sn</option>
+                    <option value="14">14 My/sn</option>
+                    <option value="26">26 My/sn</option>
+                  </select>
+                  <button type="button" id="btnGeoReset" class="sim-mini-btn" title="Günümüze dön (0 My)">0 My</button>
+                </div>
+                <div class="sim-preset-row">
+                  <button type="button" class="sim-chip" data-geotime="-65">Tetis</button>
+                  <button type="button" class="sim-chip" data-geotime="-26">Orojenez</button>
+                  <button type="button" class="sim-chip" data-geotime="-10">Çarpışma</button>
+                  <button type="button" class="sim-chip" data-geotime="0">Günümüz</button>
+                  <button type="button" class="sim-chip" data-geotime="22">+22 My</button>
+                </div>
+                <div id="lblGeoDesc" class="sim-telemetry">
+                  Zamanı -65 My'dan hızlandırarak Tetis Denizi'nin çekilişini, dağların kıvrılarak yükselişini ve Anadolu-Arap levha kaymasını izleyin.
+                </div>
+                <label class="popover-check">
+                  <input type="checkbox" id="chkSimCities" checked />
+                  <span>81 il merkezi 3D şehir blokları</span>
+                </label>
+              </div>
+            </section>
           </div>
 
           <div class="map-top-right">
             <div id="hoverHud" class="hover-hud is-idle" aria-live="off">
               <span id="hoverCoords"></span>
             </div>
+
+            <button type="button" id="btnSimStudio" class="map-tool-btn sim-launch-btn" aria-expanded="false" aria-controls="simStudioPanel" title="Aktif Yağmur, Deprem ve Jeolojik Zaman Simülasyonu">
+              Simülasyon
+            </button>
 
             <button type="button" id="btnCompareToggle" class="map-tool-btn" aria-pressed="false" title="İki konumu yan yana ve 3D yükselti kesitiyle kıyasla">
               Kıyasla
@@ -148,6 +260,14 @@
                   <label class="popover-row" title="Mevsimsel güneş açısına göre yamaç gölgelerini simüle eder">
                     <span>Güneş Mevsimi: <strong id="lblSunSeason">Ekinoks</strong></span>
                     <input type="range" id="sliderSunSeason" min="-1" max="1" step="0.1" value="0" />
+                  </label>
+                  <label class="popover-check">
+                    <input type="checkbox" id="chkCities3D" checked />
+                    <span>81 il 3D şehir blokları</span>
+                  </label>
+                  <label class="popover-check">
+                    <input type="checkbox" id="chkFaultLines" />
+                    <span>Aktif fay hatları (KAF · DAF)</span>
                   </label>
                   <label class="popover-check">
                     <input type="checkbox" id="chkWindAnim" checked />
@@ -582,6 +702,7 @@
   <script src="js/ml_predictor.js"></script>
   <script src="js/timestral_engine.js"></script>
   <script src="js/search_parcel.js"></script>
+  <script src="js/earth_sim.js"></script>
   <script src="js/webgl_terrain.js"></script>
   <script src="js/live_map.js"></script>
   <script src="js/app.js"></script>

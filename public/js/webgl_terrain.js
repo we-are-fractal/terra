@@ -265,91 +265,179 @@
     }
   };
 
-  // Vertex Shader: Deniz, Göl, Eğim ve Rakım bilgileri ayrı kanallarda aktarılır (üçgen kenarı taşması sıfır!)
+  // Vertex Shader: Deniz, Göl, Eğim, Rakım + Levha Tektoniği (Kıta Kayması/Orojenez) + 3D Sismik Dalga
   const VERT_SRC = `
     attribute vec3 aPos;
     attribute vec3 aNormal;
     attribute vec3 aColor;
-    attribute vec4 aMeta; // x: isSea (0/1), y: isLake (0/1), z: elev_m, w: slope_deg
+    attribute vec4 aMeta;     // x: isSea (0/1), y: isLake (0/1), z: elev_m, w: slope_deg
+    attribute vec4 aTectonic; // x: wAnatolia, y: wArabia, z: wEurasia, w: orogenyWeight
 
     uniform mat4 uVP;
     uniform float uExag;
+    uniform float uGeoTime;     // -65.0 .. +25.0 Milyon Yıl (0 = Günümüz)
+    uniform vec4 uQuake;        // xy: epiXZ, z: mag, w: elapsedSec
+    uniform float uQuakeActive; // 0.0 veya 1.0
 
     varying vec3 vNormal;
     varying vec3 vColor;
     varying vec4 vMeta;
     varying vec3 vWorldPos;
+    varying float vPaleoElev;
 
     void main() {
-      float y = aMeta.x > 0.5 ? -0.008 : aPos.y * uExag;
-      vec3 wp = vec3(aPos.x, y, aPos.z);
-      vec3 n = normalize(vec3(aNormal.x * uExag, aNormal.y, aNormal.z * uExag));
+      float isSea = aMeta.x;
+      float t = clamp(uGeoTime, -65.0, 25.0);
+
+      // 1) Kıta & Levha Kayması (Yatay XZ yer değiştirme)
+      float anatoliaEscape = t >= 0.0
+        ? t * 0.048
+        : max(-15.0, t) * 0.042 + min(0.0, t + 15.0) * 0.012;
+      float arabiaNorth = t * 0.036;
+      float eurasiaShiftZ = t * 0.004;
+
+      float landMask = 1.0 - smoothstep(0.45, 0.55, isSea);
+      float driftFactor = mix(0.25, 1.0, landMask);
+      float dx = (-aTectonic.x * anatoliaEscape + aTectonic.y * (t * 0.005)) * driftFactor;
+      float dz = (aTectonic.x * (anatoliaEscape * 0.24) - aTectonic.y * arabiaNorth + aTectonic.z * eurasiaShiftZ) * driftFactor;
+
+      // 2) Yer Şekilleri Oluşumu (Orojenez, Kıvrılma ve Tetis Denizi Seviyesi)
+      float pastNorm = clamp(-t / 65.0, 0.0, 1.0);
+      float futureNorm = clamp(t / 25.0, 0.0, 1.0);
+      float upliftScale = mix(1.0, 0.14 + 0.20 * (1.0 - aTectonic.w), pow(pastNorm, 0.72));
+      upliftScale += futureNorm * (0.28 * aTectonic.w + 0.22 * aTectonic.y);
+
+      float tethysDropM = smoothstep(8.0, 58.0, -t) * (860.0 * (0.52 + 0.48 * aTectonic.w));
+      float paleoElevM = isSea > 0.5 ? aMeta.z : (aMeta.z * upliftScale - tethysDropM);
+
+      float y = -0.008;
+      if (isSea <= 0.5 && paleoElevM > 0.0) {
+        y = (paleoElevM / 1000.0) * 0.088 * uExag;
+      }
+
+      vec3 wp = vec3(aPos.x + dx, y, aPos.z + dz);
+
+      // 3) Gerçek Zamanlı 3D Sismik S-Dalgası Yüzey Dalgalanması
+      if (uQuakeActive > 0.5) {
+        float dist = length(wp.xz - uQuake.xy);
+        float sFront = uQuake.w * 0.92;
+        float magNorm = clamp((uQuake.z - 4.0) / 4.5, 0.05, 1.0);
+        float sRing = exp(-pow((dist - sFront) / 0.30, 2.0)) * exp(-dist * (0.34 - 0.18 * magNorm)) * exp(-uQuake.w * 0.15);
+        float ripple = sin((dist - sFront) * 26.0) * sRing * (0.014 + 0.082 * magNorm * magNorm);
+        wp.y += ripple * (isSea > 0.5 ? 0.32 : 1.0);
+      }
+
+      float normScale = uExag * max(0.25, upliftScale);
+      vec3 n = normalize(vec3(aNormal.x * normScale, aNormal.y, aNormal.z * normScale));
       vNormal = n;
       vColor = aColor;
       vMeta = aMeta;
       vWorldPos = wp;
+      vPaleoElev = paleoElevM;
       gl_Position = uVP * vec4(wp, 1.0);
     }
   `;
 
   const FRAG_SRC = `
-    precision mediump float;
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+    #else
+      precision mediump float;
+    #endif
     varying vec3 vNormal;
     varying vec3 vColor;
     varying vec4 vMeta;
     varying vec3 vWorldPos;
+    varying float vPaleoElev;
 
     uniform vec3 uEye;
     uniform vec3 uSunDir;
     uniform float uTime;
     uniform float uIsNaturalElev;
+    uniform float uGeoTime;
+    uniform vec4 uRain;         // x: intensity(0..1), y: accum(0..1), zw: stormCenterXZ
+    uniform float uRainRadius;  // >50 = tüm Türkiye, aksi halde yerel fırtına yarıçapı
+    uniform float uLightning;   // 0..1 şimşek parlaması
+    uniform vec4 uQuake;        // xy: epiXZ, z: mag, w: elapsedSec
+    uniform float uQuakeActive;
 
-    // İnce mikro-doku gürültüsü (doğal kaya/toprak hissi)
     float hash21(vec2 p) {
       p = fract(p * vec2(123.34, 456.21));
       p += dot(p, p + 45.32);
       return fract(p.x * p.y);
     }
 
+    vec3 applySeismicRings(vec3 col) {
+      if (uQuakeActive < 0.5) return col;
+      float dist = length(vWorldPos.xz - uQuake.xy);
+      float magNorm = clamp((uQuake.z - 4.0) / 4.5, 0.05, 1.0);
+      float pFront = uQuake.w * 1.65;
+      float sFront = uQuake.w * 0.92;
+
+      float pRing = exp(-pow((dist - pFront) / 0.13, 2.0)) * exp(-dist * 0.16) * exp(-uQuake.w * 0.22);
+      float sRing = exp(-pow((dist - sFront) / 0.28, 2.0)) * exp(-dist * (0.30 - 0.16 * magNorm)) * exp(-uQuake.w * 0.14);
+      float epiGlow = exp(-pow(dist / (0.20 + 0.18 * magNorm), 2.0)) * exp(-uQuake.w * 0.42);
+
+      col += vec3(0.32, 0.78, 1.0) * pRing * (0.35 + 0.35 * magNorm);
+      vec3 sCol = mix(vec3(0.98, 0.62, 0.14), vec3(0.98, 0.20, 0.24), magNorm);
+      col = mix(col, sCol, clamp(sRing * (0.58 + 0.36 * magNorm), 0.0, 0.85));
+      col += vec3(1.0, 0.34, 0.22) * epiGlow * 0.65;
+      return col;
+    }
+
     void main() {
       float isSea = vMeta.x;
       float isLake = vMeta.y;
-      float elevM = vMeta.z;
+      float elevM = abs(uGeoTime) > 0.05 ? vPaleoElev : vMeta.z;
       float slopeDeg = vMeta.w;
 
-      // Dinamik mevsimsel güneş açısı + gökyüzü dolgu ışığı
       vec3 sunDir = normalize(uSunDir);
       vec3 fillDir = normalize(vec3(-uSunDir.x * 0.7, 0.55, -uSunDir.z * 0.6 + 0.35));
       vec3 viewDir = normalize(uEye - vWorldPos);
 
-      // 1) DENİZ YÜZEYİ (Gerçek batimetri derinlik geçişli)
-      if (isSea > 0.52) {
-        float depthFactor = clamp(-elevM / 1400.0, 0.0, 1.0);
-        vec3 shallowCol = vec3(0.08, 0.34, 0.52);
+      // Yağmur maskesi (tüm Türkiye veya yerel fırtına hücresi)
+      float rainMask = 0.0;
+      if (uRain.x > 0.005) {
+        rainMask = uRainRadius > 40.0
+          ? 1.0
+          : (1.0 - smoothstep(uRainRadius * 0.52, uRainRadius, length(vWorldPos.xz - uRain.zw)));
+      }
+      float localRain = uRain.x * rainMask;
+      float localAccum = uRain.y * rainMask;
+
+      // 1) DENİZ / TETİS OKYANUSU YÜZEYİ
+      if (isSea > 0.52 || (abs(uGeoTime) > 0.2 && vPaleoElev <= 0.0)) {
+        float depthVal = isSea > 0.52 ? -vMeta.z : clamp(-vPaleoElev * 1.4, 15.0, 1200.0);
+        float depthFactor = clamp(depthVal / 1400.0, 0.0, 1.0);
+        vec3 shallowCol = abs(uGeoTime) > 8.0 ? vec3(0.10, 0.42, 0.56) : vec3(0.08, 0.34, 0.52);
         vec3 deepCol = vec3(0.035, 0.115, 0.235);
         vec3 seaBase = mix(shallowCol, deepCol, pow(depthFactor, 0.65));
 
-        // Kıyı sığlık ışıltısı
-        float shoreGlow = smoothstep(0.85, 0.52, isSea) * 0.09;
-        float wave = sin(vWorldPos.x * 14.0 + uTime * 1.1) * cos(vWorldPos.z * 16.0 - uTime * 0.9) * 0.01;
+        float shoreGlow = isSea > 0.52
+          ? smoothstep(0.85, 0.52, isSea) * 0.09
+          : smoothstep(-160.0, 0.0, vPaleoElev) * 0.11;
+        float wave = sin(vWorldPos.x * 14.0 + uTime * 1.1) * cos(vWorldPos.z * 16.0 - uTime * 0.9) * (0.01 + localRain * 0.018);
         vec3 seaN = normalize(vec3(wave, 1.0, wave));
         vec3 halfV = normalize(sunDir + viewDir);
-        float spec = pow(max(dot(seaN, halfV), 0.0), 64.0) * 0.22;
+        float spec = pow(max(dot(seaN, halfV), 0.0), 64.0) * (0.22 + localRain * 0.14);
 
         float vignette = clamp(1.05 - length(vWorldPos.xz) * 0.04, 0.62, 1.0);
-        gl_FragColor = vec4((seaBase + shoreGlow) * vignette + vec3(spec), 1.0);
+        float stormDim = 1.0 - localRain * 0.22 + uLightning * rainMask * 0.45;
+        vec3 finalSea = ((seaBase + shoreGlow) * vignette * stormDim) + vec3(spec);
+        finalSea = applySeismicRings(finalSea);
+        gl_FragColor = vec4(finalSea, 1.0);
         return;
       }
 
-      // 2) İÇ GÖLLER: Yalnızca düz göl tabanı içinde (isLake > 0.80 VE eğim < 3.8°) su olarak çizilir!
-      // Böylece göl komşusu dik dağ yamaçlarına (Süphan, Nemrut, Dedegöl vb.) asla su rengi tırmanmaz!
-      if (isLake > 0.80 && slopeDeg < 3.8) {
+      // 2) İÇ GÖLLER (Sadece günümüze yakın dönemde sabit göl çanakları)
+      if (isLake > 0.80 && slopeDeg < 3.8 && abs(uGeoTime) < 6.0) {
         vec3 halfV = normalize(sunDir + viewDir);
         float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 52.0) * 0.28;
         float rim = smoothstep(0.80, 0.98, isLake);
         vec3 shoreTint = vec3(0.22, 0.48, 0.62);
         vec3 lakeDeep = vec3(0.09, 0.39, 0.66);
-        vec3 lakeCol = mix(shoreTint, lakeDeep, rim) + vec3(spec);
+        vec3 lakeCol = (mix(shoreTint, lakeDeep, rim) * (1.0 - localRain * 0.18 + uLightning * rainMask * 0.4)) + vec3(spec);
+        lakeCol = applySeismicRings(lakeCol);
         gl_FragColor = vec4(lakeCol, 1.0);
         return;
       }
@@ -357,38 +445,181 @@
       // 3) KARA TOPOĞRAFYASI
       vec3 baseCol = vColor;
       if (uIsNaturalElev > 0.5) {
-        // Sarp yamaçlarda doğal ana kaya (kalker/granit) dokusu açığa çıkar
         float rockBlend = smoothstep(14.0, 30.0, slopeDeg) * 0.58;
         vec3 rockCol = mix(vec3(0.50, 0.46, 0.42), vec3(0.64, 0.62, 0.60), clamp(elevM / 3200.0, 0.0, 1.0));
         baseCol = mix(baseCol, rockCol, rockBlend);
 
-        // Yüksek zirve kalıcı kar örtüsü (>3050m, aşırı dik uçurumlarda kar tutunamaz)
         float snowMask = smoothstep(3050.0, 3850.0, elevM) * (1.0 - 0.55 * smoothstep(26.0, 40.0, slopeDeg));
         baseCol = mix(baseCol, vec3(0.95, 0.97, 1.0), snowMask);
 
-        // Hafif doğal mikro-doku
         float grain = (hash21(vWorldPos.xz * 42.0) - 0.5) * 0.03;
         baseCol += vec3(grain);
+      }
+
+      // Aktif yağmurda yüzey ıslaklığı, vadi/ova sel birikimi ve dik yamaç doygunluk uyarısı
+      if (localRain > 0.01 || localAccum > 0.01) {
+        baseCol = mix(baseCol, baseCol * vec3(0.76, 0.82, 0.90), clamp(localRain * 0.52 + localAccum * 0.22, 0.0, 0.65));
+        // Düz ova ve vadi tabanlarında yüzeysel sel / su birikimi parlaklığı
+        float valleyMask = (1.0 - smoothstep(1.8, 6.2, slopeDeg)) * smoothstep(0.18, 0.95, localAccum);
+        float runoffRip = 0.5 + 0.5 * sin(vWorldPos.x * 26.0 + uTime * 3.0) * cos(vWorldPos.z * 26.0 - uTime * 2.4);
+        baseCol = mix(baseCol, vec3(0.10, 0.44, 0.68) + vec3(0.05 * runoffRip), valleyMask * 0.58);
+        // Dik eğimli yamaçlarda heyelan/çamur akması doygunluk uyarısı
+        float slideMask = smoothstep(16.0, 28.0, slopeDeg) * smoothstep(0.32, 0.98, localAccum);
+        float pulse = 0.65 + 0.35 * sin(uTime * 4.5);
+        baseCol = mix(baseCol, vec3(0.88, 0.30, 0.24), slideMask * 0.42 * pulse);
       }
 
       vec3 n = normalize(vNormal);
       float sunDiff = max(dot(n, sunDir), 0.0);
       float skyFill = max(dot(n, fillDir), 0.0) * 0.26;
-      // Vadi tabanı hafif ortam kararması (Ambient Occlusion yakınsaması)
       float ao = 1.0 - smoothstep(8.0, 34.0, slopeDeg) * 0.14;
       float lighting = clamp((0.36 + sunDiff * 0.68 + skyFill) * ao, 0.24, 1.22);
+      lighting *= (1.0 - localRain * 0.26);
+      lighting += uLightning * rainMask * 0.52;
 
       vec3 halfV = normalize(sunDir + viewDir);
-      float spec = pow(max(dot(n, halfV), 0.0), 32.0) * 0.05;
+      float specPow = mix(32.0, 68.0, clamp(localRain + localAccum * 0.5, 0.0, 1.0));
+      float specStr = 0.05 + localRain * 0.16 + localAccum * 0.12;
+      float spec = pow(max(dot(n, halfV), 0.0), specPow) * specStr;
 
       vec3 litCol = baseCol * lighting + vec3(spec);
+      litCol = applySeismicRings(litCol);
 
-      // Uzak ufuk atmosferik perspektif sisi
       float camDist = length(uEye - vWorldPos);
-      float haze = smoothstep(11.0, 24.0, camDist) * 0.22;
-      litCol = mix(litCol, vec3(0.08, 0.16, 0.28), haze);
+      float haze = smoothstep(11.0, 24.0, camDist) * (0.22 + localRain * 0.16);
+      vec3 fogCol = mix(vec3(0.08, 0.16, 0.28), vec3(0.07, 0.11, 0.17), localRain);
+      litCol = mix(litCol, fogCol, haze);
 
       gl_FragColor = vec4(litCol, 1.0);
+    }
+  `;
+
+  // 81 İl Merkezi 3D Temsili Şehir Blokları Shader'ı (Zeminle birlikte kayar, depremde salınır ve MMI rengi alır)
+  const CITY_VERT = `
+    attribute vec3 aLocalPos;
+    attribute vec3 aCenter;
+    attribute vec3 aNormal;
+    attribute vec3 aColor;
+    attribute vec4 aTectonic;
+    attribute vec4 aCityInfo; // x: lat, y: lon, z: heightNorm, w: isLandmark
+
+    uniform mat4 uVP;
+    uniform float uExag;
+    uniform float uTime;
+    uniform float uGeoTime;
+    uniform vec4 uQuake;
+    uniform float uQuakeActive;
+
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying vec3 vWorldPos;
+    varying float vStress;
+    varying float vLandmark;
+
+    void main() {
+      float t = clamp(uGeoTime, -65.0, 25.0);
+      float anatoliaEscape = t >= 0.0
+        ? t * 0.048
+        : max(-15.0, t) * 0.042 + min(0.0, t + 15.0) * 0.012;
+      float arabiaNorth = t * 0.036;
+      float eurasiaShiftZ = t * 0.004;
+
+      float dx = -aTectonic.x * anatoliaEscape + aTectonic.y * (t * 0.005);
+      float dz = aTectonic.x * (anatoliaEscape * 0.24) - aTectonic.y * arabiaNorth + aTectonic.z * eurasiaShiftZ;
+
+      float pastNorm = clamp(-t / 65.0, 0.0, 1.0);
+      float futureNorm = clamp(t / 25.0, 0.0, 1.0);
+      float upliftScale = mix(1.0, 0.14 + 0.20 * (1.0 - aTectonic.w), pow(pastNorm, 0.72));
+      upliftScale += futureNorm * (0.28 * aTectonic.w + 0.22 * aTectonic.y);
+
+      float baseElevM = (aCenter.y / 0.088) * 1000.0;
+      float tethysDropM = smoothstep(8.0, 58.0, -t) * (860.0 * (0.52 + 0.48 * aTectonic.w));
+      float paleoElevM = baseElevM * upliftScale - tethysDropM;
+
+      // Derin jeolojik geçmişte (-4 My öncesi) veya deniz altında bloklar pürüzsüzce küçülerek gizlenir
+      float modernMask = 1.0 - smoothstep(1.5, 6.5, abs(t));
+      float aboveSea = step(0.0, paleoElevM);
+      float visScale = modernMask * aboveSea;
+
+      float groundY = max(0.0, (paleoElevM / 1000.0) * 0.088) * uExag;
+      vec3 worldCenter = vec3(aCenter.x + dx, groundY, aCenter.z + dz);
+
+      vec3 local = aLocalPos * visScale;
+      float stress = 0.0;
+      if (uQuakeActive > 0.5 && visScale > 0.05) {
+        float dist = length(worldCenter.xz - uQuake.xy);
+        float sFront = uQuake.w * 0.92;
+        float magNorm = clamp((uQuake.z - 4.0) / 4.5, 0.05, 1.0);
+        float sRing = exp(-pow((dist - sFront) / 0.34, 2.0)) * exp(-dist * (0.30 - 0.16 * magNorm)) * exp(-uQuake.w * 0.14);
+        float ripple = sin((dist - sFront) * 26.0) * sRing * (0.014 + 0.082 * magNorm * magNorm);
+        worldCenter.y += ripple;
+
+        // Yüksek binaların üst katları S-dalgasında yatay olarak daha fazla salınır
+        float swayAmp = sRing * (0.016 + 0.072 * magNorm * magNorm) * aCityInfo.z;
+        local.x += sin(uTime * 30.0 + aCityInfo.x * 17.0) * swayAmp;
+        local.z += cos(uTime * 27.0 + aCityInfo.y * 19.0) * swayAmp;
+        stress = clamp(sRing * (0.85 + 0.65 * magNorm), 0.0, 1.0);
+      }
+
+      vec3 wp = worldCenter + local;
+      vNormal = aNormal;
+      vColor = aColor;
+      vWorldPos = wp;
+      vStress = stress;
+      vLandmark = aCityInfo.w;
+      gl_Position = uVP * vec4(wp, 1.0);
+    }
+  `;
+
+  const CITY_FRAG = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+    #else
+      precision mediump float;
+    #endif
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying vec3 vWorldPos;
+    varying float vStress;
+    varying float vLandmark;
+
+    uniform vec3 uEye;
+    uniform vec3 uSunDir;
+    uniform vec4 uRain;
+    uniform float uRainRadius;
+    uniform float uLightning;
+
+    void main() {
+      vec3 sunDir = normalize(uSunDir);
+      vec3 fillDir = normalize(vec3(-uSunDir.x * 0.6, 0.65, -uSunDir.z * 0.6 + 0.3));
+      vec3 viewDir = normalize(uEye - vWorldPos);
+      vec3 n = normalize(vNormal);
+
+      float rainMask = 0.0;
+      if (uRain.x > 0.005) {
+        rainMask = uRainRadius > 40.0
+          ? 1.0
+          : (1.0 - smoothstep(uRainRadius * 0.52, uRainRadius, length(vWorldPos.xz - uRain.zw)));
+      }
+      float localRain = uRain.x * rainMask;
+
+      float diff = max(dot(n, sunDir), 0.0);
+      float fill = max(dot(n, fillDir), 0.0) * 0.34;
+      float light = clamp(0.42 + diff * 0.64 + fill, 0.32, 1.24);
+      light *= (1.0 - localRain * 0.22);
+      light += uLightning * rainMask * 0.45;
+
+      vec3 halfV = normalize(sunDir + viewDir);
+      float spec = pow(max(dot(n, halfV), 0.0), 36.0) * (0.10 + localRain * 0.24 + vLandmark * 0.08);
+
+      vec3 col = vColor * light + vec3(spec);
+      // Deprem dalgası şehre ulaştığında yapısal gerilme uyarısı (kehribar -> kırmızı)
+      if (vStress > 0.02) {
+        vec3 quakeTint = mix(vec3(0.98, 0.72, 0.18), vec3(0.96, 0.22, 0.28), vStress);
+        col = mix(col, quakeTint, clamp(vStress * 0.85, 0.0, 0.88));
+      }
+
+      gl_FragColor = vec4(col, 1.0);
     }
   `;
 
@@ -425,8 +656,11 @@
       this.exag = 1.9;
       const prefersReduced =
         typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.prefersReduced = prefersReduced;
       this.showWind = !prefersReduced;
       this.showLabels = true;
+      this.showCities = true;
+      this.showFaults = false;
       this.paused = false;
       this.tabHidden = document.hidden;
       this.sunSeason = 0; // -1: 21 Aralık Kış · 0: Klasik Ekinoks · +1: 21 Haziran Yaz
@@ -434,6 +668,42 @@
       this.suitabilityFilter = null;
       this.bufTransect = null;
       this.transectCount = 0;
+
+      // Aktif Doğa Simülasyonu Durumları (Yağmur · Deprem · Jeolojik Zaman)
+      this.rain = {
+        active: false,
+        intensity: 0.65,  // 0..1
+        accum: 0.0,       // 0..1 zemin doygunluğu / sel birikimi
+        localized: false, // false = Tüm Türkiye, true = Seçili bölge fırtınası
+        centerLat: 39.93,
+        centerLon: 32.86,
+        radiusWorld: 99.0
+      };
+      this.lightningFlash = 0;
+      this.lightningBolt = null;
+      this._nextLightningCooldown = 2.5;
+      this.rainDrops = [];
+      this.rainSplashes = [];
+
+      this.quake = {
+        active: false,
+        lat: 40.76,
+        lon: 28.82,
+        epiX: 0,
+        epiZ: 0,
+        mag: 7.2,
+        depthKm: 12,
+        elapsed: 0,
+        duration: 13.0,
+        impact: null
+      };
+      this.quakeClickMode = false;
+      this.quakeMag = 7.2;
+      this.quakeDepthKm = 12;
+
+      this.geoTimeMy = 0.0;       // -65 .. +25 Milyon Yıl
+      this.geoPlaying = false;
+      this.geoSpeedMyPerSec = 5.0; // Hızlandırılmış jeolojik zaman hızı
 
       this.cam = {
         target: [0.0, 0.10, 0.06],
@@ -454,8 +724,11 @@
       this._initGL();
       if (!this.gl) return;
       this._buildTerrainMesh();
+      this._buildCityBlocks();
       this._buildBorderLines();
+      this._buildFaultLines();
       this._initWindParticles();
+      this._initRainParticles();
       this._bindEvents();
       this.resize();
       this.setLayer("elev");
@@ -497,6 +770,9 @@
       gl.attachShader(prog, this._compileShader(gl.VERTEX_SHADER, vsSrc));
       gl.attachShader(prog, this._compileShader(gl.FRAGMENT_SHADER, fsSrc));
       gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        console.error("WebGL Program Link Hatası:", gl.getProgramInfoLog(prog));
+      }
       return prog;
     }
 
@@ -515,9 +791,9 @@
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
       this.progTerrain = this._createProgram(VERT_SRC, FRAG_SRC);
+      this.progCity = this._createProgram(CITY_VERT, CITY_FRAG);
       this.progLine = this._createProgram(LINE_VERT, LINE_FRAG);
 
-      // Uniform ve attribute konumlarını bir kez önbelleğe al (60 FPS sıfır lookup maliyeti)
       this.locTerrain = {
         uVP: gl.getUniformLocation(this.progTerrain, "uVP"),
         uExag: gl.getUniformLocation(this.progTerrain, "uExag"),
@@ -525,10 +801,36 @@
         uSunDir: gl.getUniformLocation(this.progTerrain, "uSunDir"),
         uTime: gl.getUniformLocation(this.progTerrain, "uTime"),
         uIsNaturalElev: gl.getUniformLocation(this.progTerrain, "uIsNaturalElev"),
+        uGeoTime: gl.getUniformLocation(this.progTerrain, "uGeoTime"),
+        uRain: gl.getUniformLocation(this.progTerrain, "uRain"),
+        uRainRadius: gl.getUniformLocation(this.progTerrain, "uRainRadius"),
+        uLightning: gl.getUniformLocation(this.progTerrain, "uLightning"),
+        uQuake: gl.getUniformLocation(this.progTerrain, "uQuake"),
+        uQuakeActive: gl.getUniformLocation(this.progTerrain, "uQuakeActive"),
         aPos: gl.getAttribLocation(this.progTerrain, "aPos"),
         aNormal: gl.getAttribLocation(this.progTerrain, "aNormal"),
         aColor: gl.getAttribLocation(this.progTerrain, "aColor"),
-        aMeta: gl.getAttribLocation(this.progTerrain, "aMeta")
+        aMeta: gl.getAttribLocation(this.progTerrain, "aMeta"),
+        aTectonic: gl.getAttribLocation(this.progTerrain, "aTectonic")
+      };
+      this.locCity = {
+        uVP: gl.getUniformLocation(this.progCity, "uVP"),
+        uExag: gl.getUniformLocation(this.progCity, "uExag"),
+        uEye: gl.getUniformLocation(this.progCity, "uEye"),
+        uSunDir: gl.getUniformLocation(this.progCity, "uSunDir"),
+        uTime: gl.getUniformLocation(this.progCity, "uTime"),
+        uGeoTime: gl.getUniformLocation(this.progCity, "uGeoTime"),
+        uRain: gl.getUniformLocation(this.progCity, "uRain"),
+        uRainRadius: gl.getUniformLocation(this.progCity, "uRainRadius"),
+        uLightning: gl.getUniformLocation(this.progCity, "uLightning"),
+        uQuake: gl.getUniformLocation(this.progCity, "uQuake"),
+        uQuakeActive: gl.getUniformLocation(this.progCity, "uQuakeActive"),
+        aLocalPos: gl.getAttribLocation(this.progCity, "aLocalPos"),
+        aCenter: gl.getAttribLocation(this.progCity, "aCenter"),
+        aNormal: gl.getAttribLocation(this.progCity, "aNormal"),
+        aColor: gl.getAttribLocation(this.progCity, "aColor"),
+        aTectonic: gl.getAttribLocation(this.progCity, "aTectonic"),
+        aCityInfo: gl.getAttribLocation(this.progCity, "aCityInfo")
       };
       this.locLine = {
         uVP: gl.getUniformLocation(this.progLine, "uVP"),
@@ -564,6 +866,7 @@
       const posArr = new Float32Array(nVerts * 3);
       const normArr = new Float32Array(nVerts * 3);
       const metaArr = new Float32Array(nVerts * 4);
+      const tecArr = new Float32Array(nVerts * 4);
       this.colorArr = new Float32Array(nVerts * 3);
 
       const baseYGrid = Array.from({ length: rows }, () => new Float32Array(cols));
@@ -573,11 +876,14 @@
         }
       }
 
+      const computeTec = window.EarthSim?.computeTectonicWeights;
       for (let r = 0; r < rows; r++) {
-        const z = latToZ(lats[r]);
+        const lat = lats[r];
+        const z = latToZ(lat);
         for (let c = 0; c < cols; c++) {
           const idx = r * cols + c;
-          const x = lonToX(lons[c]);
+          const lon = lons[c];
+          const x = lonToX(lon);
           const m = mask[r][c];
           posArr[idx * 3 + 0] = x;
           posArr[idx * 3 + 1] = baseYGrid[r][c];
@@ -587,6 +893,12 @@
           metaArr[idx * 4 + 1] = m === 2 ? 1.0 : 0.0; // isLake
           metaArr[idx * 4 + 2] = elev[r][c];          // elev_m (denizde negatif batimetri!)
           metaArr[idx * 4 + 3] = slope[r][c];         // slope_deg
+
+          const tw = computeTec ? computeTec(lat, lon, elev[r][c]) : [1.0, 0.0, 0.0, 0.5];
+          tecArr[idx * 4 + 0] = tw[0];
+          tecArr[idx * 4 + 1] = tw[1];
+          tecArr[idx * 4 + 2] = tw[2];
+          tecArr[idx * 4 + 3] = tw[3];
         }
       }
 
@@ -649,6 +961,10 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bufMeta);
       gl.bufferData(gl.ARRAY_BUFFER, metaArr, gl.STATIC_DRAW);
 
+      this.bufTectonic = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufTectonic);
+      gl.bufferData(gl.ARRAY_BUFFER, tecArr, gl.STATIC_DRAW);
+
       this.bufColor = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bufColor);
       gl.bufferData(gl.ARRAY_BUFFER, this.colorArr, gl.DYNAMIC_DRAW);
@@ -656,6 +972,33 @@
       this.bufIdx = gl.createBuffer();
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufIdx);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    }
+
+    _buildCityBlocks() {
+      const gl = this.gl;
+      this.cityVertexCount = 0;
+      if (!window.EarthSim?.buildCityBlocksMesh || !this.provinces?.length) return;
+
+      const mesh = window.EarthSim.buildCityBlocksMesh(
+        this.provinces,
+        (lat, lon) => this._sampleBaseElevNorm(lat, lon),
+        lonToX,
+        latToZ
+      );
+      this.cityVertexCount = mesh.vertexCount;
+
+      const makeBuf = (arr) => {
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+        return b;
+      };
+      this.bufCityLocalPos = makeBuf(mesh.localPos);
+      this.bufCityCenters = makeBuf(mesh.centers);
+      this.bufCityNormals = makeBuf(mesh.normals);
+      this.bufCityColors = makeBuf(mesh.colors);
+      this.bufCityTectonics = makeBuf(mesh.tectonics);
+      this.bufCityInfos = makeBuf(mesh.cityInfos);
     }
 
     _buildBorderLines() {
@@ -681,6 +1024,63 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
         this.borderStrips.push({ buf, count: verts.length / 3 });
+      }
+    }
+
+    _buildFaultLines() {
+      const gl = this.gl;
+      this.faultStrips = [];
+      const faults = window.EarthSim?.FAULT_LINES || [];
+      for (const fl of faults) {
+        if (!fl.points || fl.points.length < 2) continue;
+        const verts = [];
+        for (let i = 0; i < fl.points.length - 1; i++) {
+          const [lat1, lon1] = fl.points[i];
+          const [lat2, lon2] = fl.points[i + 1];
+          const segs = 6;
+          for (let s = 0; s < segs; s++) {
+            const t = s / segs;
+            const lat = lat1 + (lat2 - lat1) * t;
+            const lon = lon1 + (lon2 - lon1) * t;
+            verts.push(lonToX(lon), Math.max(0.004, this._sampleBaseElevNorm(lat, lon)) + 0.006, latToZ(lat));
+          }
+        }
+        const [latE, lonE] = fl.points[fl.points.length - 1];
+        verts.push(lonToX(lonE), Math.max(0.004, this._sampleBaseElevNorm(latE, lonE)) + 0.006, latToZ(latE));
+
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+        this.faultStrips.push({ buf, count: verts.length / 3, color: fl.color, name: fl.name });
+      }
+    }
+
+    _respawnRainDrop(d, randomY = false) {
+      const { bbox } = this.grid;
+      if (this.rain.localized) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.sqrt(Math.random()) * 2.15;
+        d.lat = this.rain.centerLat + Math.sin(ang) * rad * 0.85;
+        d.lon = this.rain.centerLon + Math.cos(ang) * rad * 1.1;
+      } else {
+        d.lat = bbox.lat_min + Math.random() * (bbox.lat_max - bbox.lat_min);
+        d.lon = bbox.lon_min + Math.random() * (bbox.lon_max - bbox.lon_min);
+      }
+      const surf = Math.max(0, this._sampleBaseElevNorm(d.lat, d.lon)) * this.exag;
+      const top = surf + 1.05 + Math.random() * 0.95;
+      d.y = randomY ? surf + Math.random() * (top - surf) : top;
+      d.speed = 2.1 + Math.random() * 1.4;
+      d.len = 0.09 + Math.random() * 0.08;
+    }
+
+    _initRainParticles() {
+      this.rainDrops = [];
+      this.rainSplashes = [];
+      const count = 960;
+      for (let i = 0; i < count; i++) {
+        const d = {};
+        this._respawnRainDrop(d, true);
+        this.rainDrops.push(d);
       }
     }
 
@@ -1047,6 +1447,90 @@
       this.compareMarker = markerOrNull;
     }
 
+    setShowCities(visible) {
+      this.showCities = Boolean(visible);
+    }
+
+    setShowFaults(visible) {
+      this.showFaults = Boolean(visible);
+    }
+
+    setRainConfig(opts = {}) {
+      if (opts.active !== undefined) this.rain.active = Boolean(opts.active);
+      if (opts.intensity !== undefined) this.rain.intensity = Math.max(0, Math.min(1, Number(opts.intensity)));
+      if (opts.localized !== undefined) {
+        this.rain.localized = Boolean(opts.localized);
+        this.rain.radiusWorld = this.rain.localized ? 2.25 : 99.0;
+      }
+      if (opts.centerLat !== undefined && opts.centerLon !== undefined) {
+        this.rain.centerLat = opts.centerLat;
+        this.rain.centerLon = opts.centerLon;
+      }
+      if (this.rain.active) {
+        for (let i = 0; i < Math.min(260, this.rainDrops.length); i++) {
+          this._respawnRainDrop(this.rainDrops[i], true);
+        }
+      }
+    }
+
+    setQuakeClickMode(on, mag = null, depthKm = null) {
+      this.quakeClickMode = Boolean(on);
+      if (mag !== null) this.quakeMag = Math.max(4.0, Math.min(8.5, Number(mag)));
+      if (depthKm !== null) this.quakeDepthKm = Math.max(5, Math.min(60, Number(depthKm)));
+      this.canvas.style.cursor = this.quakeClickMode ? "crosshair" : "";
+    }
+
+    triggerEarthquake(lat, lon, mag = 7.2, depthKm = 12) {
+      const m = Math.max(4.0, Math.min(8.5, Number(mag) || 7.2));
+      const d = Math.max(5, Math.min(60, Number(depthKm) || 12));
+      this.quakeMag = m;
+      this.quakeDepthKm = d;
+      const impact = window.EarthSim?.computeEarthquakeImpact
+        ? window.EarthSim.computeEarthquakeImpact(lat, lon, m, d, this.provinces)
+        : null;
+      this.quake = {
+        active: true,
+        lat,
+        lon,
+        epiX: lonToX(lon),
+        epiZ: latToZ(lat),
+        mag: m,
+        depthKm: d,
+        elapsed: 0.0,
+        duration: 10.5 + (m - 4.0) * 1.4,
+        impact
+      };
+      if (this.callbacks.onQuakeTriggered) {
+        this.callbacks.onQuakeTriggered(impact);
+      }
+      return impact;
+    }
+
+    stopEarthquake() {
+      this.quake.active = false;
+      this.quake.elapsed = 0;
+    }
+
+    setGeoTime(myVal) {
+      this.geoTimeMy = Math.max(-65.0, Math.min(25.0, Number(myVal) || 0));
+      if (this.callbacks.onGeoTimeUpdate) {
+        this.callbacks.onGeoTimeUpdate(this.geoTimeMy, this.geoPlaying);
+      }
+    }
+
+    setGeoPlayback(playing, speedMyPerSec = null) {
+      this.geoPlaying = Boolean(playing);
+      if (speedMyPerSec !== null) {
+        this.geoSpeedMyPerSec = Math.max(0.5, Math.min(40, Number(speedMyPerSec) || 5.0));
+      }
+      if (this.geoPlaying && this.geoTimeMy >= 24.8) {
+        this.geoTimeMy = -65.0;
+      }
+      if (this.callbacks.onGeoTimeUpdate) {
+        this.callbacks.onGeoTimeUpdate(this.geoTimeMy, this.geoPlaying);
+      }
+    }
+
     resize() {
       const parent = this.canvas.parentElement;
       const w = (parent ? parent.clientWidth : this.canvas.clientWidth) || 800;
@@ -1211,8 +1695,12 @@
         }
         if (pointers.size === 0 && !wasMultiTouch && movedDist < 7 && (endedBtn === 0 || e.pointerType === "touch")) {
           const hit = this._raycastScreen(e.clientX, e.clientY);
-          if (hit && this.callbacks.onClick) {
-            this.callbacks.onClick(hit.lat, hit.lon);
+          if (hit) {
+            if (this.quakeClickMode) {
+              this.triggerEarthquake(hit.lat, hit.lon, this.quakeMag, this.quakeDepthKm);
+            } else if (this.callbacks.onClick) {
+              this.callbacks.onClick(hit.lat, hit.lon);
+            }
           }
         }
       };
@@ -1246,7 +1734,7 @@
       const cw = this.cssWidth;
       const ch = this.cssHeight;
 
-      if (this.showWind && this.particles && this.particles.length) {
+      if (this.showWind && Math.abs(this.geoTimeMy) < 5.0 && this.particles && this.particles.length) {
         const isWindFocus = this.activeLayer === "wind" || this.activeLayer === "ai_res";
         const activeCount = isWindFocus ? this.particles.length : 175;
         const lift = isWindFocus ? 0.034 : 0.026;
@@ -1361,15 +1849,216 @@
         }
       }
 
-      if (this.showLabels) {
+      // 2) AKTİF 3D YAĞMUR DAMLALARI, SIÇRAMA HALKALARI VE ŞİMŞEK
+      if (this.rain.active && this.rain.intensity > 0.01 && this.rainDrops.length) {
+        const dropCount = Math.floor(140 + this.rain.intensity * (this.rainDrops.length - 140));
+        const speedMul = 0.72 + this.rain.intensity * 0.95;
+
+        // Yerel fırtına hücresi bulut halesi
+        if (this.rain.localized) {
+          const cx = lonToX(this.rain.centerLon);
+          const cz = latToZ(this.rain.centerLat);
+          const cScr = projectToScreen(cx, 0.95, cz, this.vpMatrix, cw, ch);
+          if (cScr) {
+            const radPx = Math.max(60, Math.min(260, (1800 / Math.max(3, this.cam.dist)) * 0.78));
+            const grad = ctx.createRadialGradient(cScr.x, cScr.y, radPx * 0.1, cScr.x, cScr.y, radPx);
+            grad.addColorStop(0, `rgba(15, 23, 42, ${(0.42 * this.rain.intensity).toFixed(3)})`);
+            grad.addColorStop(0.6, `rgba(30, 41, 59, ${(0.22 * this.rain.intensity).toFixed(3)})`);
+            grad.addColorStop(1, "rgba(15, 23, 42, 0)");
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(cScr.x, cScr.y, radPx, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.lineCap = "round";
+        ctx.lineWidth = 1.05 + this.rain.intensity * 0.65;
+        ctx.strokeStyle = `rgba(186, 230, 253, ${(0.34 + this.rain.intensity * 0.44).toFixed(3)})`;
+        ctx.beginPath();
+
+        for (let i = 0; i < dropCount; i++) {
+          const d = this.rainDrops[i];
+          const wv = this._sampleWindUV(d.lat, d.lon);
+          const driftLon = wv.inDomain ? wv.u * 0.018 * dt : -0.025 * dt;
+          const driftLat = wv.inDomain ? wv.v * 0.014 * dt : -0.015 * dt;
+          d.lon += driftLon;
+          d.lat += driftLat;
+          d.y -= d.speed * speedMul * dt;
+
+          const surfY = Math.max(0, this._sampleBaseElevNorm(d.lat, d.lon)) * this.exag;
+          if (d.y <= surfY) {
+            if (this.rainSplashes.length < 130 && Math.random() < 0.35 + this.rain.intensity * 0.45) {
+              this.rainSplashes.push({ lat: d.lat, lon: d.lon, y: surfY + 0.008, age: 0, maxAge: 0.28 + Math.random() * 0.14 });
+            }
+            this._respawnRainDrop(d, false);
+            continue;
+          }
+
+          const wx = lonToX(d.lon);
+          const wz = latToZ(d.lat);
+          const slantX = (wv.inDomain ? wv.u : -1.5) * 0.014;
+          const slantZ = -(wv.inDomain ? wv.v : -1.0) * 0.012;
+          const pHead = projectToScreen(wx, d.y, wz, this.vpMatrix, cw, ch);
+          const pTail = projectToScreen(wx - slantX, d.y + d.len * (0.75 + this.rain.intensity * 0.6), wz - slantZ, this.vpMatrix, cw, ch);
+          if (!pHead || !pTail) continue;
+          if (pHead.x < -20 || pHead.x > cw + 20 || pHead.y < -20 || pHead.y > ch + 20) continue;
+          ctx.moveTo(pTail.x, pTail.y);
+          ctx.lineTo(pHead.x, pHead.y);
+        }
+        ctx.stroke();
+
+        // Yağmur damlası zemin sıçrama halkaları
+        for (let i = this.rainSplashes.length - 1; i >= 0; i--) {
+          const sp = this.rainSplashes[i];
+          sp.age += dt;
+          if (sp.age >= sp.maxAge) {
+            this.rainSplashes.splice(i, 1);
+            continue;
+          }
+          const t = sp.age / sp.maxAge;
+          const scr = projectToScreen(lonToX(sp.lon), sp.y, latToZ(sp.lat), this.vpMatrix, cw, ch);
+          if (!scr) continue;
+          ctx.strokeStyle = `rgba(186, 230, 253, ${((1 - t) * 0.55).toFixed(3)})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.ellipse(scr.x, scr.y, 2 + t * 7.5, 1 + t * 3.8, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Şiddetli fırtınada çatallı 3D şimşek
+        if (this.lightningFlash > 0.14 && this.lightningBolt) {
+          ctx.save();
+          ctx.strokeStyle = `rgba(224, 242, 254, ${Math.min(1, this.lightningFlash * 1.15).toFixed(3)})`;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          let started = false;
+          for (const seg of this.lightningBolt) {
+            const p = projectToScreen(seg[0], seg[1], seg[2], this.vpMatrix, cw, ch);
+            if (!p) continue;
+            if (!started) { ctx.moveTo(p.x, p.y); started = true; }
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 3) JEOLOJİK ZAMAN — TEKTONİK LEVHA HAREKET OKLARI VE DÖNEM ETİKETLERİ
+      const isDeepGeo = Math.abs(this.geoTimeMy) > 0.7;
+      if (isDeepGeo) {
+        const evalDisp = window.EarthSim?.evaluateGeoDisplacement;
+        const plates = [
+          { label: "AVRASYA LEVHASI (Sabit)", lat: 41.75, lon: 34.8, vx: 0, vz: 0, w: [0, 0, 1], color: "#94a3b8" },
+          { label: "← ANADOLU MİKROLEVHASI (~2.4 cm/yıl)", lat: 38.95, lon: 33.4, vx: -1.35, vz: 0.34, w: [1, 0, 0], color: "#fbbf24" },
+          { label: "↑ ARAP LEVHASI (~1.8 cm/yıl)", lat: 36.85, lon: 40.3, vx: 0.12, vz: -1.15, w: [0, 1, 0], color: "#fb7185" },
+          { label: "↑ AFRİKA LEVHASI", lat: 35.85, lon: 30.8, vx: 0.0, vz: -0.75, w: [0, 0, 0], color: "#60a5fa" }
+        ];
+
+        for (const pl of plates) {
+          const d = evalDisp ? evalDisp(this.geoTimeMy, pl.w[0], pl.w[1], pl.w[2]) : { dx: 0, dz: 0 };
+          const wx = lonToX(pl.lon) + d.dx;
+          const wz = latToZ(pl.lat) + d.dz;
+          const wy = 0.32;
+          const p0 = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
+          if (!p0) continue;
+
+          if (Math.hypot(pl.vx, pl.vz) > 0.1) {
+            const p1 = projectToScreen(wx + pl.vx * 0.78, wy, wz + pl.vz * 0.78, this.vpMatrix, cw, ch);
+            if (p1) {
+              ctx.strokeStyle = pl.color;
+              ctx.lineWidth = 2.6;
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.stroke();
+
+              const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+              ctx.fillStyle = pl.color;
+              ctx.beginPath();
+              ctx.moveTo(p1.x, p1.y);
+              ctx.lineTo(p1.x - Math.cos(ang - 0.45) * 9, p1.y - Math.sin(ang - 0.45) * 9);
+              ctx.lineTo(p1.x - Math.cos(ang + 0.45) * 9, p1.y - Math.sin(ang + 0.45) * 9);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+
+          ctx.font = "700 12px 'IBM Plex Sans', system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = "rgba(5, 12, 24, 0.92)";
+          ctx.strokeText(pl.label, p0.x, p0.y - 10);
+          ctx.fillStyle = pl.color;
+          ctx.fillText(pl.label, p0.x, p0.y - 10);
+        }
+
+        if (this.geoTimeMy <= -20) {
+          const tScr = projectToScreen(lonToX(33.5), 0.12, latToZ(38.2), this.vpMatrix, cw, ch);
+          if (tScr) {
+            ctx.font = "700 13px 'IBM Plex Mono', monospace";
+            ctx.textAlign = "center";
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = "rgba(5, 12, 24, 0.9)";
+            ctx.strokeText("TETİS OKYANUSU", tScr.x, tScr.y + 24);
+            ctx.fillStyle = "#7dd3fc";
+            ctx.fillText("TETİS OKYANUSU", tScr.x, tScr.y + 24);
+          }
+        }
+      }
+
+      // 4) AKTİF FAY HATLARI (Kalın 2D-projekte çizgi + KAF/DAF etiketleri)
+      if ((this.showFaults || this.quake.active) && Math.abs(this.geoTimeMy) < 2.0 && window.EarthSim?.FAULT_LINES) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const fl of window.EarthSim.FAULT_LINES) {
+          const pts = fl.points;
+          if (!pts || pts.length < 2) continue;
+          const [r, g, b, a] = fl.color;
+          ctx.strokeStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${(a * 0.85).toFixed(2)})`;
+          ctx.lineWidth = fl.id === "kaf" || fl.id === "daf" ? 2.4 : 1.7;
+          ctx.setLineDash(fl.id === "hellenic_cyprus" ? [6, 5] : []);
+          ctx.beginPath();
+          let started = false;
+          let midScr = null;
+          const midIdx = Math.floor(pts.length * 0.5);
+          for (let i = 0; i < pts.length; i++) {
+            const [lat, lon] = pts[i];
+            const wy = Math.max(0.008, this._sampleBaseElevNorm(lat, lon) * this.exag + 0.015);
+            const scr = projectToScreen(lonToX(lon), wy, latToZ(lat), this.vpMatrix, cw, ch);
+            if (!scr) { started = false; continue; }
+            if (i === midIdx) midScr = scr;
+            if (!started) { ctx.moveTo(scr.x, scr.y); started = true; }
+            else ctx.lineTo(scr.x, scr.y);
+          }
+          ctx.stroke();
+          if (midScr && (fl.id === "kaf" || fl.id === "daf")) {
+            ctx.setLineDash([]);
+            ctx.font = "700 11px 'IBM Plex Mono', monospace";
+            ctx.textAlign = "center";
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "rgba(5, 12, 24, 0.9)";
+            const shortLbl = fl.id === "kaf" ? "KAF" : "DAF";
+            ctx.strokeText(shortLbl, midScr.x, midScr.y - 6);
+            ctx.fillStyle = fl.id === "kaf" ? "#fda4af" : "#fdba74";
+            ctx.fillText(shortLbl, midScr.x, midScr.y - 6);
+          }
+        }
+        ctx.restore();
+      }
+
+      // 5) İL VE ZİRVE ETİKETLERİ (Modern Dönemde, 3D Şehir Bloklarının Üzerinde)
+      if (this.showLabels && !isDeepGeo) {
         const majorPlates = new Set([34, 6, 35, 7, 1, 16, 42, 61, 53, 55, 25, 21, 63, 27, 17, 58, 38, 65, 48, 31, 36, 22, 57, 44]);
         const candidates = [];
+        const cityLabelLift = this.showCities ? 0.185 : 0.022;
 
         for (const pv of this.provinces) {
-          if (this.cam.dist > 7.4 && !majorPlates.has(pv.id)) continue;
+          if (this.cam.dist > 7.8 && !majorPlates.has(pv.id)) continue;
           const wx = lonToX(pv.lon);
           const wz = latToZ(pv.lat);
-          const wy = Math.max(0.01, this._sampleBaseElevNorm(pv.lat, pv.lon) * this.exag + 0.018);
+          const wy = Math.max(0.01, this._sampleBaseElevNorm(pv.lat, pv.lon) * this.exag + cityLabelLift);
           const scr = projectToScreen(wx, wy, wz, this.vpMatrix, cw, ch);
           if (scr && scr.x > 30 && scr.x < cw - 30 && scr.y > 40 && scr.y < ch - 40) {
             candidates.push({ text: pv.name, x: scr.x, y: scr.y, priority: majorPlates.has(pv.id) ? 2 : 1, type: "city" });
@@ -1410,7 +2099,7 @@
           if (overlap) continue;
           placed.push({ x: lb.x, y: lb.y, w: bw, h: bh });
 
-          if (lb.type === "city") {
+          if (lb.type === "city" && !this.showCities) {
             ctx.fillStyle = "#f8fafc";
             ctx.beginPath();
             ctx.arc(lb.x, lb.y, 2.3, 0, Math.PI * 2);
@@ -1424,8 +2113,77 @@
         }
       }
 
+      // 6) AKTİF DEPREM MERKEZ ÜSSÜ VE 3D-PROJEKTE P/S ŞOK DALGASI HALKALARI
+      if (this.quake.active) {
+        const magNorm = Math.max(0.08, Math.min(1, (this.quake.mag - 4.0) / 4.5));
+        const pRad = this.quake.elapsed * 1.65;
+        const sRad = this.quake.elapsed * 0.92;
+        const fade = Math.max(0, 1 - this.quake.elapsed / this.quake.duration);
+
+        const drawWorldRing = (radWorld, strokeStyle, lineW, dashed) => {
+          if (radWorld < 0.04 || radWorld > 11.5) return;
+          ctx.save();
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = lineW;
+          if (dashed) ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          const segs = 64;
+          let started = false;
+          for (let i = 0; i <= segs; i++) {
+            const ang = (i / segs) * Math.PI * 2;
+            const rx = this.quake.epiX + Math.cos(ang) * radWorld;
+            const rz = this.quake.epiZ + Math.sin(ang) * radWorld;
+            const rLat = zToLat(rz);
+            const rLon = xToLon(rx);
+            const ry = Math.max(0.015, this._sampleBaseElevNorm(rLat, rLon) * this.exag + 0.028);
+            const p = projectToScreen(rx, ry, rz, this.vpMatrix, cw, ch);
+            if (!p) { started = false; continue; }
+            if (!started) { ctx.moveTo(p.x, p.y); started = true; }
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        };
+
+        drawWorldRing(pRad, `rgba(96, 165, 250, ${(0.72 * fade).toFixed(3)})`, 2.0, true);
+        drawWorldRing(sRad, `rgba(251, 113, 133, ${(0.92 * fade).toFixed(3)})`, 2.8 + magNorm * 1.8, false);
+        if (sRad > 0.35) {
+          drawWorldRing(sRad - 0.24, `rgba(251, 191, 36, ${(0.55 * fade).toFixed(3)})`, 1.8, false);
+        }
+
+        const wy = Math.max(0.02, this._sampleBaseElevNorm(this.quake.lat, this.quake.lon) * this.exag + 0.06);
+        const qScr = projectToScreen(this.quake.epiX, wy, this.quake.epiZ, this.vpMatrix, cw, ch);
+        if (qScr) {
+          const pulseR = 10 + (Math.sin(timeSec * 11.0) * 0.5 + 0.5) * 14;
+          ctx.strokeStyle = "#fb7185";
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(qScr.x, qScr.y, pulseR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = "#e11d48";
+          ctx.beginPath();
+          ctx.arc(qScr.x, qScr.y, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+
+          const pKm = Math.round(pRad * 111);
+          const sKm = Math.round(sRad * 111);
+          const txt = `Mw ${this.quake.mag.toFixed(1)} · P: ${pKm} km · S: ${sKm} km`;
+          ctx.font = "700 12px 'IBM Plex Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = "rgba(5, 12, 24, 0.94)";
+          ctx.strokeText(txt, qScr.x, qScr.y - 16);
+          ctx.fillStyle = "#fda4af";
+          ctx.fillText(txt, qScr.x, qScr.y - 16);
+        }
+      }
+
       const drawBeacon = (marker, mainCol, labelTxt) => {
-        if (!marker) return;
+        if (!marker || isDeepGeo) return;
         const wx = lonToX(marker.lon);
         const wz = latToZ(marker.lat);
         const wyBase = Math.max(0.0, this._sampleBaseElevNorm(marker.lat, marker.lon) * this.exag);
@@ -1481,6 +2239,71 @@
       if (this.paused || this.tabHidden || !this.gl) return;
 
       const timeSec = (now - this._startTime) * 0.001;
+
+      // 1) Yağmur zemin doygunluğu ve fırtına şimşek güncellemesi
+      if (this.rain.active && this.rain.intensity > 0.01) {
+        this.rain.accum = Math.min(1.0, this.rain.accum + dt * (0.14 + this.rain.intensity * 0.34));
+        if (this.rain.intensity >= 0.68 && !this.prefersReduced) {
+          this._nextLightningCooldown -= dt;
+          if (this._nextLightningCooldown <= 0) {
+            this.lightningFlash = 0.85 + Math.random() * 0.2;
+            this._nextLightningCooldown = 2.2 + Math.random() * (4.6 - this.rain.intensity * 2.2);
+            const bLat = this.rain.localized
+              ? this.rain.centerLat + (Math.random() - 0.5) * 1.4
+              : 37.0 + Math.random() * 4.2;
+            const bLon = this.rain.localized
+              ? this.rain.centerLon + (Math.random() - 0.5) * 1.8
+              : 27.5 + Math.random() * 14.0;
+            const bx = lonToX(bLon);
+            const bz = latToZ(bLat);
+            const surfY = Math.max(0, this._sampleBaseElevNorm(bLat, bLon)) * this.exag;
+            const topY = surfY + 1.45;
+            const bolt = [];
+            for (let s = 0; s <= 7; s++) {
+              const frac = s / 7;
+              const jit = s === 0 || s === 7 ? 0 : (Math.random() - 0.5) * 0.22;
+              bolt.push([bx + jit, topY * (1 - frac) + surfY * frac, bz + jit * 0.7]);
+            }
+            this.lightningBolt = bolt;
+          }
+        }
+      } else {
+        this.rain.accum = Math.max(0.0, this.rain.accum - dt * 0.14);
+      }
+      if (this.lightningFlash > 0) {
+        this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.4);
+      }
+
+      // 2) Deprem dalgası zamanlayıcı ve sönümlü kamera sarsıntısı
+      let shakeX = 0, shakeY = 0;
+      if (this.quake.active) {
+        this.quake.elapsed += dt;
+        if (this.quake.elapsed >= this.quake.duration) {
+          this.quake.active = false;
+        } else if (!this.prefersReduced) {
+          const magNorm = Math.max(0.05, Math.min(1, (this.quake.mag - 4.0) / 4.5));
+          const env = Math.exp(-this.quake.elapsed * 0.95) * magNorm * magNorm;
+          const amp = 0.085 * env;
+          shakeX = Math.sin(timeSec * 52.0) * amp;
+          shakeY = Math.cos(timeSec * 61.0) * amp * 0.75;
+        }
+      }
+
+      // 3) Hızlandırılmış Jeolojik Zaman (Orojenez & Kıta Kayması)
+      if (this.geoPlaying) {
+        this.geoTimeMy += this.geoSpeedMyPerSec * dt;
+        if (this.geoTimeMy >= 25.0) {
+          this.geoTimeMy = 25.0;
+          this.geoPlaying = false;
+        }
+        if (!this._lastGeoEmit || now - this._lastGeoEmit > 75 || !this.geoPlaying) {
+          this._lastGeoEmit = now;
+          if (this.callbacks.onGeoTimeUpdate) {
+            this.callbacks.onGeoTimeUpdate(this.geoTimeMy, this.geoPlaying);
+          }
+        }
+      }
+
       const lerp = 0.14;
       this.cam.yaw += (this.cam.goalYaw - this.cam.yaw) * lerp;
       this.cam.pitch += (this.cam.goalPitch - this.cam.pitch) * lerp;
@@ -1491,24 +2314,51 @@
 
       const cosP = Math.cos(this.cam.pitch);
       const eye = [
-        this.cam.target[0] + Math.sin(this.cam.yaw) * cosP * this.cam.dist,
-        this.cam.target[1] + Math.sin(this.cam.pitch) * this.cam.dist,
+        this.cam.target[0] + Math.sin(this.cam.yaw) * cosP * this.cam.dist + shakeX,
+        this.cam.target[1] + Math.sin(this.cam.pitch) * this.cam.dist + shakeY,
         this.cam.target[2] + Math.cos(this.cam.yaw) * cosP * this.cam.dist
       ];
+      const lookTarget = [this.cam.target[0] + shakeX * 0.4, this.cam.target[1] + shakeY * 0.4, this.cam.target[2]];
 
       const aspect = (this.canvas.width || 1) / (this.canvas.height || 1);
       const proj = mat4Perspective((39 * Math.PI) / 180, aspect, 0.25, 65.0);
-      const view = mat4LookAt(eye, this.cam.target, [0, 1, 0]);
+      const view = mat4LookAt(eye, lookTarget, [0, 1, 0]);
       this.vpMatrix = mat4Mul(proj, view);
       this.invVPMatrix = mat4Invert(this.vpMatrix);
 
       const gl = this.gl;
       const lt = this.locTerrain;
+      const lc = this.locCity;
       const ll = this.locLine;
 
-      gl.clearColor(0.025, 0.06, 0.12, 1.0);
+      const rainActiveVal = this.rain.active ? this.rain.intensity : 0.0;
+      const rainCenterX = lonToX(this.rain.centerLon);
+      const rainCenterZ = latToZ(this.rain.centerLat);
+      const quakeAct = this.quake.active ? 1.0 : 0.0;
+
+      const stormSkyDim = 1.0 - rainActiveVal * 0.32;
+      const flashSky = this.lightningFlash * 0.09;
+      gl.clearColor(
+        0.025 * stormSkyDim + flashSky,
+        0.06 * stormSkyDim + flashSky * 1.1,
+        0.12 * stormSkyDim + flashSky * 1.4,
+        1.0
+      );
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+      const bindAttr = (buf, loc, size) => {
+        if (loc < 0 || !buf) return;
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+      };
+      const disableAttrs = (locs) => {
+        for (const loc of locs) {
+          if (loc >= 0) gl.disableVertexAttribArray(loc);
+        }
+      };
+
+      // PASS 1: 3D ARAZİ TOPOĞRAFYASI
       gl.useProgram(this.progTerrain);
       gl.uniformMatrix4fv(lt.uVP, false, this.vpMatrix);
       gl.uniform1f(lt.uExag, this.exag);
@@ -1516,40 +2366,84 @@
       gl.uniform3fv(lt.uSunDir, this.sunDir);
       gl.uniform1f(lt.uTime, timeSec);
       gl.uniform1f(lt.uIsNaturalElev, this.activeLayer === "elev" ? 1.0 : 0.0);
+      gl.uniform1f(lt.uGeoTime, this.geoTimeMy);
+      gl.uniform4f(lt.uRain, rainActiveVal, this.rain.accum, rainCenterX, rainCenterZ);
+      gl.uniform1f(lt.uRainRadius, this.rain.radiusWorld);
+      gl.uniform1f(lt.uLightning, this.lightningFlash);
+      gl.uniform4f(lt.uQuake, this.quake.epiX, this.quake.epiZ, this.quake.mag, this.quake.elapsed);
+      gl.uniform1f(lt.uQuakeActive, quakeAct);
 
-      const bindAttr = (buf, loc, size) => {
-        if (loc < 0) return;
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        gl.enableVertexAttribArray(loc);
-        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
-      };
       bindAttr(this.bufPos, lt.aPos, 3);
       bindAttr(this.bufNorm, lt.aNormal, 3);
       bindAttr(this.bufColor, lt.aColor, 3);
       bindAttr(this.bufMeta, lt.aMeta, 4);
+      bindAttr(this.bufTectonic, lt.aTectonic, 4);
 
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufIdx);
       gl.drawElements(gl.TRIANGLES, this.indexCount, this.indexType || gl.UNSIGNED_SHORT, 0);
+      disableAttrs([lt.aPos, lt.aNormal, lt.aColor, lt.aMeta, lt.aTectonic]);
 
+      // PASS 2: 81 İL MERKEZİ 3D ŞEHİR BLOKLARI
+      if (this.showCities && this.cityVertexCount > 0 && Math.abs(this.geoTimeMy) < 6.4) {
+        gl.useProgram(this.progCity);
+        gl.uniformMatrix4fv(lc.uVP, false, this.vpMatrix);
+        gl.uniform1f(lc.uExag, this.exag);
+        gl.uniform3fv(lc.uEye, eye);
+        gl.uniform3fv(lc.uSunDir, this.sunDir);
+        gl.uniform1f(lc.uTime, timeSec);
+        gl.uniform1f(lc.uGeoTime, this.geoTimeMy);
+        gl.uniform4f(lc.uRain, rainActiveVal, this.rain.accum, rainCenterX, rainCenterZ);
+        gl.uniform1f(lc.uRainRadius, this.rain.radiusWorld);
+        gl.uniform1f(lc.uLightning, this.lightningFlash);
+        gl.uniform4f(lc.uQuake, this.quake.epiX, this.quake.epiZ, this.quake.mag, this.quake.elapsed);
+        gl.uniform1f(lc.uQuakeActive, quakeAct);
+
+        bindAttr(this.bufCityLocalPos, lc.aLocalPos, 3);
+        bindAttr(this.bufCityCenters, lc.aCenter, 3);
+        bindAttr(this.bufCityNormals, lc.aNormal, 3);
+        bindAttr(this.bufCityColors, lc.aColor, 3);
+        bindAttr(this.bufCityTectonics, lc.aTectonic, 4);
+        bindAttr(this.bufCityInfos, lc.aCityInfo, 4);
+
+        gl.drawArrays(gl.TRIANGLES, 0, this.cityVertexCount);
+        disableAttrs([lc.aLocalPos, lc.aCenter, lc.aNormal, lc.aColor, lc.aTectonic, lc.aCityInfo]);
+      }
+
+      // PASS 3: SINIRLAR, AKTİF FAY HATLARI VE 3D KESİT ÇİZGİSİ
       gl.useProgram(this.progLine);
       gl.uniformMatrix4fv(ll.uVP, false, this.vpMatrix);
       gl.uniform1f(ll.uExag, this.exag);
-      gl.uniform4f(ll.uLineColor, 0.85, 0.94, 1.0, 0.46);
 
       gl.enableVertexAttribArray(ll.aLinePos);
-      for (const strip of this.borderStrips) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, strip.buf);
-        gl.vertexAttribPointer(ll.aLinePos, 3, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.LINE_STRIP, 0, strip.count);
+      const borderAlpha = Math.max(0, 1 - Math.abs(this.geoTimeMy) / 0.9) * 0.46;
+      if (borderAlpha > 0.02) {
+        gl.uniform4f(ll.uLineColor, 0.85, 0.94, 1.0, borderAlpha);
+        for (const strip of this.borderStrips) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, strip.buf);
+          gl.vertexAttribPointer(ll.aLinePos, 3, gl.FLOAT, false, 0, 0);
+          gl.drawArrays(gl.LINE_STRIP, 0, strip.count);
+        }
+      }
+
+      // Aktif Türkiye Fay Hatları (KAF · DAF · Ege Grabenleri · Helenik-Kıbrıs Yayı)
+      if ((this.showFaults || this.quake.active) && Math.abs(this.geoTimeMy) < 2.0 && this.faultStrips?.length) {
+        const pulseA = this.quake.active ? 0.78 + 0.22 * Math.sin(timeSec * 8.0) : 1.0;
+        for (const fs of this.faultStrips) {
+          gl.uniform4f(ll.uLineColor, fs.color[0], fs.color[1], fs.color[2], fs.color[3] * pulseA);
+          gl.bindBuffer(gl.ARRAY_BUFFER, fs.buf);
+          gl.vertexAttribPointer(ll.aLinePos, 3, gl.FLOAT, false, 0, 0);
+          gl.drawArrays(gl.LINE_STRIP, 0, fs.count);
+        }
       }
 
       // Kıyaslama modunda iki nokta arası 3D topoğrafik kesit hattı
-      if (this.bufTransect && this.transectCount >= 2) {
+      if (this.bufTransect && this.transectCount >= 2 && Math.abs(this.geoTimeMy) < 0.7) {
         gl.uniform4f(ll.uLineColor, 0.98, 0.75, 0.14, 0.95);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.bufTransect);
         gl.vertexAttribPointer(ll.aLinePos, 3, gl.FLOAT, false, 0, 0);
         gl.drawArrays(gl.LINE_STRIP, 0, this.transectCount);
       }
+      gl.disableVertexAttribArray(ll.aLinePos);
 
       this._drawOverlay(timeSec, dt);
     }
