@@ -165,6 +165,7 @@
 
   // 3D WebGL Motorunu Başlat
   let onQuakeTriggeredUI = () => {};
+  let onQuakeTickUI = () => {};
   let onGeoTimeUpdateUI = () => {};
   state.terrain3D = new window.TurkeyTerrain3D(
     document.getElementById("terrainCanvas"),
@@ -177,7 +178,8 @@
       onLegendChange: updateLegendUI,
       onHover: handleHover,
       onClick: (lat, lon) => selectPoint(lat, lon, { resetCustomParcel: true }),
-      onQuakeTriggered: (impact) => onQuakeTriggeredUI(impact),
+      onQuakeTriggered: (impact, qState) => onQuakeTriggeredUI(impact, qState),
+      onQuakeTick: (qState) => onQuakeTickUI(qState),
       onGeoTimeUpdate: (myVal, playing) => onGeoTimeUpdateUI(myVal, playing),
       onError: (msg) => showToast(msg, "error", 6000)
     }
@@ -763,6 +765,14 @@
     updateParcelOverlayOnMap();
 
     renderAnalysisUI(result);
+    if (state.terrain3D?.quake?.hasEvent) {
+      const distNote = result.location.distance_to_center_km < 12 ? "" : " yakını";
+      state.terrain3D.setQuakeStation(
+        result.coordinates.lat,
+        result.coordinates.lon,
+        `${result.location.province}${distNote}`
+      );
+    }
     if (state.secondaryAnalysis) {
       updateComparisonAndTransect();
     }
@@ -2007,14 +2017,31 @@
     }
   }, 450);
 
-  // 2) DEPREM & SİSMİK DALGA KONTROLLERİ
+  // 2) GERÇEKÇİ DEPREM, SONLU FAY KIRILMASI, SHAKEMAP & CANLI 3-BİLEŞENLİ SİSMOGRAM KONTROLLERİ
   const sliderQuakeMag = document.getElementById("sliderQuakeMag");
   const lblQuakeMag = document.getElementById("lblQuakeMag");
   const selectQuakeDepth = document.getElementById("selectQuakeDepth");
+  const selectQuakeMech = document.getElementById("selectQuakeMech");
+  const selectQuakeSpeed = document.getElementById("selectQuakeSpeed");
   const btnTriggerQuake = document.getElementById("btnTriggerQuake");
+  const btnQuakePlayPause = document.getElementById("btnQuakePlayPause");
+  const btnQuakeClear = document.getElementById("btnQuakeClear");
   const chkQuakeClickMode = document.getElementById("chkQuakeClickMode");
+  const chkQuakeShakeMap = document.getElementById("chkQuakeShakeMap");
+  const chkQuakeSiteVs30 = document.getElementById("chkQuakeSiteVs30");
+  const chkQuakeAftershocks = document.getElementById("chkQuakeAftershocks");
   const quakePresetGrid = document.getElementById("quakePresetGrid");
+  const quakeLiveSection = document.getElementById("quakeLiveSection");
+  const quakeRuptureSummary = document.getElementById("quakeRuptureSummary");
+  const seismoStationName = document.getElementById("seismoStationName");
+  const seismoClock = document.getElementById("seismoClock");
+  const seismogramCanvas = document.getElementById("seismogramCanvas");
+  const sliderQuakeTime = document.getElementById("sliderQuakeTime");
+  const seismoStationGrid = document.getElementById("seismoStationGrid");
   const quakeImpactBox = document.getElementById("quakeImpactBox");
+
+  let _cachedSeismoKey = "";
+  let _cachedSeismoSeries = null;
 
   function quakeSeverityLabel(m) {
     if (m >= 7.5) return "Büyük / Yıkıcı";
@@ -2025,52 +2052,346 @@
   }
 
   function updateQuakeSliderLabel() {
-    const mag = parseFloat(sliderQuakeMag.value) || 7.2;
+    const mag = parseFloat(sliderQuakeMag.value) || 7.4;
     const depth = parseInt(selectQuakeDepth.value, 10) || 12;
+    const mech = selectQuakeMech?.value || "AUTO";
     lblQuakeMag.textContent = `Mw ${mag.toFixed(1)} · ${quakeSeverityLabel(mag)}`;
-    state.terrain3D.setQuakeClickMode(chkQuakeClickMode.checked, mag, depth);
+    state.terrain3D.setQuakeClickMode(chkQuakeClickMode.checked, mag, depth, mech);
   }
 
-  onQuakeTriggeredUI = (impact) => {
+  function buildSeismogramSeries(qState) {
+    const st = qState?.station;
+    const rup = qState?.impact?.rupture;
+    if (!st?.gm || !rup || !window.EarthSim?.sampleSeismogram) return null;
+    const gm = st.gm;
+    const key = `${rup.hypoLat.toFixed(3)},${rup.hypoLon.toFixed(3)},${rup.mag},${rup.ruptureLengthKm}|${st.lat.toFixed(3)},${st.lon.toFixed(3)}`;
+    if (_cachedSeismoKey === key && _cachedSeismoSeries) return _cachedSeismoSeries;
+
+    const tStart = Math.max(0, Math.floor(gm.tP - 4));
+    const span = Math.max(40, Math.min(130, Math.ceil((gm.tSurf - tStart) + gm.codaDurationSec * 0.92)));
+    const tEnd = tStart + span;
+    const nPts = 220;
+    const ts = new Float32Array(nPts);
+    const zs = new Float32Array(nPts);
+    const nss = new Float32Array(nPts);
+    const ews = new Float32Array(nPts);
+    let peak = 0.005;
+
+    for (let i = 0; i < nPts; i++) {
+      const t = tStart + (i / (nPts - 1)) * span;
+      const sample = window.EarthSim.sampleSeismogram(gm, rup, t);
+      ts[i] = t;
+      zs[i] = sample.z;
+      nss[i] = sample.ns;
+      ews[i] = sample.ew;
+      const aMax = Math.max(Math.abs(sample.z), Math.abs(sample.ns), Math.abs(sample.ew));
+      if (aMax > peak) peak = aMax;
+    }
+
+    _cachedSeismoKey = key;
+    _cachedSeismoSeries = { tStart, tEnd, span, nPts, ts, zs, nss, ews, peak };
+    return _cachedSeismoSeries;
+  }
+
+  function drawSeismogram(qState) {
+    if (!seismogramCanvas || !qState?.hasEvent || !qState.station?.gm) return;
+    const series = buildSeismogramSeries(qState);
+    if (!series) return;
+
+    const ctx = seismogramCanvas.getContext("2d");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = seismogramCanvas.clientWidth || 296;
+    const h = seismogramCanvas.clientHeight || 104;
+    if (w < 40) return;
+    if (seismogramCanvas.width !== Math.floor(w * dpr) || seismogramCanvas.height !== Math.floor(h * dpr)) {
+      seismogramCanvas.width = Math.floor(w * dpr);
+      seismogramCanvas.height = Math.floor(h * dpr);
+    }
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 26, padR = 8, padT = 13, padB = 14;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const gm = qState.station.gm;
+    const xAt = (t) => padL + ((t - series.tStart) / series.span) * plotW;
+
+    // 1) S-P Erken Uyarı Penceresi Gölgelendirmesi
+    const xP = xAt(gm.tP);
+    const xS = xAt(gm.tS);
+    if (xS > xP && xP < w - padR && xS > padL) {
+      const rx0 = Math.max(padL, xP);
+      const rx1 = Math.min(w - padR, xS);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
+      ctx.fillRect(rx0, padT, rx1 - rx0, plotH);
+    }
+
+    // 2) 3 Bileşen Şeritleri (Z / K-G / D-B)
+    const lanes = [
+      { label: "Z", data: series.zs, color: "#34d399", dim: "rgba(52, 211, 153, 0.22)", cy: padT + plotH * 0.18 },
+      { label: "K-G", data: series.nss, color: "#fbbf24", dim: "rgba(251, 191, 36, 0.22)", cy: padT + plotH * 0.51 },
+      { label: "D-B", data: series.ews, color: "#fb7185", dim: "rgba(251, 113, 133, 0.22)", cy: padT + plotH * 0.84 }
+    ];
+    const ampPx = plotH * 0.145;
+    const curT = qState.elapsed;
+
+    ctx.font = "600 9.5px 'IBM Plex Mono', monospace";
+    for (const ln of lanes) {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, ln.cy);
+      ctx.lineTo(w - padR, ln.cy);
+      ctx.stroke();
+
+      ctx.fillStyle = ln.color;
+      ctx.textAlign = "left";
+      ctx.fillText(ln.label, 3, ln.cy + 3);
+
+      ctx.strokeStyle = ln.dim;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < series.nPts; i++) {
+        const px = xAt(series.ts[i]);
+        const py = ln.cy - (ln.data[i] / series.peak) * ampPx;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = ln.color;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      let drew = false;
+      for (let i = 0; i < series.nPts; i++) {
+        if (series.ts[i] > curT) break;
+        const px = xAt(series.ts[i]);
+        const py = ln.cy - (ln.data[i] / series.peak) * ampPx;
+        if (!drew) { ctx.moveTo(px, py); drew = true; }
+        else ctx.lineTo(px, py);
+      }
+      if (drew) ctx.stroke();
+    }
+
+    // 3) P ve S Dalga Varış Çizgileri (Dar S-P penceresinde çakışma önleyici hizalama)
+    const tightSP = Math.abs(xS - xP) < 38;
+    const drawPhaseLine = (tVal, col, tag, alignMode) => {
+      if (tVal < series.tStart || tVal > series.tEnd) return;
+      const px = xAt(tVal);
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.moveTo(px, padT);
+      ctx.lineTo(px, padT + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.font = "700 9.5px 'IBM Plex Mono', monospace";
+      if (alignMode === "left") {
+        ctx.textAlign = "right";
+        ctx.fillText(tag, Math.max(padL + 22, px - 3), 10);
+      } else if (alignMode === "right") {
+        ctx.textAlign = "left";
+        ctx.fillText(tag, Math.min(w - padR - 28, px + 3), 10);
+      } else {
+        ctx.textAlign = "center";
+        ctx.fillText(tag, Math.max(padL + 14, Math.min(w - padR - 14, px)), 10);
+      }
+      ctx.restore();
+    };
+    drawPhaseLine(gm.tP, "#60a5fa", `P ${gm.tP.toFixed(0)}s`, tightSP ? "left" : "center");
+    drawPhaseLine(gm.tS, "#fb7185", `S ${gm.tS.toFixed(0)}s`, tightSP ? "right" : "center");
+
+    // 4) Canlı Zaman İmleci
+    if (curT >= series.tStart && curT <= series.tEnd) {
+      const cx = xAt(curT);
+      ctx.strokeStyle = "rgba(248, 250, 252, 0.88)";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, padT + plotH);
+      ctx.stroke();
+    }
+
+    // 5) Alt Zaman Ekseni & Tepe İvme Ölçeği
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "500 9.5px 'IBM Plex Mono', monospace";
+    ctx.textAlign = "left";
+    ctx.fillText(`${Math.round(series.tStart)}s`, padL, h - 3);
+    ctx.textAlign = "center";
+    ctx.fillText(`S-P: ${gm.spWarnSec.toFixed(1)}s`, padL + plotW * 0.5, h - 3);
+    ctx.textAlign = "right";
+    ctx.fillText(`±${gm.pgaG.toFixed(2)}g`, w - padR, h - 3);
+
+    ctx.restore();
+  }
+
+  function renderStationTelemetry(qState) {
+    if (!qState?.hasEvent || !qState.station?.gm) return;
+    const st = qState.station;
+    const gm = st.gm;
+    if (seismoStationName) {
+      seismoStationName.textContent = `▲ ${st.name}${gm.basinName ? " · Havza" : ""}`;
+    }
+    if (seismoClock) {
+      const statusTxt = qState.elapsed < gm.tP
+        ? "P bekleniyor"
+        : qState.elapsed < gm.tS
+          ? `ERKEN UYARI ${(gm.tS - qState.elapsed).toFixed(1)}s`
+          : "S / Yüzey";
+      seismoClock.textContent = `T+${qState.elapsed.toFixed(1)}s · ${statusTxt}`;
+    }
+    if (sliderQuakeTime) {
+      sliderQuakeTime.max = String(Math.round(qState.maxSimSec || 180));
+      sliderQuakeTime.value = String(Math.round(qState.elapsed * 2) / 2);
+    }
+    if (seismoStationGrid) {
+      const mmiCls = gm.mmi >= 7.5 ? "is-danger" : gm.mmi >= 5.5 ? "is-warn" : "is-good";
+      const liqCls = gm.liqScore >= 0.55 ? "is-danger" : gm.liqScore >= 0.25 ? "is-warn" : "";
+      seismoStationGrid.innerHTML = `
+        <div class="seismo-stat">
+          <span>Fay Mesafesi (R_JB)</span>
+          <strong>${gm.rJbKm} km (Üs ${gm.epiDistKm})</strong>
+        </div>
+        <div class="seismo-stat">
+          <span>TBDY 2018 · VS30</span>
+          <strong class="${gm.vs30 <= 300 ? "is-warn" : ""}">${gm.tbdyClass} · ${gm.vs30} m/s (×${gm.siteAmpPga})</strong>
+        </div>
+        <div class="seismo-stat">
+          <span>PGA · PGV</span>
+          <strong class="${mmiCls}">${gm.pgaG.toFixed(2)}g · ${gm.pgvCmS} cm/s</strong>
+        </div>
+        <div class="seismo-stat">
+          <span>MMI · Sıvılaşma</span>
+          <strong class="${liqCls || mmiCls}">${escapeHtml(gm.mmiText.split(" ")[0])} (${gm.mmi}) · ${escapeHtml(gm.liqLabel.split(" ")[0])}</strong>
+        </div>
+      `;
+    }
+    if (quakeImpactBox) {
+      quakeImpactBox.querySelectorAll(".sim-impact-row").forEach((btn) => {
+        const isMon = btn.dataset.name === st.name;
+        btn.classList.toggle("is-monitored", isMon);
+      });
+    }
+  }
+
+  onQuakeTickUI = (qState) => {
+    if (!qState?.hasEvent) {
+      quakeLiveSection?.classList.add("hidden");
+      btnQuakePlayPause?.classList.add("hidden");
+      btnQuakeClear?.classList.add("hidden");
+      return;
+    }
+    if (btnQuakePlayPause) {
+      btnQuakePlayPause.classList.remove("hidden");
+      btnQuakePlayPause.textContent = qState.playing ? "❚❚" : "▶";
+      btnQuakePlayPause.title = qState.playing ? "Duraklat" : "Oynat / Tekrarla";
+    }
+    btnQuakeClear?.classList.remove("hidden");
+    renderStationTelemetry(qState);
+    drawSeismogram(qState);
+  };
+
+  onQuakeTriggeredUI = (impact, qState) => {
     if (!impact || !quakeImpactBox) return;
+    _cachedSeismoKey = "";
     const tntTxt =
       impact.tntKt >= 1000
         ? `${(impact.tntKt / 1000).toFixed(1)} Mt TNT`
         : `${impact.tntKt.toFixed(impact.tntKt < 10 ? 1 : 0)} kt TNT`;
 
+    if (quakeRuptureSummary) {
+      quakeRuptureSummary.innerHTML = `
+        <strong>Mw ${impact.mag.toFixed(1)}</strong> · ${escapeHtml(impact.mechanismShort)} · Kırık <strong>${impact.ruptureKm} km</strong> · Azami Atım <strong>${impact.maxSlipM} m</strong> · Süre <strong>${impact.ruptureDurationSec}s</strong> · ${tntTxt}
+        <small>${escapeHtml(impact.faultName)}${impact.note ? " — " + escapeHtml(impact.note) : ""}</small>
+      `;
+    }
+
     const rowsHtml = impact.topAffected.length
       ? impact.topAffected
-          .slice(0, 5)
-          .map(
-            (c) => `
-          <button type="button" class="sim-impact-row" data-lat="${c.lat}" data-lon="${c.lon}">
-            <span>${escapeHtml(c.name)} (${c.distKm} km)</span>
-            <strong>${escapeHtml(c.mmiText.split(" ")[0])} · ${c.pgaG}g</strong>
-          </button>`
-          )
+          .slice(0, 6)
+          .map((c) => {
+            const softCls = c.tbdyClass === "ZD" || c.tbdyClass === "ZE" ? "is-soft" : "";
+            return `
+          <button type="button" class="sim-impact-row" data-lat="${c.lat}" data-lon="${c.lon}" data-name="${escapeHtml(c.name)}">
+            <span class="sim-impact-row-left">
+              <span class="tbdy-pill ${softCls}">${c.tbdyClass}</span>
+              <span>${escapeHtml(c.name)} (${c.rJbKm} km)</span>
+            </span>
+            <strong>${escapeHtml(c.mmiText.split(" ")[0])} · ${c.pgaG.toFixed(2)}g</strong>
+          </button>`;
+          })
           .join("")
       : `<div class="sim-telemetry">Hissedilen eşik üzerinde şehir merkezi yok.</div>`;
 
     quakeImpactBox.innerHTML = `
-      <div class="sim-impact-meta">Mw ${impact.mag.toFixed(1)} · Derinlik ${impact.depthKm} km · Kırık ~${impact.ruptureKm} km · ${tntTxt}</div>
+      <div class="sim-sub-label">En Çok Etkilenen İller (Tıkla → Sismogram &amp; Konum)</div>
       <div class="sim-impact-list">${rowsHtml}</div>
     `;
-    quakeImpactBox.classList.remove("hidden");
+    quakeLiveSection?.classList.remove("hidden");
 
     quakeImpactBox.querySelectorAll(".sim-impact-row").forEach((btn) => {
       btn.addEventListener("click", () => {
         const lat = parseFloat(btn.dataset.lat);
         const lon = parseFloat(btn.dataset.lon);
-        state.terrain3D.flyTo(lat, lon, 5.2);
+        const name = btn.dataset.name;
+        const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -0.95 : 0;
+        state.terrain3D.flyTo(lat, lon + lonOffset, 5.6);
+        state.terrain3D.setQuakeStation(lat, lon, name);
         selectPoint(lat, lon, { resetCustomParcel: true });
       });
     });
 
-    showToast(`Deprem tetiklendi: Mw ${impact.mag.toFixed(1)} (${impact.affectedCount} ilde hissedildi).`, "warn", 3400);
+    onQuakeTickUI(qState || state.terrain3D.quake);
+    showToast(
+      `Mw ${impact.mag.toFixed(1)} (${impact.mechanismShort}): ~${impact.ruptureKm} km fay kırığı · ${impact.affectedCount} ilde hissedildi (${impact.strongCount} ilde MMI VI+).`,
+      "warn",
+      4200
+    );
   };
 
   sliderQuakeMag?.addEventListener("input", updateQuakeSliderLabel);
   selectQuakeDepth?.addEventListener("change", updateQuakeSliderLabel);
+  selectQuakeMech?.addEventListener("change", updateQuakeSliderLabel);
+
+  sliderQuakeTime?.addEventListener("input", () => {
+    const tVal = parseFloat(sliderQuakeTime.value) || 0;
+    state.terrain3D.setQuakePlayback(false);
+    state.terrain3D.setQuakeTime(tVal);
+  });
+
+  selectQuakeSpeed?.addEventListener("change", () => {
+    state.terrain3D.setQuakeSpeed(parseFloat(selectQuakeSpeed.value) || 5);
+  });
+
+  btnQuakePlayPause?.addEventListener("click", () => {
+    const q = state.terrain3D.quake;
+    if (!q.hasEvent) return;
+    state.terrain3D.setQuakePlayback(!q.playing);
+  });
+
+  btnQuakeClear?.addEventListener("click", () => {
+    state.terrain3D.clearEarthquake();
+    showToast("Deprem ve ShakeMap katmanı temizlendi.");
+  });
+
+  chkQuakeShakeMap?.addEventListener("change", () => {
+    state.terrain3D.setQuakeOverlays({ showShakeMap: chkQuakeShakeMap.checked });
+  });
+
+  chkQuakeSiteVs30?.addEventListener("change", () => {
+    state.terrain3D.setQuakeOverlays({ showSiteVs30: chkQuakeSiteVs30.checked });
+    if (chkQuakeSiteVs30.checked) {
+      showToast("VS30 / TBDY 2018 Zemin Büyütme katmanı açıldı (Kırmızı: Alüvyon ZD/ZE, Mavi: Kaya ZB/ZA).");
+    }
+  });
+
+  chkQuakeAftershocks?.addEventListener("change", () => {
+    state.terrain3D.setQuakeOverlays({ showAftershocks: chkQuakeAftershocks.checked });
+  });
 
   chkQuakeClickMode?.addEventListener("change", () => {
     if (chkQuakeClickMode.checked && state.compareMode) {
@@ -2078,32 +2399,52 @@
     }
     updateQuakeSliderLabel();
     if (chkQuakeClickMode.checked) {
-      showToast("Deprem modu aktif: 3D haritada tıkladığınız her noktada deprem oluşur.");
+      showToast("Deprem modu aktif: 3D haritada tıkladığınız fay/noktada sonlu-fay depremi oluşur.");
     }
   });
 
   btnTriggerQuake?.addEventListener("click", () => {
-    const mag = parseFloat(sliderQuakeMag.value) || 7.2;
+    const mag = parseFloat(sliderQuakeMag.value) || 7.4;
     const depth = parseInt(selectQuakeDepth.value, 10) || 12;
+    const mech = selectQuakeMech?.value || "AUTO";
     const lat = state.primaryAnalysis?.coordinates?.lat ?? 39.93;
     const lon = state.primaryAnalysis?.coordinates?.lon ?? 32.86;
     setFaultsVisible(true);
-    state.terrain3D.triggerEarthquake(lat, lon, mag, depth);
+    state.terrain3D.setQuakeSpeed(parseFloat(selectQuakeSpeed?.value) || 5);
+    state.terrain3D.triggerEarthquake(lat, lon, mag, depth, { mechanism: mech });
   });
 
   if (quakePresetGrid && window.EarthSim?.QUAKE_PRESETS) {
     quakePresetGrid.innerHTML = window.EarthSim.QUAKE_PRESETS.map(
-      (pr) => `<button type="button" class="sim-chip" data-qid="${pr.id}">${escapeHtml(pr.label)}</button>`
+      (pr) => `<button type="button" class="sim-chip" data-qid="${pr.id}" title="${escapeHtml(pr.label)}">${escapeHtml(pr.shortLabel || pr.label)}</button>`
     ).join("");
     quakePresetGrid.querySelectorAll("button[data-qid]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const pr = window.EarthSim.QUAKE_PRESETS.find((x) => x.id === btn.dataset.qid);
         if (!pr) return;
         sliderQuakeMag.value = String(pr.mag);
+        if (selectQuakeDepth) {
+          const depthOpt = [...selectQuakeDepth.options].find((o) => Number(o.value) === pr.depth);
+          if (depthOpt) selectQuakeDepth.value = String(pr.depth);
+        }
+        if (selectQuakeMech && pr.mechanism) {
+          selectQuakeMech.value = pr.mechanism;
+        }
         updateQuakeSliderLabel();
         setFaultsVisible(true);
-        state.terrain3D.flyTo(pr.lat, pr.lon, 6.4);
-        state.terrain3D.triggerEarthquake(pr.lat, pr.lon, pr.mag, pr.depth);
+        state.terrain3D.setQuakeSpeed(parseFloat(selectQuakeSpeed?.value) || 5);
+        // Sol simülasyon paneli açıkken merkez üssü ve fay kırığı haritanın sağ görünür alanında kalsın!
+        const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -1.35 : 0;
+        const zoomDist = pr.ruptureLengthKm >= 240 ? 7.2 : 6.2;
+        state.terrain3D.flyTo(pr.lat, pr.lon + lonOffset, zoomDist);
+        state.terrain3D.triggerEarthquake(pr.lat, pr.lon, pr.mag, pr.depth, {
+          faultId: pr.faultId,
+          mechanism: pr.mechanism,
+          ruptureLengthKm: pr.ruptureLengthKm,
+          bilateralBias: pr.bilateralBias,
+          focusStation: pr.focusStation,
+          note: pr.note
+        });
       });
     });
   }

@@ -166,33 +166,93 @@
                 </div>
               </div>
 
-              <!-- 2. DEPREM & SİSMİK DALGA SİMÜLASYONU -->
+              <!-- 2. GERÇEKÇİ DEPREM, SONLU FAY KIRILMASI & SİSMOGRAM SİMÜLASYONU -->
               <div id="simTabQuake" class="sim-pane" role="tabpanel">
                 <label class="popover-row">
-                  <span>Deprem Büyüklüğü: <strong id="lblQuakeMag">Mw 7.2 · Çok Güçlü</strong></span>
-                  <input type="range" id="sliderQuakeMag" min="4.0" max="8.5" step="0.1" value="7.2" />
+                  <span>Büyüklük: <strong id="lblQuakeMag">Mw 7.4 · Çok Güçlü</strong></span>
+                  <input type="range" id="sliderQuakeMag" min="4.0" max="8.5" step="0.1" value="7.4" />
                 </label>
-                <div class="sim-primary-row">
-                  <button type="button" id="btnTriggerQuake" class="sim-action-btn sim-quake-btn">Deprem Yarat</button>
+
+                <div class="sim-dual-select">
                   <select id="selectQuakeDepth" class="sim-inline-select" aria-label="Odak derinliği">
                     <option value="7">7 km (Sığ)</option>
                     <option value="12" selected>12 km (Orta)</option>
-                    <option value="32">32 km (Derin)</option>
+                    <option value="20">20 km (Alt Kabuk)</option>
+                    <option value="35">35 km (Derin)</option>
+                  </select>
+                  <select id="selectQuakeMech" class="sim-inline-select" aria-label="Fay mekanizması">
+                    <option value="AUTO" selected>Oto (MTA Fayı)</option>
+                    <option value="SS_RL">Sağ Yanal (KAF)</option>
+                    <option value="SS_LL">Sol Yanal (DAF)</option>
+                    <option value="NORMAL">Normal (Ege)</option>
+                    <option value="REVERSE">Ters / Bindirme</option>
                   </select>
                 </div>
-                <div class="sim-check-group">
-                  <label class="popover-check">
+
+                <div class="sim-primary-row">
+                  <button type="button" id="btnTriggerQuake" class="sim-action-btn sim-quake-btn">Deprem Yarat</button>
+                  <select id="selectQuakeSpeed" class="sim-inline-select" aria-label="Sismik dalga hızı">
+                    <option value="1">1x Gerçek</option>
+                    <option value="5" selected>5x</option>
+                    <option value="15">15x</option>
+                  </select>
+                  <button type="button" id="btnQuakePlayPause" class="sim-mini-btn hidden" title="Oynat / Duraklat" aria-label="Deprem oynatımını duraklat">❚❚</button>
+                  <button type="button" id="btnQuakeClear" class="sim-mini-btn hidden" title="ShakeMap ve depremi temizle" aria-label="Depremi temizle">✕</button>
+                </div>
+
+                <div class="sim-toggle-grid">
+                  <label class="sim-toggle-chip" title="3D haritada tıkladığınız yerde deprem tetikle">
                     <input type="checkbox" id="chkQuakeClickMode" />
-                    <span>Haritada tıkladığım yerde deprem yarat</span>
+                    <span>Tıkla-Tetikle</span>
                   </label>
-                  <label class="popover-check">
+                  <label class="sim-toggle-chip" title="AFAD/USGS ShakeMap şiddet & sıvılaşma haritası">
+                    <input type="checkbox" id="chkQuakeShakeMap" checked />
+                    <span>ShakeMap · Sıv.</span>
+                  </label>
+                  <label class="sim-toggle-chip" title="TBDY 2018 yerel zemin büyütme (VS30)">
+                    <input type="checkbox" id="chkQuakeSiteVs30" />
+                    <span>Zemin (VS30)</span>
+                  </label>
+                  <label class="sim-toggle-chip" title="Omori-Utsu / Båth Yasası artçı deprem dizisi">
+                    <input type="checkbox" id="chkQuakeAftershocks" checked />
+                    <span>Artçılar</span>
+                  </label>
+                  <label class="sim-toggle-chip sim-toggle-wide" title="MTA Türkiye Diri Fay Haritası (12 ana fay zonu)">
                     <input type="checkbox" id="chkSimFaults" />
-                    <span>Aktif fay hatlarını göster (KAF · DAF)</span>
+                    <span>MTA Diri Fay Hatları (12 Zon)</span>
                   </label>
                 </div>
-                <div class="sim-sub-label">Gerçek Fay Senaryoları</div>
+
+                <div class="sim-sub-label">Kalibre Türkiye Deprem Senaryoları</div>
                 <div id="quakePresetGrid" class="sim-preset-grid"></div>
-                <div id="quakeImpactBox" class="sim-impact-box hidden"></div>
+
+                <div id="quakeLiveSection" class="quake-live-section hidden">
+                  <div id="quakeRuptureSummary" class="sim-impact-meta"></div>
+
+                  <div class="shakemap-scale" aria-label="ShakeMap MMI şiddet ölçeği">
+                    <span class="sm-swatch" style="background:#6bd1e6">IV</span>
+                    <span class="sm-swatch" style="background:#61d68f">V</span>
+                    <span class="sm-swatch" style="background:#f2e042;color:#0b0f14">VI</span>
+                    <span class="sm-swatch" style="background:#f59924;color:#0b0f14">VII</span>
+                    <span class="sm-swatch" style="background:#eb4724">VIII</span>
+                    <span class="sm-swatch" style="background:#c21424">IX</span>
+                    <span class="sm-swatch" style="background:#75081f">X</span>
+                    <span class="sm-swatch sm-liq">Sıv</span>
+                  </div>
+
+                  <!-- Canlı 3-Bileşenli İvmeölçer (Sismogram) + Zaman Çubuğu -->
+                  <div class="seismo-card">
+                    <div class="seismo-head">
+                      <strong id="seismoStationName">▲ İstasyon</strong>
+                      <span id="seismoClock" class="seismo-clock">T+0.0s</span>
+                    </div>
+                    <canvas id="seismogramCanvas" class="seismo-canvas" width="296" height="104" aria-label="3 bileşenli canlı sismogram grafiği"></canvas>
+                    <input type="range" id="sliderQuakeTime" class="seismo-scrubber" min="0" max="180" step="0.5" value="0" aria-label="Deprem simülasyon zamanı saniye" />
+                    <div id="seismoStationGrid" class="seismo-grid"></div>
+                  </div>
+
+                  <div id="quakeImpactBox" class="sim-impact-box"></div>
+                </div>
               </div>
 
               <!-- 3. JEOLOJİK ZAMAN, YER ŞEKİLLERİ & KITA KAYMASI -->
