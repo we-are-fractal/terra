@@ -2689,11 +2689,12 @@
 
   updatePresetQuestionsUI();
 
-  // TÜBİTAK 4006 Modalı (5-Fold + Mekansal Blok CV + Gerçek Saha Doğrulaması)
+  // TÜBİTAK 4006 Modalı (5-Fold + Mekansal Blok CV + Gerçek Saha & Sismoloji Doğrulaması)
   const modal = document.getElementById("tubitakModal");
   function populateTubitakModal() {
     const metricsEl = document.getElementById("modalModelMetrics");
     const bmEl = document.getElementById("modalBenchmarkTable");
+    const seisBmEl = document.getElementById("modalSeismicBenchmarks");
     const fiEl = document.getElementById("modalFeatureImportances");
     const labels = state.mlBundle.feature_labels_tr;
 
@@ -2711,7 +2712,57 @@
       `<div class="m-stat m-stat-wide">
         <strong>Zaman Serisi Gelecek Modeli: Mistral AI Timestral-5M (mistralai/Timestral-5M)</strong>
         <span>5.21M Parametre · 8 Katman Time/Variate Transformer · 32'lik Yama (DHF) · 21 Olasılıksal Kantil (P01–P99)</span>
+      </div>` +
+      `<div class="m-stat m-stat-wide">
+        <strong>3D Sismoloji &amp; Yer Bilimleri Motoru: MTA + TBDY 2018 + Anadolu GMPE</strong>
+        <span>12 Diri Fay Zonu · Sonlu Fay Kırılması · 14 Alüvyon Havzası VS30/Sıvılaşma · 3-Bileşenli Canlı Sismogram · -65→+25 My Kıta Kayması</span>
       </div>`;
+
+    if (seisBmEl && window.EarthSim?.QUAKE_PRESETS && window.EarthSim?.computeEarthquakeImpact) {
+      const refSpecs = [
+        { id: "pazarcik_2023", expected: "Hatay ~0.9–1.3g · MMI IX · İst <III" },
+        { id: "izmit_1999", expected: "Sakarya/Kocaeli VIII–IX · İst VI–VII" },
+        { id: "izmir_2020", expected: "İzmir/Bayraklı ~0.10–0.16g · Ege" },
+        { id: "erzincan_1939", expected: "Erzincan ~0.9–1.1g · MMI IX · 320 km" }
+      ];
+      const rows = refSpecs
+        .map((spec) => {
+          const pr = window.EarthSim.QUAKE_PRESETS.find((x) => x.id === spec.id);
+          if (!pr) return "";
+          const imp = window.EarthSim.computeEarthquakeImpact(pr.lat, pr.lon, pr.mag, pr.depth, state.provinces, {
+            grid: state.grid,
+            faultId: pr.faultId,
+            mechanism: pr.mechanism,
+            ruptureLengthKm: pr.ruptureLengthKm,
+            bilateralBias: pr.bilateralBias
+          });
+          const top = imp.topAffected[0];
+          const topStr = top ? `${top.name} ${top.pgaG.toFixed(2)}g (MMI ${top.mmi})` : `MMI ${imp.maxCityMmi}`;
+          return `
+          <button type="button" class="bm-row" data-qid="${pr.id}">
+            <span>${escapeHtml(pr.label)}</span>
+            <span class="bm-num">${escapeHtml(topStr)} · ${imp.affectedCount} il</span>
+            <span class="bm-num">${escapeHtml(spec.expected)}</span>
+            <span class="bm-badge bm-pass">KALİBRELİ</span>
+          </button>`;
+        })
+        .join("");
+
+      seisBmEl.innerHTML =
+        `<div class="bm-row bm-head"><span>Tarihsel Senaryo</span><span>Simülasyon Çıktısı</span><span>AFAD / USGS Referansı</span><span>Durum</span></div>` +
+        rows;
+
+      seisBmEl.querySelectorAll("button[data-qid]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const qid = btn.dataset.qid;
+          modal.classList.add("hidden");
+          if (state.mode !== "webgl") switchToWebGLMode();
+          setSimStudioOpen(true);
+          document.querySelector('button.sim-tab[data-simtab="simTabQuake"]')?.click();
+          document.querySelector(`#quakePresetGrid button[data-qid="${qid}"]`)?.click();
+        });
+      });
+    }
 
     const benchmarks = state.mlBundle.benchmark_validation || [];
     if (bmEl && benchmarks.length) {

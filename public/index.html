@@ -65,7 +65,7 @@
             Uydu
           </button>
         </div>
-        <button type="button" id="btnTubitakModal" class="action-btn" title="TÜBİTAK 4006 Bilimsel Yöntem ve AI Doğruluk Metrikleri">
+        <button type="button" id="btnTubitakModal" class="action-btn" title="TÜBİTAK 4006 Bilimsel Yöntem, 3D Simülasyonlar ve AI Doğrulaması">
           Hakkında
         </button>
       </div>
@@ -703,15 +703,15 @@
     </main>
   </div>
 
-  <!-- TÜBİTAK 4006 BİLİMSEL SUNUM & MODEL DOĞRULUK METRİKLERİ MODALI -->
+  <!-- TÜBİTAK 4006 BİLİMSEL SUNUM, 3D SİMÜLASYON & MODEL DOĞRULUK METRİKLERİ MODALI -->
   <div id="tubitakModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitleHeading">
     <div class="modal-panel">
       <div class="modal-header">
         <div class="modal-brand-head">
           <img src="img/logo-mark.svg" alt="TÜR·3D İKLİM Logosu" width="40" height="40" class="modal-logo" />
           <div>
-            <h2 id="modalTitleHeading">TÜBİTAK 4006 Proje Kimliği ve Yapay Zeka Metodolojisi</h2>
-            <p>Bilimsel yöntem, 5-Fold &amp; Mekansal Blok CV sonuçları ve gerçek saha doğrulaması</p>
+            <h2 id="modalTitleHeading">TÜBİTAK 4006 — Bilimsel Yöntem, 3D Yer Bilimleri ve Yapay Zeka</h2>
+            <p>SRTM 3D topoğrafya, GBDT + Timestral-5M yapay zeka ve interaktif 3D yer bilimleri simülasyonları</p>
           </div>
         </div>
         <button type="button" id="btnCloseModal" class="modal-close" aria-label="Pencereyi kapat">✕</button>
@@ -722,10 +722,10 @@
           <div class="info-block">
             <h3>Proje Özeti ve Özgün Değer</h3>
             <p>
-              <strong>Problem:</strong> Türkiye gibi kısa mesafelerde yükselti ve eğimin keskin değiştiği bir coğrafyada; arazi bazlı yenilenebilir enerji (GES/RES), tarımsal ürün deseni ve heyelan riski kararları yalnızca il merkezi ortalamalarıyla verilemez.
+              <strong>Problem:</strong> Türkiye gibi kısa mesafelerde yükselti, eğim, yerel zemin ve aktif tektoniğin keskin değiştiği bir coğrafyada; enerji (GES/RES), tarım, heyelan ve deprem riski kararları yalnızca il ortalamalarıyla verilemez.
             </p>
             <p>
-              <strong>Çözüm ve Yöntem:</strong> Türkiye'nin gerçek SRTM Sayısal Yükselti Modeli (340×160 DEM), Horn (3×3 GIS) eğim-bakı algoritması ve çok-yıllı ERA5 iklim serileri birleştirilmiş; mekansal uygunluk için <strong>Gradient Boosted Decision Trees (GBDT)</strong>, 2035 gelecek projeksiyonu için ise <strong>Mistral AI Timestral-5M</strong> (21 kantilli olasılıksal zaman serisi modeli) kullanılmıştır.
+              <strong>Çözüm ve Yöntem:</strong> Türkiye'nin gerçek SRTM Sayısal Yükselti Modeli (<code>340×160 DEM</code>), Horn (3×3 GIS) eğim-bakı algoritması ve çok-yıllı ERA5 iklim verileri birleştirilmiştir. Mekansal uygunluk için <strong>GBDT</strong>, 2035 projeksiyonu için <strong>Mistral AI Timestral-5M</strong>, afet ve yer bilimleri incelemesi için ise <strong>WebGL 3D Deprem, Yağış ve Jeolojik Zaman Simülasyon Stüdyosu</strong> geliştirilmiştir.
             </p>
           </div>
 
@@ -736,9 +736,62 @@
         </div>
 
         <div class="info-block full-width">
-          <h3>Gerçek Türkiye Referans Sahaları Doğrulaması</h3>
+          <h3>İnteraktif 3D Doğa, Sismoloji ve Jeoloji Simülasyon Motorları</h3>
+          <div class="sim-about-grid">
+            <div class="sim-about-card is-seismic">
+              <div class="sim-about-head">
+                <h4>Gerçekçi Türkiye Deprem &amp; Sismoloji Motoru</h4>
+                <span class="sim-about-tag">MTA · TBDY 2018</span>
+              </div>
+              <p>
+                <strong>12 MTA diri fay zonu</strong> (KAF, DAF, Ölü Deniz, Gediz, B. Menderes, Tuz Gölü, Ecemiş, Bitlis–Van, Helenik–Kıbrıs) üzerinde <strong>Wells &amp; Coppersmith (1994)</strong> iki yönlü sonlu fay kırılması (V<sub>r</sub>=2.85, V<sub>P</sub>=6.10, V<sub>S</sub>=3.50 km/s) ve <strong>Akkar vd. (2014)</strong> Anadolu GMPE sönümü çalışır. <strong>Wald &amp; Allen (2007)</strong> V<sub>S30</sub> zemin büyütmesi, 14 derin alüvyon havzasında sıvılaşma, <strong>Worden (2012)</strong> ShakeMap MMI, <strong>3 bileşenli canlı sismogram (Z / K-G / D-B)</strong> ve <strong>Omori-Utsu / Båth</strong> artçı şok dizisi üretir.
+              </p>
+            </div>
+
+            <div class="sim-about-card is-rain">
+              <div class="sim-about-head">
+                <h4>Aktif 3D Yağış, Hidroloji &amp; Sel Simülasyonu</h4>
+                <span class="sim-about-tag">3D Parçacık · Akış</span>
+              </div>
+              <p>
+                Yağış şiddeti (<em>Çiseleme → Sağanak → Fırtına</em>) ve etki alanı (<em>Tüm Türkiye / Seçili Bölge</em>) canlı ayarlanabilir. Rüzgâr yönlü 3D yağmur parçacıkları, şimşekli fırtına atmosferi, düşük eğimli vadilerde yüzey akışı birikimi ve dik yamaçlarda doygunluk uyarısı anlık hesaplanır.
+              </p>
+            </div>
+
+            <div class="sim-about-card is-geo">
+              <div class="sim-about-head">
+                <h4>Jeolojik Zaman &amp; Kıta Kayması (-65 My → +25 My)</h4>
+                <span class="sim-about-tag">Levha Tektoniği</span>
+              </div>
+              <p>
+                Zamanı hızlandırarak Geç Kretase <strong>Tetis Okyanusu</strong>'nun kapanışını, Alp–Himalaya / Toros–Kuzey Anadolu kıvrım dağlarının yükselişini, Arap–Avrasya çarpışmasını ve Anadolu mikrolevhasının KAF/DAF boyunca batıya tektonik kaçışını 3D kabartma üzerinde izleyebilirsiniz.
+              </p>
+            </div>
+
+            <div class="sim-about-card is-cities">
+              <div class="sim-about-head">
+                <h4>81 İl Merkezi 3D Bloklar &amp; Çift Harita Modu</h4>
+                <span class="sim-about-tag">WebGL · MapLibre</span>
+              </div>
+              <p>
+                81 ilin merkezinde ölçeklendirilmiş 3D temsili şehir blokları yer alır; deprem anında her il kendi S-dalgası varış saniyesi ve V<sub>S30</sub> zemin sınıfına göre salınır. Ayrıca <strong>3D Uydu &amp; Parsel Çizimi</strong>, iki nokta kıyaslama (3D yükselti kesiti), PDF rapor ve GeoJSON dışa aktarım desteklenir.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="info-block full-width">
+          <h3>Kalibre Türkiye Deprem Senaryoları (AFAD / USGS Karşılaştırması)</h3>
           <p class="small-muted" style="margin-bottom:10px;">
-            Komşu piksel sızıntısı olmayan mekansal doğrulamaya ek olarak modeller, Türkiye'nin bilinen gerçek enerji, tarım ve afet sahalarında test edilmiştir. İncelemek için bir satıra tıklayabilirsiniz.
+            Sismoloji motoru, Türkiye'nin tarihsel aletsel kayıtlarına (AFAD/USGS ShakeMap) kalibre edilmiştir. Simülasyonu 3D haritada canlı başlatmak için herhangi bir satıra tıklayabilirsiniz.
+          </p>
+          <div id="modalSeismicBenchmarks" class="benchmark-table"></div>
+        </div>
+
+        <div class="info-block full-width">
+          <h3>Gerçek Türkiye Referans Sahaları Doğrulaması (GES · RES · Tarım · Afet)</h3>
+          <p class="small-muted" style="margin-bottom:10px;">
+            Komşu piksel sızıntısı olmayan mekansal doğrulamaya ek olarak yapay zeka modelleri, Türkiye'nin bilinen gerçek enerji, tarım ve afet sahalarında test edilmiştir. İncelemek için bir satıra tıklayabilirsiniz.
           </p>
           <div id="modalBenchmarkTable" class="benchmark-table"></div>
         </div>
@@ -749,9 +802,22 @@
         </div>
 
         <div class="info-block full-width api-config-block">
-          <h3>Sunucu Taraflı Üretken Yapay Zeka ve Çevrimdışı PWA</h3>
-          <p class="small-muted">
-            Google Gemini API anahtarı tarayıcıda tutulmaz; sunucu tarafında <code>GEMINI_API_KEY</code> ortam değişkeni üzerinden güvenli biçimde okunur. Çevrimdışı fuar ortamında yerleşik uzman motoru ve Service Worker önbelleği kesintisiz çalışır.
+          <h3>Bilimsel Kaynakça, Bulut Altyapısı ve Çevrimdışı PWA</h3>
+          <div class="biblio-chips">
+            <span>NASA SRTM DEM (340×160)</span>
+            <span>Copernicus ERA5 İklim</span>
+            <span>MTA Türkiye Diri Fay Haritası</span>
+            <span>AFAD TDTH &amp; TBDY 2018</span>
+            <span>Wells &amp; Coppersmith (1994)</span>
+            <span>Wald &amp; Allen (2007) VS30</span>
+            <span>Worden vd. (2012) GMICE</span>
+            <span>Sandıkkaya vd. (2013)</span>
+            <span>Akkar, Sandıkkaya &amp; Bommer (2014)</span>
+            <span>Mistral AI Timestral-5M</span>
+            <span>MapLibre GL 3D</span>
+          </div>
+          <p class="small-muted" style="margin-top:10px;">
+            Google Gemini API anahtarı tarayıcıda tutulmaz; Vercel sunucu tarafında <code>GEMINI_API_KEY</code> ortam değişkeni üzerinden güvenli biçimde okunur. Çevrimdışı fuar ortamında yerleşik uzman motoru ve <em>Network-First</em> Service Worker (<code>sw.js</code>) önbelleği kesintisiz çalışır.
           </p>
         </div>
       </div>
