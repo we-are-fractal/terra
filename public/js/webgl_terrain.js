@@ -1044,16 +1044,20 @@
       this._contextLost = false;
       this._eventsBound = false;
       this._loopStarted = false;
+      this._lastRenderedNow = 0;
+      this._avgFrameMs = 8;
 
       this._animate = this._animate.bind(this);
       this._bootScene(0);
     }
 
     _acquireGLContext() {
+      // Çift GPU'lu dizüstülerde (Intel + harici AMD/NVIDIA) "high-performance" PRIME geçişini tetikleyip
+      // Linux'ta GPU çökmesine yol açabildiği için "low-power" / varsayılan bağlam tercih edilir.
       const candidates = [
-        ["webgl", { antialias: true, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: false }],
-        ["webgl2", { antialias: true, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: false }],
-        ["webgl", { antialias: false, alpha: false, failIfMajorPerformanceCaveat: false }],
+        ["webgl", { antialias: true, alpha: false, powerPreference: "low-power", failIfMajorPerformanceCaveat: false }],
+        ["webgl", { antialias: false, alpha: false, powerPreference: "low-power", failIfMajorPerformanceCaveat: false }],
+        ["webgl2", { antialias: true, alpha: false, powerPreference: "low-power", failIfMajorPerformanceCaveat: false }],
         ["webgl2", { antialias: false, alpha: false, failIfMajorPerformanceCaveat: false }],
         ["experimental-webgl", { antialias: false, alpha: false }]
       ];
@@ -2465,7 +2469,7 @@
       const w = (parent ? parent.clientWidth : this.canvas.clientWidth) || 800;
       const h = (parent ? parent.clientHeight : this.canvas.clientHeight) || 600;
       if (w < 10 || h < 10) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       this.canvas.width = Math.floor(w * dpr);
       this.canvas.height = Math.floor(h * dpr);
       this.overlay.width = Math.floor(w * dpr);
@@ -2694,37 +2698,26 @@
 
       if (this.showWind && Math.abs(this.geoTimeMy) < 5.0 && this.particles && this.particles.length) {
         const isWindFocus = this.activeLayer === "wind" || this.activeLayer === "ai_res";
-        const baseWindCount = isWindFocus ? this.particles.length : 175;
-        const activeCount = this.rain.active ? Math.min(baseWindCount, 85) : baseWindCount;
+        const baseWindCount = isWindFocus ? Math.min(this.particles.length, 210) : 135;
+        const activeCount = this.rain.active ? Math.min(baseWindCount, 75) : baseWindCount;
         const lift = isWindFocus ? 0.034 : 0.026;
-        const basePeakAlpha = isWindFocus ? 0.74 : 0.36;
+        const basePeakAlpha = isWindFocus ? 0.72 : 0.36;
 
-        ctx.lineCap = "round";
+        ctx.lineCap = "butt";
         ctx.lineJoin = "round";
 
-        const strokeSmoothSlice = (pts, startIdx, endIdx) => {
-          if (endIdx - startIdx < 1) return;
-          ctx.beginPath();
-          ctx.moveTo(pts[startIdx].x, pts[startIdx].y);
-          if (endIdx - startIdx === 1) {
-            ctx.lineTo(pts[endIdx].x, pts[endIdx].y);
-          } else {
-            for (let k = startIdx + 1; k < endIdx; k++) {
-              const mx = (pts[k].x + pts[k + 1].x) * 0.5;
-              const my = (pts[k].y + pts[k + 1].y) * 0.5;
-              ctx.quadraticCurveTo(pts[k].x, pts[k].y, mx, my);
-            }
-            ctx.lineTo(pts[endIdx].x, pts[endIdx].y);
-          }
-          ctx.stroke();
-        };
+        // 500+ ayrı Skia GPU çizim çağrısı yerine renk x kalınlık gruplarında toplu çizim (3-9 çağrı)
+        const palette = isWindFocus
+          ? ["254, 240, 152", "116, 238, 206", "214, 234, 248"]
+          : ["232, 244, 252"];
+        const buckets = palette.map(() => ({ tail: [], mid: [], head: [] }));
+        const headDots = [];
 
         for (let i = 0; i < activeCount; i++) {
           const p = this.particles[i];
           this._advanceWindParticle(p, dt, false);
           if (p.pts.length < 3) continue;
 
-          // Tüm 3D dünya noktalarını kameranın güncel VP matrisiyle projekte et (döndürürken sıfır dağılma!)
           const proj = [];
           let valid = true;
           for (let k = 0; k < p.pts.length; k++) {
@@ -2743,7 +2736,6 @@
             }
             proj.push(scr);
           }
-          // Mevcut anlık baş noktasını da pürüzsüz ekle
           if (valid && !p.dying) {
             const headScr = projectToScreen(
               lonToX(p.lon),
@@ -2757,54 +2749,61 @@
           }
           if (!valid || proj.length < 3) continue;
 
-          // Ekran dışı hızlı eleme
           const lastPt = proj[proj.length - 1];
           if (lastPt.x < -40 || lastPt.x > cw + 40 || lastPt.y < -40 || lastPt.y > ch + 40) continue;
 
-          // Yumuşak doğuş / sönümleme eğrisi
           const fadeIn = Math.min(1, p.age / 0.55);
           const fadeOut = Math.min(1, (p.maxAge - p.age) / 0.75);
           const env = Math.max(0, Math.min(fadeIn, fadeOut));
-          if (env < 0.03) continue;
+          if (env < 0.08) continue;
 
-          const spdNorm = Math.max(0, Math.min(1, (p.speed - 1.5) / 4.8));
-          const peakAlpha = env * basePeakAlpha * (0.72 + spdNorm * 0.35);
-
-          // Rüzgar hızına göre meteorolojik tonlama (Windy / nullschool estetiği)
-          let rCol = 232, gCol = 244, bCol = 252;
-          if (isWindFocus) {
-            if (p.speed >= 4.8) {
-              rCol = 254; gCol = 240; bCol = 152; // Güçlü rüzgar koridoru (sıcak altın-beyaz)
-            } else if (p.speed >= 3.1) {
-              rCol = 116; gCol = 238; bCol = 206; // Orta-yüksek akış (ferah nane-turkuaz)
-            } else {
-              rCol = 214; gCol = 234; bCol = 248; // Sakin esinti (ince sis beyazı)
-            }
-          }
-
+          const colIdx = !isWindFocus ? 0 : p.speed >= 4.8 ? 0 : p.speed >= 3.1 ? 1 : 2;
+          const b = buckets[colIdx];
           const n = proj.length - 1;
           const cut1 = Math.max(1, Math.floor(n * 0.42));
           const cut2 = Math.max(cut1, Math.floor(n * 0.76));
-
-          // Kuyruk (ince & saydam) -> Gövde (orta) -> Baş (parlak ve tok)
-          ctx.lineWidth = isWindFocus ? 0.85 : 0.65;
-          ctx.strokeStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${(peakAlpha * 0.20).toFixed(3)})`;
-          strokeSmoothSlice(proj, 0, cut1);
-
-          ctx.lineWidth = isWindFocus ? 1.45 : 1.05;
-          ctx.strokeStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${(peakAlpha * 0.56).toFixed(3)})`;
-          strokeSmoothSlice(proj, Math.max(0, cut1 - 1), cut2);
-
-          ctx.lineWidth = isWindFocus ? 2.05 : 1.45;
-          ctx.strokeStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${peakAlpha.toFixed(3)})`;
-          strokeSmoothSlice(proj, Math.max(0, cut2 - 1), n);
+          b.tail.push([proj, 0, cut1]);
+          b.mid.push([proj, Math.max(0, cut1 - 1), cut2]);
+          b.head.push([proj, Math.max(0, cut2 - 1), n]);
 
           if (isWindFocus && p.speed >= 3.6 && !p.dying) {
-            ctx.fillStyle = `rgba(255, 255, 255, ${(peakAlpha * 0.92).toFixed(3)})`;
-            ctx.beginPath();
-            ctx.arc(lastPt.x, lastPt.y, 1.2, 0, Math.PI * 2);
-            ctx.fill();
+            headDots.push(lastPt);
           }
+        }
+
+        const strokeBatch = (list, width, colorStr) => {
+          if (!list.length) return;
+          ctx.lineWidth = width;
+          ctx.strokeStyle = colorStr;
+          ctx.beginPath();
+          for (let j = 0; j < list.length; j++) {
+            const [pts, sIdx, eIdx] = list[j];
+            if (eIdx - sIdx < 1) continue;
+            ctx.moveTo(pts[sIdx].x, pts[sIdx].y);
+            for (let k = sIdx + 1; k <= eIdx; k++) {
+              ctx.lineTo(pts[k].x, pts[k].y);
+            }
+          }
+          ctx.stroke();
+        };
+
+        for (let ci = 0; ci < palette.length; ci++) {
+          const rgb = palette[ci];
+          const b = buckets[ci];
+          strokeBatch(b.tail, isWindFocus ? 0.85 : 0.65, `rgba(${rgb}, ${(basePeakAlpha * 0.22).toFixed(3)})`);
+          strokeBatch(b.mid, isWindFocus ? 1.4 : 1.05, `rgba(${rgb}, ${(basePeakAlpha * 0.52).toFixed(3)})`);
+          strokeBatch(b.head, isWindFocus ? 1.95 : 1.4, `rgba(${rgb}, ${(basePeakAlpha * 0.88).toFixed(3)})`);
+        }
+
+        if (headDots.length) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${(basePeakAlpha * 0.85).toFixed(3)})`;
+          ctx.beginPath();
+          for (let j = 0; j < headDots.length; j++) {
+            const pt = headDots[j];
+            ctx.moveTo(pt.x + 1.2, pt.y);
+            ctx.arc(pt.x, pt.y, 1.2, 0, Math.PI * 2);
+          }
+          ctx.fill();
         }
       }
 
@@ -3725,9 +3724,25 @@
 
     _animate(now) {
       requestAnimationFrame(this._animate);
-      const dt = Math.min(0.05, Math.max(0.004, (now - (this._lastFrameTime || now)) * 0.001));
-      this._lastFrameTime = now;
       if (this.paused || this.tabHidden || !this.gl || this._contextLost) return;
+
+      // Adaptif kare hızı (termal kısma / tümleşik GPU çökmesini engeller):
+      // Kamera dönerken akıcı 60 FPS; sabit kamerada 30 FPS; GPU ısınıp yavaşlarsa 18-20 FPS
+      const camMoving =
+        Math.abs(this.cam.goalYaw - this.cam.yaw) > 0.002 ||
+        Math.abs(this.cam.goalPitch - this.cam.pitch) > 0.002 ||
+        Math.abs(this.cam.goalDist - this.cam.dist) > 0.015 ||
+        Math.abs(this.cam.goalTarget[0] - this.cam.target[0]) > 0.004 ||
+        Math.abs(this.cam.goalTarget[2] - this.cam.target[2]) > 0.004;
+      const targetIntervalMs = camMoving ? 0 : this._avgFrameMs > 24 ? 54 : 33;
+      if (this._lastRenderedNow && now - this._lastRenderedNow < targetIntervalMs) {
+        return;
+      }
+
+      const frameStart = performance.now();
+      const dt = Math.min(0.08, Math.max(0.004, (now - (this._lastRenderedNow || now)) * 0.001));
+      this._lastRenderedNow = now;
+      this._lastFrameTime = now;
 
       const timeSec = (now - this._startTime) * 0.001;
 
@@ -4086,6 +4101,9 @@
       gl.disableVertexAttribArray(ll.aLinePos);
 
       this._drawOverlay(timeSec, dt);
+
+      const renderMs = performance.now() - frameStart;
+      this._avgFrameMs = this._avgFrameMs * 0.85 + renderMs * 0.15;
     }
   }
 
