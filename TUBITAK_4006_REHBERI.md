@@ -1,4 +1,4 @@
-# TÜBİTAK 4006 / 2204-A Fizik Proje Rehberi ve Başvuru Metni
+# TÜBİTAK 4006 Fizik Proje Rehberi ve Başvuru Metni
 
 ## 1. Proje Kimliği (Fizik Alanı Konumlandırması)
 
