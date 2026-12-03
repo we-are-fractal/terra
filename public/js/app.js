@@ -691,58 +691,20 @@
     showToast(`"${name}" Hızlı Seç → Kayıtlı Konumlar listesine eklendi.`);
   });
 
-  // GPS Konumum Butonu (Brave/Firefox Masaüstü Algılamalı + 3. Partisiz Vercel IP Yedeği)
+  // GPS / Wi-Fi Konumum Butonu (Yalnızca güvenilir konumda uçar; kaba CGNAT/IP ile yanlış ile atmaz)
   const btnLocateMe = document.getElementById("btnLocateMe");
-
-  async function fetchServerIpGeo() {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3500);
-      const res = await fetch("/api/geo", { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!res.ok) return null;
-      const geo = await res.json();
-      if (!geo?.ok || !Number.isFinite(geo.lat) || !Number.isFinite(geo.lon)) return null;
-      if (geo.lat < 35.5 || geo.lat > 42.4 || geo.lon < 25.4 || geo.lon > 45.1) return null;
-      return geo;
-    } catch (_) {
-      return null;
-    }
+  let cachedIsBrave = null;
+  if (navigator.brave && typeof navigator.brave.isBrave === "function") {
+    navigator.brave.isBrave().then((v) => { cachedIsBrave = Boolean(v); }).catch(() => { cachedIsBrave = false; });
   }
 
-  async function applyServerIpGeo(geo, customMsgTemplate = null) {
-    if (!geo) return false;
-    if (state.mode === "webgl") state.terrain3D.flyTo(geo.lat, geo.lon, 4.8);
-    else state.liveMap.flyTo(geo.lat, geo.lon, 10.5);
-    await selectPoint(geo.lat, geo.lon, { resetCustomParcel: true });
-    const cityTag = geo.city ? ` · ${geo.city}` : "";
-    const msg = customMsgTemplate
-      ? customMsgTemplate.replace("{CITY}", cityTag)
-      : `GPS alınamadı; yaklaşık şehir konumu (IP${cityTag}) gösteriliyor. Kesin nokta için adres arayın veya haritaya tıklayın.`;
-    showToast(msg, "warn", 6200);
-    document.getElementById("inputSearch")?.focus();
-    return true;
-  }
-
-  async function tryServerIpLocationFallback(customMsgTemplate = null) {
-    const geo = await fetchServerIpGeo();
-    return applyServerIpGeo(geo, customMsgTemplate);
-  }
-
-  btnLocateMe?.addEventListener("click", async () => {
-    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
-    const isBrave = Boolean(
-      navigator.brave && (await navigator.brave.isBrave?.().catch(() => false))
-    );
-
+  btnLocateMe?.addEventListener("click", () => {
     if (!navigator.geolocation) {
-      const usedIp = await tryServerIpLocationFallback();
-      if (!usedIp) {
-        showToast("Tarayıcınız GPS konum servisini desteklemiyor. Adres arayabilir veya haritaya tıklayabilirsiniz.", "warn", 4600);
-        document.getElementById("inputSearch")?.focus();
-      }
+      showToast("Tarayıcınız konum servisini desteklemiyor. İl/adres arayabilir veya haritaya tıklayabilirsiniz.", "warn", 4600);
+      document.getElementById("inputSearch")?.focus();
       return;
     }
+    const isLinuxDesktop = /Linux/i.test(navigator.userAgent || "") && !/Android/i.test(navigator.userAgent || "");
     btnLocateMe.classList.add("is-busy");
     btnLocateMe.disabled = true;
     navigator.geolocation.getCurrentPosition(
@@ -761,66 +723,33 @@
           return;
         }
 
-        const isCoarse = acc === 0 || acc > 1000;
-        const isMedium = !isCoarse && acc > 250;
-        // Brave/Firefox masaüstünde sık görülen sahte İstanbul Boğazı / Üsküdar İSS çıkış merkezi
-        const nearBosphorusDefault = !isMobile && Math.hypot(lat - 41.018, lon - 28.988) < 0.09;
-
-        if (!isMobile && (isCoarse || isMedium || isBrave || nearBosphorusDefault)) {
-          const geo = await fetchServerIpGeo();
-          if (geo) {
-            const distKm = Math.hypot((lat - geo.lat) * 111, (lon - geo.lon) * 85);
-            const shouldPreferServer =
-              isCoarse ||
-              (isBrave && acc > 80) ||
-              (nearBosphorusDefault && distKm > 50) ||
-              (isBrave && distKm > 50);
-            if (shouldPreferServer) {
-              const browserLabel = isBrave ? "Brave masaüstünde" : "Tarayıcıda";
-              await applyServerIpGeo(
-                geo,
-                `${browserLabel} Wi-Fi konum servisi kapalı; yaklaşık şehir konumu (IP{CITY}) gösteriliyor. Kesin nokta için adres arayın veya haritaya tıklayın.`
-              );
-              return;
-            }
-          }
-        }
-
-        if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, isCoarse ? 4.8 : isMedium ? 3.8 : 3.2);
-        else state.liveMap.flyTo(lat, lon, isCoarse ? 10.5 : isMedium ? 13.5 : 15.2);
-        await selectPoint(lat, lon, { resetCustomParcel: true });
-
-        if (isCoarse) {
-          const kmTxt = acc > 0 ? ` (±${(acc / 1000).toFixed(1)} km)` : "";
+        const isBraveLinuxFallback = isLinuxDesktop && cachedIsBrave === true && acc > 150;
+        const isCoarseIp = acc === 0 || acc > 1500 || isBraveLinuxFallback;
+        if (isCoarseIp) {
+          const accTxt = acc > 1000 ? ` (±${(acc / 1000).toFixed(1)} km)` : acc > 0 ? ` (±${acc} m)` : "";
           showToast(
-            `Tarayıcı yalnızca kaba ağ/IP konumu${kmTxt} döndürdü; Brave/Firefox masaüstünde Wi-Fi konum servisi kapalıdır. Tam nokta için adres arayın veya haritaya tıklayın.`,
+            `Tarayıcı yalnızca kaba ağ/IP konumu${accTxt} döndürdü; yanlış il göstermemek için konum uygulanmadı. Lütfen il/adres arayın veya haritaya tıklayın.`,
             "warn",
-            6800
+            6200
           );
           document.getElementById("inputSearch")?.focus();
-        } else if (isMedium) {
-          showToast(`Ağ konumunuz (±${acc} m) analiz edildi. Tam nokta için haritaya tıklayabilirsiniz.`, "info", 4200);
-        } else {
-          showToast(`GPS konumunuz (±${acc} m) analiz edildi.`);
-        }
-      },
-      async (err) => {
-        btnLocateMe.classList.remove("is-busy");
-        btnLocateMe.disabled = false;
-        // Kullanıcı izni açıkça reddettiyse gizliliğe saygı duyup IP yedeği çağırma
-        if (err?.code === 1) {
-          showToast("Konum izni reddedildi. Adres arayabilir veya haritadan nokta seçebilirsiniz.", "warn", 4400);
           return;
         }
-        const usedIp = await tryServerIpLocationFallback();
-        if (!usedIp) {
-          showToast(
-            "GPS konumu alınamadı (masaüstünde Wi-Fi konum servisi kapalı olabilir). Tam nokta için adres arayın veya haritaya tıklayın.",
-            "warn",
-            5200
-          );
-          document.getElementById("inputSearch")?.focus();
-        }
+
+        if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, acc <= 300 ? 3.2 : 3.8);
+        else state.liveMap.flyTo(lat, lon, acc <= 300 ? 15.2 : 13.5);
+        await selectPoint(lat, lon, { resetCustomParcel: true });
+        showToast(`Konumunuz (±${acc} m) analiz edildi.`);
+      },
+      (err) => {
+        btnLocateMe.classList.remove("is-busy");
+        btnLocateMe.disabled = false;
+        const msg =
+          err?.code === 1
+            ? "Konum izni reddedildi. İl/adres arayabilir veya haritadan nokta seçebilirsiniz."
+            : "Gerçek GPS/Wi-Fi konumu alınamadı (bu tarayıcıda Wi-Fi konum servisi kapalı olabilir). İl/adres arayın veya haritaya tıklayın.";
+        showToast(msg, "warn", 5200);
+        document.getElementById("inputSearch")?.focus();
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
     );
