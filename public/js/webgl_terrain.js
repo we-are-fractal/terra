@@ -114,9 +114,12 @@
     const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
     const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
     const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
-    if (cw <= 0.05) return null;
+    if (!Number.isFinite(cw) || cw <= 0.12) return null;
     const ndcX = cx / cw;
     const ndcY = cy / cw;
+    if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY) || Math.abs(ndcX) > 4.0 || Math.abs(ndcY) > 4.0) {
+      return null;
+    }
     return {
       x: (ndcX * 0.5 + 0.5) * width,
       y: (1.0 - (ndcY * 0.5 + 0.5)) * height,
@@ -308,7 +311,7 @@
       // 2) Yer Şekilleri Oluşumu (Orojenez, Kıvrılma ve Tetis Denizi Seviyesi)
       float pastNorm = clamp(-t / 65.0, 0.0, 1.0);
       float futureNorm = clamp(t / 25.0, 0.0, 1.0);
-      float upliftScale = mix(1.0, 0.14 + 0.20 * (1.0 - aTectonic.w), pow(pastNorm, 0.72));
+      float upliftScale = mix(1.0, 0.14 + 0.20 * (1.0 - aTectonic.w), pow(max(pastNorm, 0.0001), 0.72));
       upliftScale += futureNorm * (0.28 * aTectonic.w + 0.22 * aTectonic.y);
 
       float tethysDropM = smoothstep(8.0, 58.0, -t) * (860.0 * (0.52 + 0.48 * aTectonic.w));
@@ -448,9 +451,10 @@
       // Yağmur maskesi
       float rainMask = 0.0;
       if (uRain.x > 0.005) {
-        rainMask = uRainRadius > 40.0
+        float safeRad = max(0.05, uRainRadius);
+        rainMask = safeRad > 40.0
           ? 1.0
-          : (1.0 - smoothstep(uRainRadius * 0.52, uRainRadius, length(vWorldPos.xz - uRain.zw)));
+          : (1.0 - smoothstep(safeRad * 0.52, safeRad, length(vWorldPos.xz - uRain.zw)));
       }
       float localRain = uRain.x * rainMask;
       float localAccum = uRain.y * rainMask;
@@ -459,7 +463,7 @@
       // 1) DENİZ / TETİS OKYANUSU YÜZEYİ
       if (isSea > 0.52 || (abs(uGeoTime) > 0.2 && vPaleoElev <= 0.0)) {
         float depthVal = isSea > 0.52 ? -vMeta.z : clamp(-vPaleoElev * 1.4, 15.0, 1200.0);
-        float depthFactor = clamp(depthVal / 1400.0, 0.0, 1.0);
+        float depthFactor = clamp(depthVal / 1400.0, 0.0001, 1.0);
         vec3 shallowCol = abs(uGeoTime) > 8.0 ? vec3(0.10, 0.42, 0.56) : vec3(0.08, 0.34, 0.52);
         vec3 deepCol = vec3(0.035, 0.115, 0.235);
         vec3 seaBase = mix(shallowCol, deepCol, pow(depthFactor, 0.65));
@@ -469,8 +473,8 @@
           : smoothstep(-160.0, 0.0, vPaleoElev) * 0.11;
         float wave = sin(vWorldPos.x * 14.0 + uTime * 1.1) * cos(vWorldPos.z * 16.0 - uTime * 0.9) * (0.01 + localRain * 0.018);
         vec3 seaN = normalize(vec3(wave, 1.0, wave));
-        vec3 halfV = normalize(sunDir + viewDir);
-        float spec = pow(max(dot(seaN, halfV), 0.0), 64.0) * (0.22 + localRain * 0.14) * mix(0.28, 1.0, daylight);
+        vec3 halfV = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
+        float spec = pow(max(dot(seaN, halfV), 0.0001), 64.0) * (0.22 + localRain * 0.14) * mix(0.28, 1.0, daylight);
 
         float vignette = clamp(1.05 - length(vWorldPos.xz) * 0.04, 0.62, 1.0);
         float stormDim = (1.0 - localRain * 0.22 + uLightning * rainMask * 0.45) * mix(0.26, 1.0, daylight);
@@ -483,29 +487,31 @@
 
         // Denizde yalnızca hissedilen bölge içi ince S-dalgası geçiş izi
         if (uQuake.w > 0.5 && uQuakeOpts.z > 0.5) {
-          float dtSea = uQuake.x - vSeismic.y;
-          float seaPulse = exp(-pow(dtSea / 2.0, 2.0)) * exp(-vSeismic.y * 0.032);
+          float dtSea = (uQuake.x - vSeismic.y) * 0.5;
+          float seaPulse = exp(-(dtSea * dtSea)) * exp(-vSeismic.y * 0.032);
           finalSea += vec3(0.18, 0.38, 0.52) * seaPulse * 0.20;
         }
 
         // Denizaltı/kıyı depreminde yalnızca deniz hücreleri üzerinde ilerleyen 3D Tsunami dalga tepesi
         if (uTsunami.w > 0.01 && isSea > 0.55 && abs(uGeoTime) < 1.5) {
           float td = length(vWorldPos.xz - uTsunami.xy);
-          float crest = exp(-pow((td - uTsunami.z) / 0.075, 2.0));
-          float trail = exp(-pow((td - max(0.0, uTsunami.z - 0.16)) / 0.10, 2.0)) * 0.45;
+          float dCrest = (td - uTsunami.z) / 0.075;
+          float dTrail = (td - max(0.0, uTsunami.z - 0.16)) / 0.10;
+          float crest = exp(-(dCrest * dCrest));
+          float trail = exp(-(dTrail * dTrail)) * 0.45;
           float foam = (crest + trail) * uTsunami.w;
           finalSea = mix(finalSea, vec3(0.45, 0.94, 0.98), clamp(foam * 0.78, 0.0, 0.82));
           finalSea += vec3(0.85, 0.98, 1.0) * crest * uTsunami.w * 0.32;
         }
 
-        gl_FragColor = vec4(finalSea, 1.0);
+        gl_FragColor = vec4(clamp(finalSea, 0.0, 1.8), 1.0);
         return;
       }
 
       // 2) İÇ GÖLLER (Kurak yaz / 2035 kuraklık senaryosunda sığ göl kıyısı tuz çekilmesi)
       if (isLake > 0.80 && slopeDeg < 3.8 && abs(uGeoTime) < 6.0) {
-        vec3 halfV = normalize(sunDir + viewDir);
-        float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0), 52.0) * 0.28 * mix(0.25, 1.0, daylight);
+        vec3 halfV = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
+        float spec = pow(max(dot(vec3(0.0, 1.0, 0.0), halfV), 0.0001), 52.0) * 0.28 * mix(0.25, 1.0, daylight);
         float rim = smoothstep(0.80, 0.98, isLake);
         vec3 shoreTint = vec3(0.22, 0.48, 0.62);
         vec3 lakeDeep = vec3(0.09, 0.39, 0.66);
@@ -580,7 +586,8 @@
 
         // Aktif S-dalgası varış cephesi ince sismik parlama bandı (yalnızca hissedilen MMI IV+ bölgede!)
         if (uQuakeOpts.z > 0.5 && mmi > 3.9) {
-          float frontBand = exp(-pow(dtS / 1.8, 2.0)) * smoothstep(3.9, 7.6, mmi);
+          float dtNorm = dtS / 1.8;
+          float frontBand = exp(-(dtNorm * dtNorm)) * smoothstep(3.9, 7.6, mmi);
           waveFrontGlow = frontBand * 0.30;
         }
       }
@@ -595,7 +602,8 @@
         if (fDist < 1.35) {
           float burnScar = 1.0 - smoothstep(0.76, 1.02, fDist);
           baseCol = mix(baseCol, vec3(0.10, 0.08, 0.07), burnScar * 0.82);
-          float frontRing = exp(-pow((fDist - 0.92) / 0.15, 2.0));
+          float fNorm = (fDist - 0.92) / 0.15;
+          float frontRing = exp(-(fNorm * fNorm));
           float flicker = 0.78 + 0.22 * sin(uTime * 11.0 + vWorldPos.x * 45.0 + vWorldPos.z * 38.0);
           fireEmissive = mix(vec3(0.95, 0.22, 0.04), vec3(1.0, 0.72, 0.16), flicker) * frontRing * uFire.w * 1.15;
           fireEmissive += vec3(0.78, 0.16, 0.02) * burnScar * uFire.w * 0.24 * flicker;
@@ -613,7 +621,7 @@
         baseCol = mix(baseCol, vec3(0.88, 0.30, 0.24), slideMask * 0.42 * pulse);
       }
 
-      vec3 n = normalize(vNormal);
+      vec3 n = normalize(vNormal + vec3(0.0, 0.0001, 0.0));
       float sunDiff = max(dot(n, sunDir), 0.0);
       float skyFill = max(dot(n, fillDir), 0.0) * mix(0.16, 0.26, daylight);
       float ao = 1.0 - smoothstep(8.0, 34.0, slopeDeg) * 0.14;
@@ -623,10 +631,11 @@
       lighting *= (1.0 - localRain * 0.26);
       lighting += uLightning * rainMask * 0.52;
 
-      vec3 halfV = normalize(sunDir + viewDir);
+      vec3 halfV = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
       float specPow = mix(32.0, 68.0, clamp(localRain + localAccum * 0.5, 0.0, 1.0));
       float specStr = (0.05 + localRain * 0.16 + localAccum * 0.12) * mix(0.22, 1.0, daylight);
-      float spec = pow(max(dot(n, halfV), 0.0), specPow) * specStr;
+      float ndh = max(dot(n, halfV), 0.0001);
+      float spec = pow(ndh, specPow) * specStr;
 
       vec3 litCol = baseCol * lighting * sunTint + sunTint * spec + fireEmissive;
       if (waveFrontGlow > 0.005) {
@@ -639,7 +648,7 @@
       vec3 duskFog = vec3(0.24, 0.15, 0.14);
       vec3 nightFog = vec3(0.02, 0.04, 0.09);
       vec3 fogCol = mix(mix(nightFog, dayFog, daylight), duskFog, twilight * 0.55);
-      litCol = mix(litCol, fogCol, haze);
+      litCol = clamp(mix(litCol, fogCol, haze), 0.0, 1.8);
 
       gl_FragColor = vec4(litCol, 1.0);
     }
@@ -682,7 +691,7 @@
 
       float pastNorm = clamp(-t / 65.0, 0.0, 1.0);
       float futureNorm = clamp(t / 25.0, 0.0, 1.0);
-      float upliftScale = mix(1.0, 0.14 + 0.20 * (1.0 - aTectonic.w), pow(pastNorm, 0.72));
+      float upliftScale = mix(1.0, 0.14 + 0.20 * (1.0 - aTectonic.w), pow(max(pastNorm, 0.0001), 0.72));
       upliftScale += futureNorm * (0.28 * aTectonic.w + 0.22 * aTectonic.y);
 
       float baseElevM = (aCenter.y / 0.088) * 1000.0;
@@ -791,9 +800,10 @@
 
       float rainMask = 0.0;
       if (uRain.x > 0.005) {
-        rainMask = uRainRadius > 40.0
+        float safeRad = max(0.05, uRainRadius);
+        rainMask = safeRad > 40.0
           ? 1.0
-          : (1.0 - smoothstep(uRainRadius * 0.52, uRainRadius, length(vWorldPos.xz - uRain.zw)));
+          : (1.0 - smoothstep(safeRad * 0.52, safeRad, length(vWorldPos.xz - uRain.zw)));
       }
       float localRain = uRain.x * rainMask;
 
@@ -875,10 +885,10 @@
       light *= (1.0 - localRain * 0.22);
       light += uLightning * rainMask * 0.45;
 
-      vec3 halfV = normalize(sunDir + viewDir);
-      float spec = pow(max(dot(n, halfV), 0.0), isGlass ? 54.0 : 34.0) * (0.08 + localRain * 0.22 + (isLandmark ? 0.10 : 0.0) + extraSpec) * mix(0.25, 1.0, daylight);
+      vec3 halfV = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
+      float spec = pow(max(dot(n, halfV), 0.0001), isGlass ? 54.0 : 34.0) * (0.08 + localRain * 0.22 + (isLandmark ? 0.10 : 0.0) + extraSpec) * mix(0.25, 1.0, daylight);
 
-      vec3 col = matCol * light * sunTint + sunTint * spec + emissive;
+      vec3 col = clamp(matCol * light * sunTint + sunTint * spec + emissive, 0.0, 1.8);
       // Gerçekçi MMI hasar/gerilme göstergesi (VI kehribar -> VIII koyu turuncu -> IX+ kızıl)
       if (stress > 0.06) {
         vec3 midCol = vec3(0.96, 0.72, 0.18);
@@ -1673,7 +1683,7 @@
     _initRainParticles() {
       this.rainDrops = [];
       this.rainSplashes = [];
-      const count = 960;
+      const count = 360;
       for (let i = 0; i < count; i++) {
         const d = {};
         this._respawnRainDrop(d, true);
@@ -2239,19 +2249,25 @@
 
     setRainConfig(opts = {}) {
       if (opts.active !== undefined) this.rain.active = Boolean(opts.active);
-      if (opts.intensity !== undefined) this.rain.intensity = Math.max(0, Math.min(1, Number(opts.intensity)));
+      if (opts.intensity !== undefined && Number.isFinite(Number(opts.intensity))) {
+        this.rain.intensity = Math.max(0, Math.min(1, Number(opts.intensity)));
+      }
       if (opts.localized !== undefined) {
         this.rain.localized = Boolean(opts.localized);
         this.rain.radiusWorld = this.rain.localized ? 2.25 : 99.0;
       }
-      if (opts.centerLat !== undefined && opts.centerLon !== undefined) {
+      if (Number.isFinite(opts.centerLat) && Number.isFinite(opts.centerLon)) {
         this.rain.centerLat = opts.centerLat;
         this.rain.centerLon = opts.centerLon;
       }
       if (this.rain.active) {
-        for (let i = 0; i < Math.min(260, this.rainDrops.length); i++) {
+        for (let i = 0; i < Math.min(180, this.rainDrops.length); i++) {
           this._respawnRainDrop(this.rainDrops[i], true);
         }
+      } else {
+        this.rainSplashes.length = 0;
+        this.lightningFlash = 0;
+        this.lightningBolt = null;
       }
     }
 
@@ -2678,7 +2694,8 @@
 
       if (this.showWind && Math.abs(this.geoTimeMy) < 5.0 && this.particles && this.particles.length) {
         const isWindFocus = this.activeLayer === "wind" || this.activeLayer === "ai_res";
-        const activeCount = isWindFocus ? this.particles.length : 175;
+        const baseWindCount = isWindFocus ? this.particles.length : 175;
+        const activeCount = this.rain.active ? Math.min(baseWindCount, 85) : baseWindCount;
         const lift = isWindFocus ? 0.034 : 0.026;
         const basePeakAlpha = isWindFocus ? 0.74 : 0.36;
 
@@ -2791,9 +2808,9 @@
         }
       }
 
-      // 2) AKTİF 3D YAĞMUR DAMLALARI, SIÇRAMA HALKALARI VE ŞİMŞEK
+      // 2) AKTİF 3D YAĞMUR DAMLALARI, SIÇRAMA HALKALARI VE ŞİMŞEK (GPU-dostu toplu çizim)
       if (this.rain.active && this.rain.intensity > 0.01 && this.rainDrops.length) {
-        const dropCount = Math.floor(140 + this.rain.intensity * (this.rainDrops.length - 140));
+        const dropCount = Math.min(this.rainDrops.length, Math.floor(90 + this.rain.intensity * (this.rainDrops.length - 90)));
         const speedMul = 0.72 + this.rain.intensity * 0.95;
 
         // Yerel fırtına hücresi bulut halesi
@@ -2801,8 +2818,14 @@
           const cx = lonToX(this.rain.centerLon);
           const cz = latToZ(this.rain.centerLat);
           const cScr = projectToScreen(cx, 0.95, cz, this.vpMatrix, cw, ch);
-          if (cScr) {
-            const radPx = Math.max(60, Math.min(260, (1800 / Math.max(3, this.cam.dist)) * 0.78));
+          const radPx = Math.max(60, Math.min(240, (1800 / Math.max(3, this.cam.dist)) * 0.78));
+          if (
+            cScr &&
+            Number.isFinite(cScr.x) &&
+            Number.isFinite(cScr.y) &&
+            cScr.x >= -radPx && cScr.x <= cw + radPx &&
+            cScr.y >= -radPx && cScr.y <= ch + radPx
+          ) {
             const grad = ctx.createRadialGradient(cScr.x, cScr.y, radPx * 0.1, cScr.x, cScr.y, radPx);
             grad.addColorStop(0, `rgba(15, 23, 42, ${(0.42 * this.rain.intensity).toFixed(3)})`);
             grad.addColorStop(0.6, `rgba(30, 41, 59, ${(0.22 * this.rain.intensity).toFixed(3)})`);
@@ -2814,9 +2837,9 @@
           }
         }
 
-        ctx.lineCap = "round";
-        ctx.lineWidth = 1.05 + this.rain.intensity * 0.65;
-        ctx.strokeStyle = `rgba(186, 230, 253, ${(0.34 + this.rain.intensity * 0.44).toFixed(3)})`;
+        ctx.lineCap = "butt";
+        ctx.lineWidth = 1.05 + this.rain.intensity * 0.55;
+        ctx.strokeStyle = `rgba(186, 230, 253, ${(0.36 + this.rain.intensity * 0.42).toFixed(3)})`;
         ctx.beginPath();
 
         for (let i = 0; i < dropCount; i++) {
@@ -2830,7 +2853,7 @@
 
           const surfY = Math.max(0, this._sampleBaseElevNorm(d.lat, d.lon)) * this.exag;
           if (d.y <= surfY) {
-            if (this.rainSplashes.length < 130 && Math.random() < 0.35 + this.rain.intensity * 0.45) {
+            if (this.rainSplashes.length < 48 && Math.random() < 0.28 + this.rain.intensity * 0.35) {
               this.rainSplashes.push({ lat: d.lat, lon: d.lon, y: surfY + 0.008, age: 0, maxAge: 0.28 + Math.random() * 0.14 });
             }
             this._respawnRainDrop(d, false);
@@ -2844,13 +2867,16 @@
           const pHead = projectToScreen(wx, d.y, wz, this.vpMatrix, cw, ch);
           const pTail = projectToScreen(wx - slantX, d.y + d.len * (0.75 + this.rain.intensity * 0.6), wz - slantZ, this.vpMatrix, cw, ch);
           if (!pHead || !pTail) continue;
-          if (pHead.x < -20 || pHead.x > cw + 20 || pHead.y < -20 || pHead.y > ch + 20) continue;
+          if (pHead.x < -40 || pHead.x > cw + 40 || pHead.y < -40 || pHead.y > ch + 40) continue;
+          if (pTail.x < -80 || pTail.x > cw + 80 || pTail.y < -80 || pTail.y > ch + 80) continue;
+          if (Math.abs(pHead.x - pTail.x) > 120 || Math.abs(pHead.y - pTail.y) > 140) continue;
           ctx.moveTo(pTail.x, pTail.y);
           ctx.lineTo(pHead.x, pHead.y);
         }
         ctx.stroke();
 
-        // Yağmur damlası zemin sıçrama halkaları
+        // Yağmur damlası zemin sıçrama halkaları (3 opaklık grubunda toplu GPU çizimi)
+        const splashBuckets = [[], [], []];
         for (let i = this.rainSplashes.length - 1; i >= 0; i--) {
           const sp = this.rainSplashes[i];
           sp.age += dt;
@@ -2860,11 +2886,22 @@
           }
           const t = sp.age / sp.maxAge;
           const scr = projectToScreen(lonToX(sp.lon), sp.y, latToZ(sp.lat), this.vpMatrix, cw, ch);
-          if (!scr) continue;
-          ctx.strokeStyle = `rgba(186, 230, 253, ${((1 - t) * 0.55).toFixed(3)})`;
-          ctx.lineWidth = 1.1;
+          if (!scr || scr.x < -20 || scr.x > cw + 20 || scr.y < -20 || scr.y > ch + 20) continue;
+          const bIdx = t < 0.34 ? 0 : t < 0.67 ? 1 : 2;
+          splashBuckets[bIdx].push({ x: scr.x, y: scr.y, rx: 2 + t * 7.2, ry: 1 + t * 3.6 });
+        }
+        const bucketAlphas = [0.48, 0.30, 0.14];
+        ctx.lineWidth = 1.1;
+        for (let b = 0; b < 3; b++) {
+          const list = splashBuckets[b];
+          if (!list.length) continue;
+          ctx.strokeStyle = `rgba(186, 230, 253, ${bucketAlphas[b]})`;
           ctx.beginPath();
-          ctx.ellipse(scr.x, scr.y, 2 + t * 7.5, 1 + t * 3.8, 0, 0, Math.PI * 2);
+          for (let j = 0; j < list.length; j++) {
+            const s = list[j];
+            ctx.moveTo(s.x + s.rx, s.y);
+            ctx.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2);
+          }
           ctx.stroke();
         }
 
@@ -2877,11 +2914,11 @@
           let started = false;
           for (const seg of this.lightningBolt) {
             const p = projectToScreen(seg[0], seg[1], seg[2], this.vpMatrix, cw, ch);
-            if (!p) continue;
+            if (!p || p.x < -120 || p.x > cw + 120 || p.y < -120 || p.y > ch + 120) continue;
             if (!started) { ctx.moveTo(p.x, p.y); started = true; }
             else ctx.lineTo(p.x, p.y);
           }
-          ctx.stroke();
+          if (started) ctx.stroke();
           ctx.restore();
         }
       }
