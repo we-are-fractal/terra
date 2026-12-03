@@ -694,7 +694,7 @@
   // GPS Konumum Butonu (Doğruluk Denetimli + 3. Partisiz Vercel IP Yedeği)
   const btnLocateMe = document.getElementById("btnLocateMe");
 
-  async function tryServerIpLocationFallback() {
+  async function tryServerIpLocationFallback(customMsgTemplate = null) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3500);
@@ -708,11 +708,10 @@
       else state.liveMap.flyTo(geo.lat, geo.lon, 10.5);
       await selectPoint(geo.lat, geo.lon, { resetCustomParcel: true });
       const cityTag = geo.city ? ` · ${geo.city}` : "";
-      showToast(
-        `GPS alınamadı; yaklaşık şehir konumu (IP${cityTag}) gösteriliyor. Kesin nokta için adres arayın veya haritaya tıklayın.`,
-        "warn",
-        6000
-      );
+      const msg = customMsgTemplate
+        ? customMsgTemplate.replace("{CITY}", cityTag)
+        : `GPS alınamadı; yaklaşık şehir konumu (IP${cityTag}) gösteriliyor. Kesin nokta için adres arayın veya haritaya tıklayın.`;
+      showToast(msg, "warn", 6200);
       document.getElementById("inputSearch")?.focus();
       return true;
     } catch (_) {
@@ -748,6 +747,16 @@
         }
         const isCoarse = acc === 0 || acc > 2500;
         const isMedium = !isCoarse && acc > 300;
+
+        // Brave / Firefox masaüstü düşük doğruluklu (IP/Boğaz) koordinat döndürdüyse,
+        // daha güncel olan 3. partisiz Vercel Edge şehir konumunu (/api/geo) tercih et
+        if (isCoarse) {
+          const usedServerCity = await tryServerIpLocationFallback(
+            "Tarayıcıda Wi-Fi konum servisi kapalı; yaklaşık şehir konumu (IP{CITY}) gösteriliyor. Kesin nokta için adres arayın veya haritaya tıklayın."
+          );
+          if (usedServerCity) return;
+        }
+
         if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, isCoarse ? 4.8 : isMedium ? 3.8 : 3.2);
         else state.liveMap.flyTo(lat, lon, isCoarse ? 10.5 : isMedium ? 13.5 : 15.2);
         await selectPoint(lat, lon, { resetCustomParcel: true });
