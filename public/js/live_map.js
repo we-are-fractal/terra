@@ -22,6 +22,17 @@
       this.parcelRing = null;
       this.drawingMode = false;
       this.drawPoints = []; // [[lon, lat], ...]
+
+      // Canlı RainViewer yağış radarı durumu
+      this.radar = {
+        active: false,
+        playing: false,
+        host: "",
+        frames: [],
+        idx: 0,
+        timer: null,
+        onStatus: null
+      };
     }
 
     async activate() {
@@ -496,6 +507,105 @@
         this.marker2 = new window.maplibregl.Marker({ color: "#f59e0b" })
           .setLngLat([m2.lon, m2.lat])
           .addTo(this.map);
+      }
+    }
+
+    _removeRadarLayer() {
+      if (!this.map) return;
+      if (this.map.getLayer("rain-radar-layer")) this.map.removeLayer("rain-radar-layer");
+      if (this.map.getSource("rain-radar-src")) this.map.removeSource("rain-radar-src");
+    }
+
+    _applyRadarFrame(idx) {
+      if (!this.map || !this.mapLoaded || !this.radar.frames.length) return;
+      const n = this.radar.frames.length;
+      this.radar.idx = ((idx % n) + n) % n;
+      const frame = this.radar.frames[this.radar.idx];
+      const tileUrl = `${this.radar.host}${frame.path}/256/{z}/{x}/{y}/2/1_1.png`;
+
+      this._removeRadarLayer();
+      this.map.addSource("rain-radar-src", {
+        type: "raster",
+        tiles: [tileUrl],
+        tileSize: 256,
+        maxzoom: 7,
+        attribution: "RainViewer"
+      });
+      const beforeId = this.map.getLayer("streets-overlay") ? "streets-overlay" : undefined;
+      this.map.addLayer(
+        {
+          id: "rain-radar-layer",
+          type: "raster",
+          source: "rain-radar-src",
+          paint: { "raster-opacity": 0.68, "raster-fade-duration": 0 }
+        },
+        beforeId
+      );
+
+      if (this.radar.onStatus) {
+        const dt = new Date(frame.time * 1000);
+        const timeStr = dt.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+        this.radar.onStatus({
+          active: true,
+          playing: this.radar.playing,
+          label: `${timeStr} (${frame.kind === "nowcast" ? "Tahmin" : "Radar"})`
+        });
+      }
+    }
+
+    toggleRainRadarPlay() {
+      if (!this.radar.active || !this.radar.frames.length) return false;
+      this.radar.playing = !this.radar.playing;
+      if (this.radar.timer) {
+        clearInterval(this.radar.timer);
+        this.radar.timer = null;
+      }
+      if (this.radar.playing) {
+        this.radar.timer = setInterval(() => this._applyRadarFrame(this.radar.idx + 1), 850);
+      }
+      this._applyRadarFrame(this.radar.idx);
+      return this.radar.playing;
+    }
+
+    async setRainRadarEnabled(on, onStatus = null) {
+      this.radar.onStatus = onStatus || this.radar.onStatus;
+      if (this.radar.timer) {
+        clearInterval(this.radar.timer);
+        this.radar.timer = null;
+      }
+      if (!on) {
+        this.radar.active = false;
+        this.radar.playing = false;
+        this._removeRadarLayer();
+        if (this.radar.onStatus) this.radar.onStatus({ active: false, playing: false, label: "" });
+        return true;
+      }
+
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 4000);
+        const res = await fetch("https://api.rainviewer.com/public/weather-maps.json", { signal: ctrl.signal });
+        clearTimeout(t);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const past = (data.radar?.past || []).slice(-6).map((f) => ({ ...f, kind: "past" }));
+        const nowcast = (data.radar?.nowcast || []).slice(0, 3).map((f) => ({ ...f, kind: "nowcast" }));
+        const frames = [...past, ...nowcast];
+        if (!frames.length) throw new Error("Radar karesi yok");
+
+        this.radar.host = data.host || "https://tilecache.rainviewer.com";
+        this.radar.frames = frames;
+        this.radar.active = true;
+        this.radar.playing = true;
+        this._applyRadarFrame(Math.max(0, past.length - 1));
+        this.radar.timer = setInterval(() => this._applyRadarFrame(this.radar.idx + 1), 850);
+        return true;
+      } catch (err) {
+        this.radar.active = false;
+        this.radar.playing = false;
+        this._removeRadarLayer();
+        if (this.radar.onStatus) this.radar.onStatus({ active: false, playing: false, label: "" });
+        return false;
       }
     }
   }

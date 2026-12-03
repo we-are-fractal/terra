@@ -711,8 +711,351 @@
     };
   }
 
+  function toDMS(val, isLat) {
+    const hemi = isLat ? (val >= 0 ? "K" : "G") : (val >= 0 ? "D" : "B");
+    const abs = Math.abs(val);
+    let d = Math.floor(abs);
+    let m = Math.floor((abs - d) * 60);
+    let s = Math.round(((abs - d) * 60 - m) * 60 * 10) / 10;
+    if (s >= 60) { s = 0; m += 1; }
+    if (m >= 60) { m = 0; d += 1; }
+    return `${d}°${String(m).padStart(2, "0")}′${s.toFixed(1).padStart(4, "0")}″${hemi}`;
+  }
+
+  function toUTM(lat, lon) {
+    const rad = Math.PI / 180;
+    const a = 6378137.0;
+    const f = 1 / 298.257223563;
+    const k0 = 0.9996;
+    const e2 = f * (2 - f);
+    const ep2 = e2 / (1 - e2);
+    const zone = Math.floor((lon + 180) / 6) + 1;
+    const lon0 = ((zone - 1) * 6 - 180 + 3) * rad;
+    const p = lat * rad;
+    const l = lon * rad;
+    const sinP = Math.sin(p), cosP = Math.cos(p), tanP = Math.tan(p);
+    const N = a / Math.sqrt(1 - e2 * sinP * sinP);
+    const T = tanP * tanP;
+    const C = ep2 * cosP * cosP;
+    const A = cosP * (l - lon0);
+    const M = a * (
+      (1 - e2 / 4 - (3 * e2 * e2) / 64 - (5 * e2 * e2 * e2) / 256) * p -
+      ((3 * e2) / 8 + (3 * e2 * e2) / 32 + (45 * e2 * e2 * e2) / 1024) * Math.sin(2 * p) +
+      ((15 * e2 * e2) / 256 + (45 * e2 * e2 * e2) / 1024) * Math.sin(4 * p) -
+      ((35 * e2 * e2 * e2) / 3072) * Math.sin(6 * p)
+    );
+    const x = k0 * N * (A + ((1 - T + C) * A ** 3) / 6 + ((5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5) / 120) + 500000;
+    let y = k0 * (M + N * tanP * ((A * A) / 2 + ((5 - T + 9 * C + 4 * C * C) * A ** 4) / 24 + ((61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6) / 720));
+    if (lat < 0) y += 1e7;
+    const bands = "CDEFGHJKLMNPQRSTUVWX";
+    const band = lat >= -80 && lat <= 84 ? bands[Math.min(19, Math.floor((lat + 80) / 8))] : "";
+    return { zone, band, easting: Math.round(x), northing: Math.round(y) };
+  }
+
+  function formatCoordinates(lat, lon, mode = "dd") {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return "—";
+    if (mode === "dms") return `${toDMS(lat, true)} ${toDMS(lon, false)}`;
+    if (mode === "utm") {
+      const u = toUTM(lat, lon);
+      return `${u.zone}${u.band} ${u.easting}D ${u.northing}K`;
+    }
+    return `${lat.toFixed(3)}°K, ${lon.toFixed(3)}°D`;
+  }
+
+  function parseCSVRows(text) {
+    const first = (text.split(/\r?\n/, 1)[0] || "");
+    const delim = [",", ";", "\t"].sort((a, b) => first.split(b).length - first.split(a).length)[0];
+    const rows = [];
+    let row = [], cur = "", inQ = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQ) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') { cur += '"'; i++; } else inQ = false;
+        } else cur += ch;
+      } else if (ch === '"') {
+        inQ = true;
+      } else if (ch === delim) {
+        row.push(cur); cur = "";
+      } else if (ch === "\n") {
+        row.push(cur); rows.push(row); row = []; cur = "";
+      } else if (ch !== "\r") {
+        cur += ch;
+      }
+    }
+    if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+    return rows.filter((r) => r.some((x) => x.trim() !== ""));
+  }
+
+  function parseSpatialFile(filename, text) {
+    const ext = String(filename || "").split(".").pop().toLowerCase();
+    const polygons = [];
+    const lines = [];
+    const points = [];
+    let label = String(filename || "Yüklenen Dosya").replace(/\.[^.]+$/, "");
+
+    const pushLonLat = (arr, lon, lat) => {
+      if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+        arr.push([round6(lon), round6(lat)]);
+      }
+    };
+
+    const collectGeoGeom = (g, props) => {
+      if (!g) return;
+      if (props && (props.name || props.ad || props.province) && label === String(filename || "").replace(/\.[^.]+$/, "")) {
+        label = String(props.name || props.ad || props.province);
+      }
+      if (g.type === "FeatureCollection") {
+        (g.features || []).forEach((f) => collectGeoGeom(f.geometry, f.properties));
+      } else if (g.type === "Feature") {
+        collectGeoGeom(g.geometry, g.properties);
+      } else if (g.type === "GeometryCollection") {
+        (g.geometries || []).forEach((gg) => collectGeoGeom(gg, props));
+      } else if (g.type === "Polygon" && g.coordinates?.[0]?.length >= 3) {
+        polygons.push(g.coordinates[0].map((c) => [round6(Number(c[0])), round6(Number(c[1]))]));
+      } else if (g.type === "MultiPolygon" && g.coordinates?.[0]?.[0]?.length >= 3) {
+        polygons.push(g.coordinates[0][0].map((c) => [round6(Number(c[0])), round6(Number(c[1]))]));
+      } else if (g.type === "LineString" && g.coordinates?.length >= 2) {
+        lines.push(g.coordinates.map((c) => [round6(Number(c[0])), round6(Number(c[1]))]));
+      } else if (g.type === "MultiLineString" && g.coordinates?.[0]?.length >= 2) {
+        lines.push(g.coordinates[0].map((c) => [round6(Number(c[0])), round6(Number(c[1]))]));
+      } else if (g.type === "Point" && g.coordinates?.length >= 2) {
+        pushLonLat(points, Number(g.coordinates[0]), Number(g.coordinates[1]));
+      } else if (g.type === "MultiPoint") {
+        (g.coordinates || []).forEach((c) => pushLonLat(points, Number(c[0]), Number(c[1])));
+      }
+    };
+
+    if (ext === "geojson" || ext === "json") {
+      const parsed = JSON.parse(text);
+      collectGeoGeom(parsed, null);
+    } else if (ext === "kml") {
+      const parseCoordStr = (s) =>
+        String(s || "")
+          .trim()
+          .split(/\s+/)
+          .map((tok) => tok.split(",").map(Number))
+          .filter((a) => a.length >= 2 && Number.isFinite(a[0]) && Number.isFinite(a[1]))
+          .map((a) => [round6(a[0]), round6(a[1])]);
+      if (typeof DOMParser !== "undefined") {
+        const doc = new DOMParser().parseFromString(text, "application/xml");
+        const nm = doc.getElementsByTagName("name")[0]?.textContent?.trim();
+        if (nm) label = nm;
+        for (const el of doc.getElementsByTagName("Polygon")) {
+          const c = parseCoordStr(el.getElementsByTagName("coordinates")[0]?.textContent);
+          if (c.length >= 3) polygons.push(c);
+        }
+        for (const el of doc.getElementsByTagName("LineString")) {
+          const c = parseCoordStr(el.getElementsByTagName("coordinates")[0]?.textContent);
+          if (c.length >= 2) lines.push(c);
+        }
+        for (const el of doc.getElementsByTagName("Point")) {
+          const c = parseCoordStr(el.getElementsByTagName("coordinates")[0]?.textContent);
+          if (c[0]) points.push(c[0]);
+        }
+      } else {
+        const nmM = text.match(/<name>([\s\S]*?)<\/name>/i);
+        if (nmM) label = nmM[1].trim();
+        for (const m of text.matchAll(/<Polygon[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>[\s\S]*?<\/Polygon>/gi)) {
+          const c = parseCoordStr(m[1]);
+          if (c.length >= 3) polygons.push(c);
+        }
+        for (const m of text.matchAll(/<LineString[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>[\s\S]*?<\/LineString>/gi)) {
+          const c = parseCoordStr(m[1]);
+          if (c.length >= 2) lines.push(c);
+        }
+        for (const m of text.matchAll(/<Point[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>[\s\S]*?<\/Point>/gi)) {
+          const c = parseCoordStr(m[1]);
+          if (c[0]) points.push(c[0]);
+        }
+      }
+    } else if (ext === "gpx") {
+      if (typeof DOMParser !== "undefined") {
+        const doc = new DOMParser().parseFromString(text, "application/xml");
+        const nm = doc.getElementsByTagName("name")[0]?.textContent?.trim();
+        if (nm) label = nm;
+        const extractPts = (tag) =>
+          Array.from(doc.getElementsByTagName(tag))
+            .map((el) => [round6(Number(el.getAttribute("lon"))), round6(Number(el.getAttribute("lat")))])
+            .filter((c) => Number.isFinite(c[0]) && Number.isFinite(c[1]));
+        const trk = extractPts("trkpt");
+        const rte = extractPts("rtept");
+        const wpt = extractPts("wpt");
+        if (trk.length >= 2) lines.push(trk);
+        else if (rte.length >= 2) lines.push(rte);
+        wpt.forEach((p) => points.push(p));
+      } else {
+        const nmM = text.match(/<name>([\s\S]*?)<\/name>/i);
+        if (nmM) label = nmM[1].trim();
+        const extractRe = (tag) => {
+          const out = [];
+          const re = new RegExp(`<${tag}\\b([^>]+)>`, "gi");
+          for (const m of text.matchAll(re)) {
+            const latM = m[1].match(/\blat=["']([^"']+)["']/i);
+            const lonM = m[1].match(/\blon=["']([^"']+)["']/i);
+            if (latM && lonM) pushLonLat(out, Number(lonM[1]), Number(latM[1]));
+          }
+          return out;
+        };
+        const trk = extractRe("trkpt");
+        const rte = extractRe("rtept");
+        const wpt = extractRe("wpt");
+        if (trk.length >= 2) lines.push(trk);
+        else if (rte.length >= 2) lines.push(rte);
+        wpt.forEach((p) => points.push(p));
+      }
+    } else if (ext === "csv" || ext === "tsv" || ext === "txt") {
+      const rows = parseCSVRows(text);
+      if (rows.length < 2) throw new Error("CSV dosyasında yeterli satır yok.");
+      const low = rows[0].map((h) => h.trim().toLowerCase());
+      const findCol = (names) => low.findIndex((h) => names.includes(h));
+      const li = findCol(["lat", "latitude", "enlem", "y"]);
+      const oi = findCol(["lon", "lng", "long", "longitude", "boylam", "x"]);
+      if (li < 0 || oi < 0) throw new Error("CSV'de enlem/boylam sütunu (lat/lon veya enlem/boylam) bulunamadı.");
+      for (let i = 1; i < rows.length; i++) {
+        const la = parseFloat(String(rows[i][li] || "").replace(",", "."));
+        const lo = parseFloat(String(rows[i][oi] || "").replace(",", "."));
+        pushLonLat(points, lo, la);
+      }
+    } else {
+      throw new Error(`Desteklenmeyen dosya türü (.${ext}). GeoJSON, KML, GPX veya CSV kullanın.`);
+    }
+
+    if (polygons.length > 0) {
+      const ring = polygons[0];
+      const lat = ring.reduce((s, p) => s + p[1], 0) / ring.length;
+      const lon = ring.reduce((s, p) => s + p[0], 0) / ring.length;
+      return { kind: "polygon", ring, centroid: { lat: round6(lat), lon: round6(lon) }, count: polygons.length, label };
+    }
+    if (lines.length > 0) {
+      const line = lines[0];
+      const start = { lat: line[0][1], lon: line[0][0] };
+      const end = { lat: line[line.length - 1][1], lon: line[line.length - 1][0] };
+      return { kind: "line", line, start, end, centroid: start, count: lines.length, label };
+    }
+    if (points.length > 0) {
+      const p0 = { lat: points[0][1], lon: points[0][0] };
+      return { kind: "points", points, centroid: p0, count: points.length, label };
+    }
+    throw new Error("Dosyada geçerli coğrafi geometri bulunamadı.");
+  }
+
+  function buildAnalysisCSV(analysis, devData, monthlyData, transectData) {
+    if (!analysis) return "";
+    const loc = analysis.location;
+    const m = analysis.metrics;
+    const sc = analysis.ai_scores;
+    const lines = [
+      "\uFEFFBolum;Parametre;Deger;Birim",
+      `Konum;Il;${loc.province};`,
+      `Konum;Bolge;${loc.region};`,
+      `Konum;Koordinat;${analysis.coordinates.lat.toFixed(5)}, ${analysis.coordinates.lon.toFixed(5)};derece`,
+      `Fizik;Yukselti;${m.elevation_m};m`,
+      `Fizik;Egim;${m.slope_deg};derece`,
+      `Fizik;Yillik Yagis;${m.precip_mm};mm/yil`,
+      `Fizik;Ruzgar Hizi;${m.wind_ms};m/s`,
+      `Fizik;Ortalama Sicaklik;${m.temp_c};C`,
+      `GBDT;GES Skoru;${sc.ges};/100`,
+      `GBDT;RES Skoru;${sc.res};/100`,
+      `GBDT;Tarim Skoru;${sc.agri};/100`,
+      `GBDT;Afet Riski;${sc.risk};/100`,
+    ];
+
+    if (devData?.series?.length) {
+      lines.push("", "Yil;Tur;Yesil_Ortu;Yagis_mm;Sicaklik_C");
+      for (const row of devData.series) {
+        lines.push(`${row.year};${row.projected || row.is_forecast ? "2035_Tahmin" : "Gozlem"};${row.veg_index};${row.precip};${row.temp}`);
+      }
+    }
+
+    if (monthlyData?.months?.length) {
+      lines.push("", "Ay;Yagis_mm;Sicaklik_C");
+      for (let i = 0; i < monthlyData.months.length; i++) {
+        lines.push(`${monthlyData.months[i]};${monthlyData.precip_mm[i]};${monthlyData.temp_c[i]}`);
+      }
+    }
+
+    const tPts = transectData?.points || transectData?.samples;
+    if (tPts?.length) {
+      lines.push("", "Kesit_Mesafe_km;Yukselti_m;Yagis_mm");
+      for (const s of tPts) {
+        lines.push(`${Number(s.dist_km).toFixed(2)};${Math.round(s.elev)};${Math.round(s.precip)}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  const WMO_TR = {
+    0: "Açık",
+    1: "Çoğunlukla açık",
+    2: "Parçalı bulutlu",
+    3: "Kapalı",
+    45: "Sisli",
+    48: "Kırağılı sis",
+    51: "Hafif çisenti",
+    53: "Çisenti",
+    55: "Yoğun çisenti",
+    61: "Hafif yağmur",
+    63: "Yağmur",
+    65: "Şiddetli yağmur",
+    71: "Hafif kar",
+    73: "Kar yağışlı",
+    75: "Yoğun kar",
+    80: "Hafif sağanak",
+    81: "Sağanak",
+    82: "Şiddetli sağanak",
+    95: "Gök gürültülü fırtına",
+    96: "Dolu",
+    99: "Şiddetli dolu",
+  };
+
+  async function fetchLiveWeatherForecast(lat, lon) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3800);
+    try {
+      const url =
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
+        `&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,pressure_msl,wind_speed_10m` +
+        `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max` +
+        `&timezone=auto&forecast_days=7&wind_speed_unit=kmh`;
+      const res = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const c = data.current || {};
+      const d = data.daily || {};
+      const days = (d.time || []).map((iso, i) => ({
+        date: iso,
+        cond: WMO_TR[d.weather_code?.[i]] || "Değişken",
+        tMax: Math.round(d.temperature_2m_max?.[i] ?? 0),
+        tMin: Math.round(d.temperature_2m_min?.[i] ?? 0),
+        rainMm: Math.round((d.precipitation_sum?.[i] ?? 0) * 10) / 10,
+        rainProb: Math.round(d.precipitation_probability_max?.[i] ?? 0),
+      }));
+      return {
+        current: {
+          tempC: Math.round((c.temperature_2m ?? 0) * 10) / 10,
+          feelsC: Math.round(c.apparent_temperature ?? 0),
+          humidity: Math.round(c.relative_humidity_2m ?? 0),
+          windKmh: Math.round(c.wind_speed_10m ?? 0),
+          pressureHpa: Math.round(c.pressure_msl ?? 1013),
+          precipMm: Math.round((c.precipitation ?? 0) * 10) / 10,
+          cond: WMO_TR[c.weather_code] || "Açık",
+        },
+        days,
+      };
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  }
+
   window.SearchAndParcel = {
     parseCoordinates,
+    formatCoordinates,
+    parseSpatialFile,
+    buildAnalysisCSV,
+    fetchLiveWeatherForecast,
     searchLocations,
     reverseGeocode,
     makeSquareParcelPolygon,

@@ -22,6 +22,28 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(ROOT_DIR, "public")
 DATA_DIR = os.path.join(PUBLIC_DIR, "data")
+AI_CONFIG_PATH = os.path.join(ROOT_DIR, "config", "ai-config.json")
+
+
+def load_ai_config() -> dict:
+    defaults = {
+        "defaultModel": "gemini-3.5-flash-lite",
+        "fallbackModels": ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-flash-lite-latest"],
+        "maxQuestionLen": 400,
+        "maxBodyBytes": 16384,
+        "geminiTimeoutMs": 7500,
+    }
+    try:
+        with open(AI_CONFIG_PATH, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+            if isinstance(loaded, dict):
+                defaults.update(loaded)
+    except Exception:
+        pass
+    return defaults
+
+
+AI_CONFIG = load_ai_config()
 
 # Veri setlerini belleğe yükle
 GRID_DATA = None
@@ -500,6 +522,13 @@ def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: s
             lines.append(
                 f"Kıyaslanan 2. Nokta: {cl['province']} ({cl['region']}, {cm['elevation_m']} m, eğim {cm['slope_deg']}°, yağış {cm['precip_mm']} mm, rüzgar {cm['wind_ms']} m/s) · GES={csc['ges']}, RES={csc['res']}, Tarım={csc['agri']}, Risk={csc['risk']}."
             )
+        scenario = extra.get("scenario") if isinstance(extra.get("scenario"), dict) else None
+        if scenario and (scenario.get("deltaTempC") or scenario.get("deltaPrecipPct")):
+            dt_v = float(scenario.get("deltaTempC") or 0)
+            dp_v = float(scenario.get("deltaPrecipPct") or 0)
+            lines.append(
+                f"Aktif 2035 İklim Senaryosu: Sıcaklık farkı {'+' if dt_v >= 0 else ''}{dt_v:.1f}°C, Yağış değişimi %{'+' if dp_v >= 0 else ''}{int(round(dp_v))}. Yanıtta bu iklim kaymasının etkilerini özellikle değerlendir."
+            )
         if history:
             recent = "\n".join(
                 f"{'Kullanıcı' if h.get('role') == 'user' else 'Uzman'}: {str(h.get('text', ''))[:220]}"
@@ -513,15 +542,18 @@ def generate_expert_commentary(analysis: dict, question: str = "", gemini_key: s
             lines.append("\nBu noktanın iklim/topoğrafya karakterini, en uygun yatırım/kullanım alanını (varsa 2035 etkisini) ve dikkat edilmesi gereken riskleri Türkçe 3 kısa maddede (• ile başlayarak) özetle.")
         prompt = "\n".join(lines)
 
-        pref_model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-        candidate_models = list(dict.fromkeys([pref_model, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]))
+        default_mdl = str(AI_CONFIG.get("defaultModel", "gemini-3.5-flash-lite")).strip()
+        fallback_mdls = list(AI_CONFIG.get("fallbackModels") or [default_mdl])
+        pref_model = os.environ.get("GEMINI_MODEL", default_mdl).strip() or default_mdl
+        candidate_models = list(dict.fromkeys([pref_model] + fallback_mdls))
+        timeout_sec = max(3.0, float(AI_CONFIG.get("geminiTimeoutMs", 7500)) / 1000.0)
         last_exc = None
         for mdl in candidate_models:
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={urllib.parse.quote(gemini_key.strip())}"
                 payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
                 req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-                with urllib.request.urlopen(req, timeout=9.0) as resp:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
                     res_json = json.loads(resp.read().decode("utf-8"))
                 text = res_json["candidates"][0]["content"]["parts"][0]["text"]
                 return {"mode": "gemini_live", "model": mdl, "text": text}
@@ -683,6 +715,10 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length", "0"))
+        max_bytes = int(AI_CONFIG.get("maxBodyBytes", 16384))
+        if length > max_bytes:
+            self._send_json(413, {"error": "İstek boyutu güvenlik sınırını aşıyor."})
+            return
         raw = self.rfile.read(length) if length > 0 else b"{}"
         try:
             body = json.loads(raw.decode("utf-8"))
@@ -704,13 +740,15 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json(400, {"error": "Geçerli analiz verisi gerekli"})
                 return
             question = str(body.get("question", "") or "").strip()
-            if len(question) > 400:
-                self._send_json(400, {"error": "Soru en fazla 400 karakter olabilir."})
+            max_q = int(AI_CONFIG.get("maxQuestionLen", 400))
+            if len(question) > max_q:
+                self._send_json(400, {"error": f"Soru en fazla {max_q} karakter olabilir."})
                 return
             extra = {
                 "parcel": body.get("parcel"),
                 "address": body.get("address"),
                 "compare": body.get("compare"),
+                "scenario": body.get("scenario"),
                 "history": body.get("history")
             }
             gemini_key = os.environ.get("GEMINI_API_KEY", "")

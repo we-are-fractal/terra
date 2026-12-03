@@ -1,0 +1,12 @@
+{
+  "defaultModel": "gemini-3.5-flash-lite",
+  "fallbackModels": [
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-flash-lite-latest"
+  ],
+  "maxQuestionLen": 400,
+  "maxBodyBytes": 16384,
+  "geminiTimeoutMs": 7500
+}

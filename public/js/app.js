@@ -37,7 +37,24 @@
     aiCache: new Map(),
     aiLoadedForKey: null,
     chatMessages: [],
-    searchActiveIdx: -1
+    searchActiveIdx: -1,
+    coordFormat: (() => {
+      try {
+        const v = localStorage.getItem("tur3d.coordFmt");
+        return ["dd", "dms", "utm"].includes(v) ? v : "dd";
+      } catch (_) {
+        return "dd";
+      }
+    })(),
+    bookmarks: (() => {
+      try {
+        const arr = JSON.parse(localStorage.getItem("tur3d.bookmarks") || "[]");
+        return Array.isArray(arr) ? arr.slice(0, 30) : [];
+      } catch (_) {
+        return [];
+      }
+    })(),
+    liveWeatherCache: new Map()
   };
 
   const isLocalBackend = ["localhost", "127.0.0.1"].includes(window.location.hostname);
@@ -159,14 +176,18 @@
     const kind = sample.isLake ? "İç Göl" : `${sample.elev} m · %${Math.round(Math.tan((sample.slope * Math.PI) / 180) * 100)} eğim`;
     const dT = state.scenario.deltaTempC || 0;
     const dP = state.scenario.deltaPrecipPct || 0;
+    const fmtSuffix =
+      state.coordFormat !== "dd" && window.SearchAndParcel?.formatCoordinates
+        ? ` · ${window.SearchAndParcel.formatCoordinates(lat, lon, state.coordFormat)}`
+        : "";
     if (!sample.isLake && (dT !== 0 || dP !== 0)) {
       const adjTemp = (sample.temp + dT).toFixed(1);
       const tTag = dT !== 0 ? ` (+${dT.toFixed(1)}°C)` : "";
-      hud.textContent = `${sample.province} · ${sample.elev} m · ${adjTemp}°C${tTag}`;
+      hud.textContent = `${sample.province} · ${sample.elev} m · ${adjTemp}°C${tTag}${fmtSuffix}`;
     } else if (!sample.isLake && state.activeLayer === "temp") {
-      hud.textContent = `${sample.province} · ${sample.temp.toFixed(1)}°C · ${sample.elev} m`;
+      hud.textContent = `${sample.province} · ${sample.temp.toFixed(1)}°C · ${sample.elev} m${fmtSuffix}`;
     } else {
-      hud.textContent = `${sample.province} · ${kind}`;
+      hud.textContent = `${sample.province} · ${kind}${fmtSuffix}`;
     }
   }
 
@@ -264,8 +285,22 @@
     syncUrlState();
   }
 
-  function populateLocationDropdown() {
+  function rebuildLocationDropdown() {
     const sel = document.getElementById("selectLocation");
+    if (!sel) return;
+    sel.innerHTML = `<option value="">Hızlı Seç</option>`;
+
+    if (state.bookmarks.length > 0) {
+      const grpSaved = document.createElement("optgroup");
+      grpSaved.label = "★ Kayıtlı Konumlar";
+      for (const bm of state.bookmarks) {
+        const opt = document.createElement("option");
+        opt.value = `${bm.lat},${bm.lon}`;
+        opt.textContent = `★ ${bm.name}`;
+        grpSaved.appendChild(opt);
+      }
+      sel.appendChild(grpSaved);
+    }
 
     const grpDemo = document.createElement("optgroup");
     grpDemo.label = "TÜBİTAK 4006 Örnek Senaryoları";
@@ -297,7 +332,11 @@
       grpProvinces.appendChild(opt);
     }
     sel.appendChild(grpProvinces);
+  }
 
+  function populateLocationDropdown() {
+    const sel = document.getElementById("selectLocation");
+    rebuildLocationDropdown();
     sel.addEventListener("change", () => {
       if (!sel.value) return;
       const [latS, lonS, layerKey] = sel.value.split(",");
@@ -307,6 +346,7 @@
       if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, layerKey ? 4.8 : 3.1);
       else state.liveMap.flyTo(lat, lon, 11.5);
       selectPoint(lat, lon, { resetCustomParcel: true });
+      sel.value = "";
     });
   }
   populateLocationDropdown();
@@ -325,6 +365,12 @@
   function switchToWebGLMode() {
     state.mode = "webgl";
     state.liveMap.cancelDrawingParcel();
+    const chkRadar = document.getElementById("chkRainRadar");
+    if (chkRadar && chkRadar.checked) {
+      chkRadar.checked = false;
+      state.liveMap.setRainRadarEnabled(false);
+    }
+    document.getElementById("radarMiniBar")?.classList.add("hidden");
     document.getElementById("drawBanner").classList.add("hidden");
     parcelToolbar.classList.add("hidden");
     btnWebGL.classList.add("active");
@@ -419,6 +465,42 @@
 
   document.getElementById("chkOsm3DBuildings")?.addEventListener("change", (e) => {
     state.liveMap.set3DBuildingsVisible(e.target.checked);
+  });
+
+  // RainViewer Canlı Yağış Radarı (Yalnızca Uydu modunda)
+  const radarMiniBar = document.getElementById("radarMiniBar");
+  const lblRadarTime = document.getElementById("lblRadarTime");
+  const btnRadarPlay = document.getElementById("btnRadarPlay");
+  const chkRainRadar = document.getElementById("chkRainRadar");
+
+  function handleRadarStatus(info) {
+    if (!radarMiniBar) return;
+    if (!info?.active) {
+      radarMiniBar.classList.add("hidden");
+      return;
+    }
+    radarMiniBar.classList.remove("hidden");
+    if (lblRadarTime) lblRadarTime.textContent = `Yağış Radarı · ${info.label}`;
+    if (btnRadarPlay) btnRadarPlay.textContent = info.playing ? "Duraklat" : "Oynat";
+  }
+
+  chkRainRadar?.addEventListener("change", async (e) => {
+    const on = Boolean(e.target.checked);
+    if (on && lblRadarTime && radarMiniBar) {
+      lblRadarTime.textContent = "Yağış radarı yükleniyor...";
+      radarMiniBar.classList.remove("hidden");
+    }
+    const ok = await state.liveMap.setRainRadarEnabled(on, handleRadarStatus);
+    if (on && !ok) {
+      e.target.checked = false;
+      radarMiniBar?.classList.add("hidden");
+      showToast("RainViewer canlı yağış radarı şu an alınamadı (çevrimdışı ortam olabilir).", "warn");
+    }
+  });
+
+  btnRadarPlay?.addEventListener("click", () => {
+    const playing = state.liveMap.toggleRainRadarPlay();
+    btnRadarPlay.textContent = playing ? "Duraklat" : "Oynat";
   });
 
   document.getElementById("btnInspectParcel").addEventListener("click", async () => {
@@ -537,6 +619,210 @@
     URL.revokeObjectURL(url);
     showToast("Parsel GeoJSON dosyası indirildi.");
   });
+
+  // Bilimsel Veri CSV Dışa Aktarım (Fizik + GBDT + 2016-2035 + Aylık + Kesit)
+  document.getElementById("btnExportCsv")?.addEventListener("click", () => {
+    closeLocExportMenu();
+    if (!state.primaryAnalysis) return;
+    const csvText = window.SearchAndParcel.buildAnalysisCSV(
+      state.primaryAnalysis,
+      state.devData,
+      getActiveMonthlyData(),
+      state.transectData
+    );
+    if (!csvText) return;
+    const blob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = state.primaryAnalysis.location.province.toLowerCase().replace(/[^a-z0-9]+/gi, "-");
+    a.href = url;
+    a.download = `tur3d-analiz-${slug}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast("İklim, GBDT ve 2035 CSV dosyası indirildi.");
+  });
+
+  // Yer İmleri / Kayıtlı Konumlar (localStorage)
+  function findBookmarkIndex(lat, lon) {
+    return state.bookmarks.findIndex(
+      (b) => Math.abs(b.lat - lat) < 0.015 && Math.abs(b.lon - lon) < 0.015
+    );
+  }
+
+  function persistBookmarks() {
+    try {
+      localStorage.setItem("tur3d.bookmarks", JSON.stringify(state.bookmarks));
+    } catch (_) {}
+  }
+
+  function syncBookmarkButton() {
+    const btn = document.getElementById("btnBookmarkToggle");
+    if (!btn || !state.primaryAnalysis) return;
+    const { lat, lon } = state.primaryAnalysis.coordinates;
+    const saved = findBookmarkIndex(lat, lon) >= 0;
+    btn.textContent = saved ? "★ Kayıtlı Konumu Kaldır" : "Konumu Yer İmine Kaydet";
+    btn.classList.toggle("is-bookmarked", saved);
+  }
+
+  document.getElementById("btnBookmarkToggle")?.addEventListener("click", () => {
+    closeLocExportMenu();
+    if (!state.primaryAnalysis) return;
+    const { lat, lon } = state.primaryAnalysis.coordinates;
+    const idx = findBookmarkIndex(lat, lon);
+    if (idx >= 0) {
+      const removed = state.bookmarks.splice(idx, 1)[0];
+      persistBookmarks();
+      rebuildLocationDropdown();
+      syncBookmarkButton();
+      showToast(`"${removed.name}" kayıtlı konumlardan kaldırıldı.`);
+      return;
+    }
+    const baseName = state.currentAddress
+      ? state.currentAddress.split(",")[0].trim().slice(0, 36)
+      : state.primaryAnalysis.location.province;
+    const name = `${baseName} (${lat.toFixed(2)}°K)`;
+    state.bookmarks.unshift({ name, lat: Math.round(lat * 10000) / 10000, lon: Math.round(lon * 10000) / 10000 });
+    if (state.bookmarks.length > 25) state.bookmarks.length = 25;
+    persistBookmarks();
+    rebuildLocationDropdown();
+    syncBookmarkButton();
+    showToast(`"${name}" Hızlı Seç → Kayıtlı Konumlar listesine eklendi.`);
+  });
+
+  // GPS Konumum Butonu
+  const btnLocateMe = document.getElementById("btnLocateMe");
+  btnLocateMe?.addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      showToast("Tarayıcınız GPS konum servisini desteklemiyor.", "warn");
+      return;
+    }
+    btnLocateMe.classList.add("is-busy");
+    btnLocateMe.disabled = true;
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        btnLocateMe.classList.remove("is-busy");
+        btnLocateMe.disabled = false;
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        if (lat < 35.5 || lat > 42.4 || lon < 25.4 || lon > 45.1) {
+          showToast(
+            `GPS konumunuz (${lat.toFixed(2)}°K, ${lon.toFixed(2)}°D) Türkiye sınırları dışında görünüyor.`,
+            "warn",
+            4500
+          );
+          return;
+        }
+        if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, 3.2);
+        else state.liveMap.flyTo(lat, lon, 15.2);
+        await selectPoint(lat, lon, { resetCustomParcel: true });
+        showToast("Mevcut GPS konumunuz analiz edildi.");
+      },
+      (err) => {
+        btnLocateMe.classList.remove("is-busy");
+        btnLocateMe.disabled = false;
+        const msg =
+          err?.code === 1
+            ? "Konum izni reddedildi. Tarayıcı adres çubuğundan izin verebilirsiniz."
+            : "GPS konumu alınamadı (zaman aşımı veya servis kapalı).";
+        showToast(msg, "warn", 4200);
+      },
+      { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 }
+    );
+  });
+
+  // Sürükle-Bırak & Dosya Seçici Mekansal İçe Aktarım (GeoJSON, KML, GPX, CSV/TSV)
+  const inputSpatialFile = document.getElementById("inputSpatialFile");
+  const fileDropZone = document.getElementById("fileDropZone");
+  const mapStageEl = document.querySelector(".map-stage");
+
+  async function importSpatialFileObject(file) {
+    if (!file) return;
+    if (file.size > 12 * 1024 * 1024) {
+      showToast("Dosya boyutu 12 MB sınırını aşıyor.", "warn");
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = window.SearchAndParcel.parseSpatialFile(file.name, text);
+      if (parsed.kind === "polygon") {
+        state.customParcelRing = parsed.ring;
+        selectParcelSize.value = "custom";
+        const pStats = window.SearchAndParcel.computePolygonStats(parsed.ring, sampleGridElev);
+        if (state.mode === "webgl") state.terrain3D.flyTo(pStats.center_lat, pStats.center_lon, 3.6);
+        else state.liveMap.flyTo(pStats.center_lat, pStats.center_lon, 15.6);
+        await selectPoint(pStats.center_lat, pStats.center_lon, {
+          resetCustomParcel: false,
+          presetAddress: `${parsed.label} (İçe aktarılan parsel)`,
+          openParcelTab: true
+        });
+        showToast(`${parsed.label}: ${pStats.area_donum.toLocaleString("tr-TR")} dönüm parsel yüklendi.`);
+      } else if (parsed.kind === "line") {
+        const midLat = (parsed.start.lat + parsed.end.lat) / 2;
+        const midLon = (parsed.start.lon + parsed.end.lon) / 2;
+        if (state.mode === "webgl") state.terrain3D.flyTo(midLat, midLon, 2.8);
+        else state.liveMap.flyTo(midLat, midLon, 11.5);
+        await selectPoint(parsed.start.lat, parsed.start.lon, {
+          resetCustomParcel: true,
+          presetAddress: `${parsed.label} (Başlangıç)`
+        });
+        await selectPoint(parsed.end.lat, parsed.end.lon, { asSecondary: true });
+        showToast(`${parsed.label}: Rota yüklendi, 3D yükselti ve yağış kesiti oluşturuldu.`);
+      } else if (parsed.kind === "points") {
+        const { lat, lon } = parsed.centroid;
+        if (state.mode === "webgl") state.terrain3D.flyTo(lat, lon, 3.2);
+        else state.liveMap.flyTo(lat, lon, 13.5);
+        await selectPoint(lat, lon, {
+          resetCustomParcel: true,
+          presetAddress: `${parsed.label} (${parsed.count} nokta)`
+        });
+        showToast(`${parsed.label}: ${parsed.count} nokta okundu, ilk nokta analiz edildi.`);
+      }
+    } catch (err) {
+      showToast(err?.message || "Mekansal dosya okunamadı.", "error", 4600);
+    }
+  }
+
+  document.getElementById("btnImportSpatialTop")?.addEventListener("click", () => inputSpatialFile?.click());
+  document.getElementById("btnImportSpatialMenu")?.addEventListener("click", () => {
+    closeLocExportMenu();
+    inputSpatialFile?.click();
+  });
+  inputSpatialFile?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) importSpatialFileObject(file);
+    e.target.value = "";
+  });
+
+  if (mapStageEl && fileDropZone) {
+    let dragDepth = 0;
+    const isFileDrag = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    mapStageEl.addEventListener("dragenter", (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      dragDepth += 1;
+      fileDropZone.classList.remove("hidden");
+    });
+    mapStageEl.addEventListener("dragover", (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    });
+    mapStageEl.addEventListener("dragleave", (e) => {
+      if (!isFileDrag(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) fileDropZone.classList.add("hidden");
+    });
+    mapStageEl.addEventListener("drop", (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      fileDropZone.classList.add("hidden");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) importSpatialFileObject(file);
+    });
+  }
 
   // =========================================================================
   // AKILLI ARAMA ÇUBUĞU (KLAVYE GEZİNİMLİ)
@@ -698,11 +984,38 @@
     }
   });
 
-  // Koordinat Kopyalama Kısayolu
+  // Koordinat Biçimi (DD / DMS / UTM) ve Kopyalama Kısayolu
+  const COORD_FORMATS = ["dd", "dms", "utm"];
+  const btnCoordFmt = document.getElementById("btnCoordFmt");
+  if (btnCoordFmt) btnCoordFmt.textContent = state.coordFormat.toUpperCase();
+
+  function formatActiveCoords(lat, lon) {
+    if (window.SearchAndParcel?.formatCoordinates) {
+      return window.SearchAndParcel.formatCoordinates(lat, lon, state.coordFormat);
+    }
+    return `${lat.toFixed(3)}°K, ${lon.toFixed(3)}°D`;
+  }
+
+  btnCoordFmt?.addEventListener("click", () => {
+    const nextIdx = (COORD_FORMATS.indexOf(state.coordFormat) + 1) % COORD_FORMATS.length;
+    state.coordFormat = COORD_FORMATS[nextIdx];
+    btnCoordFmt.textContent = state.coordFormat.toUpperCase();
+    try {
+      localStorage.setItem("tur3d.coordFmt", state.coordFormat);
+    } catch (_) {}
+    if (state.primaryAnalysis) {
+      const c = state.activeGeoProjection?.coordinates || state.primaryAnalysis.coordinates;
+      document.getElementById("locCoords").textContent = formatActiveCoords(c.lat, c.lon);
+    }
+    const labels = { dd: "Ondalık Derece (DD)", dms: "Derece-Dakika-Saniye (DMS)", utm: "UTM Metrik Projeksiyon" };
+    showToast(`Koordinat biçimi: ${labels[state.coordFormat]}`, "info", 2200);
+  });
+
   document.getElementById("locCoords").addEventListener("click", () => {
     if (!state.primaryAnalysis) return;
-    const { lat, lon } = state.primaryAnalysis.coordinates;
-    navigator.clipboard?.writeText(`${lat}, ${lon}`).catch(() => {});
+    const c = state.activeGeoProjection?.coordinates || state.primaryAnalysis.coordinates;
+    const copyVal = state.coordFormat === "dd" ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : formatActiveCoords(c.lat, c.lon);
+    navigator.clipboard?.writeText(copyVal).catch(() => {});
     const el = document.getElementById("locCoords");
     const prev = el.textContent;
     el.textContent = "Kopyalandı";
@@ -1684,10 +1997,11 @@
     const distNote = loc.distance_to_center_km < 8 ? "Merkez" : `Merkeze ${Math.round(loc.distance_to_center_km)} km`;
     document.getElementById("locTitle").textContent = `${loc.province} (${distNote})`;
     const coordsEl = document.getElementById("locCoords");
-    coordsEl.textContent = `${c.lat.toFixed(3)}°K, ${c.lon.toFixed(3)}°D`;
+    coordsEl.textContent = formatActiveCoords(c.lat, c.lon);
     coordsEl.title = isGeoActive
       ? `Günümüz (${baseC.lat.toFixed(3)}°K, ${baseC.lon.toFixed(3)}°D) → ${geoProj.geo.geoTimeMy > 0 ? "+" : ""}${geoProj.geo.geoTimeMy} My: ~${geoProj.geo.driftKm} km ${geoProj.geo.driftDir} kayma`
       : "Koordinatı kopyalamak için tıklayın";
+    syncBookmarkButton();
 
     const srcEl = document.getElementById("dataSourceTag");
     if (srcEl) {
@@ -1803,8 +2117,76 @@
     if (det?.open && activeMonthly) {
       drawClimagram(activeMonthly);
     }
+    const detWeather = document.getElementById("detailsLiveWeather");
+    if (detWeather?.open) {
+      refreshLiveWeatherUI(data);
+    }
     renderComparisonTable();
   }
+
+  // Canlı Hava Durumu ve 7 Günlük Tahmin (Open-Meteo — Yalnızca açıldığında yüklenir)
+  const SHORT_DAYS_TR = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+
+  async function refreshLiveWeatherUI(analysis) {
+    const body = document.getElementById("liveWeatherBody");
+    if (!body || !analysis) return;
+    const { lat, lon } = analysis.coordinates;
+    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const cached = state.liveWeatherCache.get(key);
+    let weather = cached && Date.now() - cached.ts < 600_000 ? cached.data : null;
+
+    if (!weather) {
+      body.textContent = "Canlı hava durumu ve 7 günlük tahmin yükleniyor...";
+      try {
+        weather = await window.SearchAndParcel.fetchLiveWeatherForecast(lat, lon);
+        state.liveWeatherCache.set(key, { ts: Date.now(), data: weather });
+        if (state.liveWeatherCache.size > 30) {
+          state.liveWeatherCache.delete(state.liveWeatherCache.keys().next().value);
+        }
+      } catch (_) {
+        if (state.primaryAnalysis !== analysis) return;
+        body.textContent = "Canlı hava durumu şu an alınamadı (çevrimdışı ortam). Klimagram ve 2035 projeksiyonu yerel veriyle kesintisiz çalışır.";
+        return;
+      }
+    }
+    if (state.primaryAnalysis !== analysis) return;
+
+    const c = weather.current;
+    const rowsHtml = (weather.days || [])
+      .map((d, idx) => {
+        const dt = new Date(`${d.date}T12:00:00`);
+        const dayLbl = idx === 0 ? "Bugün" : `${SHORT_DAYS_TR[dt.getDay()]} ${String(dt.getDate()).padStart(2, "0")}`;
+        const rainTxt = d.rainMm > 0 ? `${d.rainMm} mm` : `%${d.rainProb}`;
+        return `
+          <div class="live-forecast-row">
+            <span class="live-forecast-day">${escapeHtml(dayLbl)}</span>
+            <span class="live-forecast-cond">${escapeHtml(d.cond)}</span>
+            <span class="live-forecast-temp">${d.tMax}° / ${d.tMin}°</span>
+            <span class="live-forecast-rain">${escapeHtml(rainTxt)}</span>
+          </div>`;
+      })
+      .join("");
+
+    body.innerHTML = `
+      <div class="live-weather-now">
+        <div>
+          <div class="live-weather-temp">${c.tempC}°C</div>
+          <div class="live-weather-cond">${escapeHtml(c.cond)}</div>
+        </div>
+        <div class="live-weather-meta">
+          <span>Hissedilen ${c.feelsC}°C · Nem %${c.humidity}</span>
+          <span>Rüzgar ${c.windKmh} km/sa · ${c.pressureHpa} hPa</span>
+        </div>
+      </div>
+      <div class="live-forecast-list">${rowsHtml}</div>
+    `;
+  }
+
+  document.getElementById("detailsLiveWeather")?.addEventListener("toggle", (e) => {
+    if (e.target.open && state.primaryAnalysis) {
+      refreshLiveWeatherUI(state.primaryAnalysis);
+    }
+  });
 
   function renderXaiFactors() {
     if (!state.primaryAnalysis) return;

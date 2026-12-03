@@ -48,10 +48,19 @@
               aria-expanded="false"
             />
             <button type="button" id="btnSearchClear" class="search-clear hidden" aria-label="Aramayı temizle" title="Temizle">✕</button>
+            <button type="button" id="btnLocateMe" class="search-locate-btn" aria-label="Mevcut GPS konumuma git" title="Mevcut GPS konumumu bul ve analiz et">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+                <circle cx="12" cy="12" r="7" stroke-opacity="0.55"></circle>
+              </svg>
+              <span class="locate-lbl">Konumum</span>
+            </button>
             <span class="search-sep" aria-hidden="true"></span>
             <select id="selectLocation" class="search-quick-select" aria-label="Hızlı senaryo, il veya zirve seçin">
               <option value="">Hızlı Seç</option>
             </select>
+            <input type="file" id="inputSpatialFile" accept=".geojson,.json,.kml,.gpx,.csv,.tsv,.txt" hidden />
           </form>
           <div id="searchDropdown" class="search-dropdown hidden" role="listbox" aria-label="Arama sonuçları"></div>
         </div>
@@ -108,6 +117,9 @@
               <button type="button" id="btnDrawParcel" class="parcel-btn" title="Harita üzerinde köşe noktalarına tıklayarak arazi sınırı çizin">
                 Sınır Çiz
               </button>
+              <button type="button" id="btnImportSpatialTop" class="parcel-btn" title="GeoJSON, KML, GPX veya CSV dosyasını haritaya aktar">
+                Dosya Yükle
+              </button>
               <label id="lblStreetToggle" class="ctrl-toggle" title="Sokak ve mahalle adlarını göster/gizle">
                 <input type="checkbox" id="chkStreetLabels" checked />
                 <span>Sokak Adları</span>
@@ -115,6 +127,10 @@
               <label id="lblOsm3DToggle" class="ctrl-toggle" title="OpenStreetMap 3D bina hacimlerini göster/gizle (yakınlaştırmada görünür)">
                 <input type="checkbox" id="chkOsm3DBuildings" checked />
                 <span>3D Binalar</span>
+              </label>
+              <label id="lblRainRadarToggle" class="ctrl-toggle" title="RainViewer canlı yağış radarı animasyonunu uydu haritasında göster">
+                <input type="checkbox" id="chkRainRadar" />
+                <span>Canlı Radar</span>
               </label>
             </div>
 
@@ -579,6 +595,21 @@
           </div>
         </div>
 
+        <!-- Sürükle-Bırak Mekansal Dosya Katmanı (GeoJSON / KML / GPX / CSV) -->
+        <div id="fileDropZone" class="file-drop-zone hidden" aria-hidden="true">
+          <div class="file-drop-card">
+            <strong>Mekansal Dosyayı Buraya Bırakın</strong>
+            <span>GeoJSON · KML · GPX · CSV (Poligon → Parsel · Çizgi → 3D Kesit · Nokta → Analiz)</span>
+          </div>
+        </div>
+
+        <!-- Canlı Yağış Radarı Kontrol Şeridi (Yalnızca Uydu modunda radar açıkken görünür) -->
+        <div id="radarMiniBar" class="radar-mini-bar hidden" role="region" aria-label="Canlı yağış radarı oynatımı">
+          <span class="radar-dot" aria-hidden="true"></span>
+          <span id="lblRadarTime">Radar yükleniyor...</span>
+          <button type="button" id="btnRadarPlay" class="mini-close">Duraklat</button>
+        </div>
+
         <!-- Uygulama İçi Bildirim (Toast) -->
         <div id="toastRegion" class="toast-region" role="status" aria-live="polite"></div>
       </section>
@@ -597,7 +628,10 @@
             <span class="loc-kicker">
               <span id="badgeRegion">İç Anadolu</span> · <span id="badgeTerrain">Dalgalı Yüksek Plato</span>
             </span>
-            <button type="button" class="coords-pill" id="locCoords" title="Koordinatı kopyalamak için tıklayın">39.930°K, 32.860°D</button>
+            <div class="coords-group">
+              <button type="button" class="coords-pill" id="locCoords" title="Koordinatı kopyalamak için tıklayın">39.930°K, 32.860°D</button>
+              <button type="button" class="coord-fmt-btn" id="btnCoordFmt" title="Koordinat biçimini değiştir (DD → DMS → UTM)">DD</button>
+            </div>
           </div>
           <div class="loc-title-row">
             <h2 id="locTitle">Ankara</h2>
@@ -611,9 +645,13 @@
             <details class="loc-more-menu" id="locExportMenu">
               <summary class="loc-util-btn" aria-label="Paylaş ve dışa aktar">Paylaş · Rapor ▾</summary>
               <div class="loc-more-panel">
+                <button type="button" id="btnBookmarkToggle" class="loc-menu-item">Konumu Yer İmine Kaydet</button>
                 <button type="button" id="btnShareLink" class="loc-menu-item">Konum Bağlantısını Kopyala</button>
                 <button type="button" id="btnPrintReport" class="loc-menu-item">PDF Rapor Yazdır</button>
+                <hr class="loc-menu-sep" />
+                <button type="button" id="btnImportSpatialMenu" class="loc-menu-item">Dosya Yükle (GeoJSON · KML · GPX)</button>
                 <button type="button" id="btnExportGeoJson" class="loc-menu-item">Parsel GeoJSON İndir</button>
+                <button type="button" id="btnExportCsv" class="loc-menu-item">İklim &amp; 2035 CSV İndir</button>
               </div>
             </details>
           </div>
@@ -876,6 +914,16 @@
                     <canvas id="climagramCanvas" width="400" height="168" aria-label="12 aylık sıcaklık ve yağış grafiği"></canvas>
                     <div id="climagramTooltip" class="chart-tooltip hidden" role="tooltip"></div>
                   </div>
+                </div>
+              </div>
+            </details>
+
+            <!-- İkincil Detay: Canlı Hava Durumu ve 7 Günlük Tahmin (Open-Meteo) -->
+            <details class="clean-disclosure" id="detailsLiveWeather">
+              <summary>Canlı hava durumu ve 7 günlük tahmin</summary>
+              <div class="disclosure-body">
+                <div id="liveWeatherBody" class="live-weather-body">
+                  Açıldığında seçili noktanın anlık hava durumu ve 7 günlük tahmini yüklenir.
                 </div>
               </div>
             </details>
