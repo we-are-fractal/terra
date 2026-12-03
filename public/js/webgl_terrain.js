@@ -1031,38 +1031,96 @@
       this.compareMarker = null;
       this.vpMatrix = null;
       this.invVPMatrix = null;
+      this._contextLost = false;
+      this._eventsBound = false;
+      this._loopStarted = false;
 
+      this._animate = this._animate.bind(this);
+      this._bootScene(0);
+    }
+
+    _acquireGLContext() {
+      const candidates = [
+        ["webgl", { antialias: true, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: false }],
+        ["webgl2", { antialias: true, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: false }],
+        ["webgl", { antialias: false, alpha: false, failIfMajorPerformanceCaveat: false }],
+        ["webgl2", { antialias: false, alpha: false, failIfMajorPerformanceCaveat: false }],
+        ["experimental-webgl", { antialias: false, alpha: false }]
+      ];
+      for (const [kind, opts] of candidates) {
+        try {
+          const ctx = this.canvas.getContext(kind, opts);
+          if (ctx && !ctx.isContextLost()) {
+            return ctx;
+          }
+        } catch (_) {}
+      }
+      return null;
+    }
+
+    _bootScene(attempt = 0) {
       this._initGL();
-      if (!this.gl) return;
+      if (!this.gl) {
+        // Sayfa yenilemesinde tarayıcı önceki WebGL bağlamını serbest bırakırken kısa gecikmeli yeniden deneme
+        if (attempt < 2) {
+          setTimeout(() => this._bootScene(attempt + 1), attempt === 0 ? 220 : 600);
+          return;
+        }
+        if (this.callbacks.onError) {
+          this.callbacks.onError("Tarayıcınızda WebGL desteği bulunamadı; Uydu görünümünü kullanabilirsiniz.");
+        }
+        return;
+      }
+
       this._buildTerrainMesh();
       this._buildCityBlocks();
       this._buildBorderLines();
       this._buildFaultLines();
       this._initWindParticles();
       this._initRainParticles();
-      this._bindEvents();
-      this.resize();
-      this._updateAtmosphere();
-      this.setLayer("elev");
 
-      if (window.ResizeObserver && this.canvas.parentElement) {
-        this._ro = new ResizeObserver(() => {
-          if (!this.paused) this.resize();
+      if (!this._eventsBound) {
+        this._eventsBound = true;
+        this._bindEvents();
+        this.canvas.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          this._contextLost = true;
         });
-        this._ro.observe(this.canvas.parentElement);
+        this.canvas.addEventListener("webglcontextrestored", () => {
+          this._contextLost = false;
+          this._bootScene(0);
+        });
+        window.addEventListener("pagehide", () => {
+          try {
+            this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
+          } catch (_) {}
+        });
+
+        if (window.ResizeObserver && this.canvas.parentElement) {
+          this._ro = new ResizeObserver(() => {
+            if (!this.paused) this.resize();
+          });
+          this._ro.observe(this.canvas.parentElement);
+        }
+
+        document.addEventListener("visibilitychange", () => {
+          this.tabHidden = document.hidden;
+          if (!document.hidden) {
+            this._lastFrameTime = performance.now();
+          }
+        });
       }
 
-      document.addEventListener("visibilitychange", () => {
-        this.tabHidden = document.hidden;
-        if (!document.hidden) {
-          this._lastFrameTime = performance.now();
-        }
-      });
+      this.resize();
+      this._updateAtmosphere();
+      this.setLayer(this.activeLayer || "elev");
 
-      this._startTime = performance.now();
-      this._lastFrameTime = this._startTime;
-      this._animate = this._animate.bind(this);
-      requestAnimationFrame(this._animate);
+      if (!this._loopStarted) {
+        this._loopStarted = true;
+        this._startTime = performance.now();
+        this._lastFrameTime = this._startTime;
+        requestAnimationFrame(this._animate);
+      }
     }
 
     _compileShader(type, src) {
@@ -1089,15 +1147,14 @@
     }
 
     _initGL() {
-      const gl = this.canvas.getContext("webgl", { antialias: true, alpha: false });
+      const gl = this._acquireGLContext();
       if (!gl) {
-        if (this.callbacks.onError) {
-          this.callbacks.onError("Tarayıcınızda WebGL desteği bulunamadı; Uydu görünümünü kullanabilirsiniz.");
-        }
+        this.gl = null;
         return;
       }
       this.gl = gl;
-      this.hasUint32Idx = Boolean(gl.getExtension("OES_element_index_uint"));
+      this.isWebGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+      this.hasUint32Idx = this.isWebGL2 || Boolean(gl.getExtension("OES_element_index_uint"));
       gl.enable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -3633,7 +3690,7 @@
       requestAnimationFrame(this._animate);
       const dt = Math.min(0.05, Math.max(0.004, (now - (this._lastFrameTime || now)) * 0.001));
       this._lastFrameTime = now;
-      if (this.paused || this.tabHidden || !this.gl) return;
+      if (this.paused || this.tabHidden || !this.gl || this._contextLost) return;
 
       const timeSec = (now - this._startTime) * 0.001;
 
