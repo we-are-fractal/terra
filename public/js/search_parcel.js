@@ -682,7 +682,7 @@
         {
           type: "Feature",
           properties: {
-            source: "TÜR·3D İKLİM AI (TÜBİTAK 4006)",
+            source: "terra. (TÜBİTAK 4006)",
             province: analysis?.location?.province || "",
             region: analysis?.location?.region || "",
             terrain_type: analysis?.location?.terrain_type || "",

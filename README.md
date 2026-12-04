@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="public/img/logo-horizontal.svg" alt="TÜR·3D İKLİM" width="380" />
+  <img src="public/img/logo-horizontal.svg" alt="terra." width="380" />
 </p>
 
-<h1 align="center">TÜR·3D İKLİM — 3D Türkiye Topoğrafya, Arazi ve Yapay Zeka Karar Destek Sistemi</h1>
+<h1 align="center">terra. — Türkiye 3D Topoğrafya ve İklim Atlası</h1>
 
 <p align="center">
   <strong>TÜBİTAK 4006 Bilim Fuarı Projesi</strong><br/>

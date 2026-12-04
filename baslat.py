@@ -685,7 +685,7 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/health":
             self._send_json(200, {
                 "status": "ok",
-                "project": "TÜR-3D İKLİM AI (TÜBİTAK 4006)",
+                "project": "terra. (TÜBİTAK 4006)",
                 "grid_shape": [GRID_DATA["rows"], GRID_DATA["cols"]],
                 "provinces_count": len(PROVINCES),
                 "ml_algorithm": ML_BUNDLE["algorithm"]
@@ -780,7 +780,7 @@ def main():
         sys.exit(1)
 
     print("=" * 68)
-    print("  TÜR-3D İKLİM AI — TÜBİTAK 4006 Bilim Fuarı Projesi Hazır!")
+    print("  terra. — Türkiye 3D Topoğrafya ve İklim Atlası Hazır!")
     print(f"  Tarayıcıdan açın: http://localhost:{port}")
     print("  Çıkmak için Ctrl+C tuşlarına basın.")
     print("=" * 68)

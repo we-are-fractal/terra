@@ -1,5 +1,5 @@
 /* =========================================================================
-   TÜR·3D İKLİM — Calm, Focused Cartographic Interface
+   terra. — Calm, Focused Cartographic Interface
    Zero Clutter · Progressive Disclosure · Zero Anti-Patterns
    ========================================================================= */
 
@@ -127,24 +127,26 @@ button:active:not(:disabled) {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   flex-shrink: 0;
 }
 
 .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   display: block;
   border-radius: 8px;
 }
 
 .brand h1 {
-  font-size: 18px;
+  font-size: 21px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  color: #ffffff;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  color: #f8fafc;
 }
 
+.brand-dot,
 .accent-solid {
   color: var(--accent-emerald-light);
 }
@@ -4036,7 +4038,7 @@ button:active:not(:disabled) {
 
 @media (max-width: 600px) {
   .brand h1 {
-    font-size: 16px;
+    font-size: 19px;
   }
   .mode-btn,
   .action-btn {
@@ -4096,7 +4098,7 @@ button:active:not(:disabled) {
     height: 28px;
   }
   .brand h1 {
-    font-size: 14.5px;
+    font-size: 17px;
   }
   .topbar-actions {
     gap: 6px;

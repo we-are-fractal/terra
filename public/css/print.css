@@ -1,5 +1,5 @@
 /* =========================================================================
-   TÜR·3D İKLİM — Yazdırılabilir Bilimsel Arazi Raporu (PDF / Print)
+   terra. — Yazdırılabilir Bilimsel Arazi Raporu (PDF / Print)
    ========================================================================= */
 @media print {
   html:has(body.is-printing),

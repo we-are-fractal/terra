@@ -631,7 +631,7 @@
     const a = document.createElement("a");
     const slug = state.primaryAnalysis.location.province.toLowerCase().replace(/[^a-z0-9]+/gi, "-");
     a.href = url;
-    a.download = `tur3d-parsel-${slug}.geojson`;
+    a.download = `terra-parsel-${slug}.geojson`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -655,7 +655,7 @@
     const a = document.createElement("a");
     const slug = state.primaryAnalysis.location.province.toLowerCase().replace(/[^a-z0-9]+/gi, "-");
     a.href = url;
-    a.download = `tur3d-analiz-${slug}.csv`;
+    a.download = `terra-analiz-${slug}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
