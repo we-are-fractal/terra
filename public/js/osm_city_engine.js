@@ -1510,14 +1510,16 @@
 
     // -----------------------------------------------------------------------
     // B2) HİBRİT UYDU ÇATI TAMAMLAMASI (TR GENELİ HARİTALANMAMIŞ EV, APARTMAN, SİTE & KÖY YAPILARI!)
-    //     OSM'de eksik kalan mahalle, ilçe ve köylerde gerçek uydu çatı izlerinden sokak açısına hizalı 3D binalar üretir.
+    //     Gerçek uydu çözünürlüğüne (z16: ~1.85m/px, z15: ~3.7m/px, z14: ~7.4m/px) ölçekli çatı ve gölge tespiti
     // -----------------------------------------------------------------------
     if (imgData && z >= 13 && buildingCol.vertexCount() < maxBuildingVerts - 8000) {
       const patchWWorld = Math.abs(lonToX(lonE) - lonToX(lonW));
       const patchHWorld = Math.abs(latToZ(latS) - latToZ(latN));
-      const mPerPxSat = ((patchWWorld * 111195) / Math.max(1, imgW));
-      const stepPx = ultraClose ? 7 : z >= 14 ? 6 : 6;
-      const probeSpan = ultraClose ? 9 : z >= 14 ? 7 : 6;
+      const mPerPxSat = (patchWWorld * 111195) / Math.max(1, imgW);
+      // Gerçek ev/apartman boyutu 8-18m olduğu için adım ve gölge probu piksel/metre ölçeğine göre ayarlanır!
+      const stepPx = ultraClose ? 5 : z >= 14 ? 3 : 3;
+      const probeSpan = ultraClose ? 5 : z >= 14 ? 3 : 2;
+      const cohStep = ultraClose ? 2 : 1;
       const satCandidates = [];
 
       for (let py = probeSpan + 4; py < imgH - probeSpan - 4; py += stepPx) {
@@ -1530,13 +1532,6 @@
           const oIdx = occRow + gx;
           if (occMask[oIdx] !== 0 || noBuildMask[oIdx] !== 0) continue;
 
-          // Komşu 1 hücrede zaten bina varsa çakışmayı önle
-          if (gx > 0 && gx < OCC_N - 1 && gy > 0 && gy < OCC_N - 1) {
-            if (occMask[oIdx - 1] === 1 || occMask[oIdx + 1] === 1 || occMask[oIdx - OCC_N] === 1 || occMask[oIdx + OCC_N] === 1) {
-              continue;
-            }
-          }
-
           const cIdx = (py * imgW + px) * 4;
           const sr = imgData[cIdx];
           const sg = imgData[cIdx + 1];
@@ -1544,19 +1539,23 @@
           const lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
 
           // Su, bitki örtüsü ve karanlık gölgeleri hızlı ele
-          if (lum < 54 || lum > 246) continue;
+          if (lum < 56 || lum > 246) continue;
           if (sb > sr + 8 && sb > sg + 4) continue;
           if (sg > sr + 3.2 && sg > sb + 5.2) continue;
           if (sg > sr + 1.5 && sg > sb + 8.0 && lum < 152) continue;
 
-          // Çatı içi tutarlılık: gerçek çatı merkezinin ±2px komşusu benzer renklidir (tek piksel kenar/gürültü elenir)
-          const r2Idx = (py * imgW + px + 2) * 4;
-          const d2Idx = ((py + 2) * imgW + px) * 4;
-          const cohR = Math.abs(imgData[r2Idx] - sr) + Math.abs(imgData[r2Idx + 1] - sg) + Math.abs(imgData[r2Idx + 2] - sb);
-          const cohD = Math.abs(imgData[d2Idx] - sr) + Math.abs(imgData[d2Idx + 1] - sg) + Math.abs(imgData[d2Idx + 2] - sb);
-          if (cohR > 34 || cohD > 34) continue;
+          // Ölçeğe uygun çatı tutarlılığı: en az 1 komşu piksel (z15'te ~3.7m) benzer çatı renginde olmalı
+          const rIdx = (py * imgW + px + cohStep) * 4;
+          const lIdx = (py * imgW + px - cohStep) * 4;
+          const dIdx = ((py + cohStep) * imgW + px) * 4;
+          const uIdx = ((py - cohStep) * imgW + px) * 4;
+          const dR = Math.abs(imgData[rIdx] - sr) + Math.abs(imgData[rIdx + 1] - sg) + Math.abs(imgData[rIdx + 2] - sb);
+          const dL = Math.abs(imgData[lIdx] - sr) + Math.abs(imgData[lIdx + 1] - sg) + Math.abs(imgData[lIdx + 2] - sb);
+          const dD = Math.abs(imgData[dIdx] - sr) + Math.abs(imgData[dIdx + 1] - sg) + Math.abs(imgData[dIdx + 2] - sb);
+          const dU = Math.abs(imgData[uIdx] - sr) + Math.abs(imgData[uIdx + 1] - sg) + Math.abs(imgData[uIdx + 2] - sb);
+          if (Math.min(dR, dL) > 42 || Math.min(dD, dU) > 42) continue;
 
-          // Yerel kenar kontrastı ve 3D bina gölgesi tespiti (gerçek yapılar çevresinden koyu gölge ve keskin kenar ayırır)
+          // Yerel kenar kontrastı ve 3D bina gölgesi tespiti (gerçek yapılar ~9-12m yanında gölge/avlu kontrastı verir)
           const lN = samplePxLum(px, py - probeSpan);
           const lS = samplePxLum(px, py + probeSpan);
           const lW = samplePxLum(px - probeSpan, py);
@@ -1565,9 +1564,8 @@
           const maxNb = Math.max(lN, lS, lW, lE);
           const avgEdge = (Math.abs(lum - lN) + Math.abs(lum - lS) + Math.abs(lum - lW) + Math.abs(lum - lE)) * 0.25;
           const darkShadow = lum - minNb;
-          // Koyu gerçek gölge (kırsalda sıkı lum < 118; kent içi parlak asfalt/beton avluda lum < 146)
           const hasTrueShadow = darkShadow >= 24 && minNb < 118;
-          const hasUrbanShadow = darkShadow >= 15 && minNb < 146;
+          const hasUrbanShadow = darkShadow >= 12 && minNb < 156;
 
           const ctxBits = urbanCtxMask[oIdx];
           const inUrbanZone = (ctxBits & 1) !== 0;
@@ -1582,25 +1580,25 @@
 
           // Kiremit çatı (kızıl-kiremit): Anadolu bozkır bej/sarı toprağını (gbDiff > rgDiff) kesinlikle dışlar!
           const isTerracotta =
-            rgDiff >= 19 &&
-            sr > sg * 1.16 &&
-            rgDiff > gbDiff * 1.02 &&
-            sr > sb + 24 &&
-            lum >= 60 &&
-            lum <= 208;
+            rgDiff >= 16 &&
+            sr > sg * 1.14 &&
+            rgDiff > gbDiff * 0.96 &&
+            sr > sb + 22 &&
+            lum >= 58 &&
+            lum <= 212;
 
           // Parlak betonarme / beyaz / metal çatı (modern apartman, TOKİ, sanayi — nötr gri/beyaz, sarı toprak değil)
-          const isBrightRoof = lum >= 148 && chroma <= 24 && Math.abs(sr - sb) <= 22;
+          const isBrightRoof = lum >= 142 && chroma <= 26 && Math.abs(sr - sb) <= 24;
 
-          // Kent içi gri/taş apartman çatısı (yalnızca OSM yerleşim/sokak bağlamı içinde)
-          const isUrbanRoof = lum >= 88 && lum <= 212 && chroma <= 28 && hasUrbanShadow;
+          // Kent içi gri/taş/krem apartman çatısı (yalnızca OSM yerleşim/sokak bağlamı içinde)
+          const isUrbanRoof = lum >= 78 && lum <= 222 && chroma <= 34 && (hasUrbanShadow || avgEdge >= 14);
 
-          let kind = 0; // 1=kiremit ev, 2=modern/beton apartman/depo, 3=kent içi gri çatı
-          if (isTerracotta && (hasUrbanCtx ? (avgEdge >= 9 || darkShadow >= 14) : hasTrueShadow)) {
+          let kind = 0; // 1=kiremit ev, 2=modern/beton apartman/depo, 3=kent içi apartman çatısı
+          if (isTerracotta && (hasUrbanCtx ? (avgEdge >= 7 || darkShadow >= 10) : hasTrueShadow)) {
             kind = 1;
-          } else if (isBrightRoof && (hasUrbanCtx ? (hasUrbanShadow || (avgEdge >= 12 && darkShadow >= 14)) : (hasTrueShadow && avgEdge >= 20 && maxNb - minNb >= 32))) {
+          } else if (isBrightRoof && (hasUrbanCtx ? (hasUrbanShadow || avgEdge >= 10) : (hasTrueShadow && avgEdge >= 20 && maxNb - minNb >= 32))) {
             kind = 2;
-          } else if (hasUrbanCtx && isUrbanRoof && avgEdge >= 12 && (inUrbanZone || nearStreet || nearOsmBldg)) {
+          } else if (hasUrbanCtx && isUrbanRoof && (avgEdge >= 10 || darkShadow >= 13) && (inUrbanZone || nearStreet || nearOsmBldg)) {
             kind = 3;
           }
           if (!kind) continue;
@@ -1611,7 +1609,7 @@
             (inUrbanZone ? 90 : 0) +
             (nearStreet ? 70 : 0) +
             (nearOsmBldg ? 50 : 0) +
-            (kind === 1 ? 45 : kind === 2 ? 30 : 18) +
+            (kind === 1 ? 45 : kind === 2 ? 32 : 20) +
             Math.min(45, darkShadow);
 
           satCandidates.push({
@@ -1634,7 +1632,8 @@
 
       satCandidates.sort((a, b) => b.prio - a.prio);
       const nRef = Math.pow(2, z);
-      const maxSynthBuildings = ultraClose ? 2400 : z >= 14 ? 2600 : 1200;
+      const maxSynthBuildings = ultraClose ? 3200 : z >= 14 ? 3600 : 1400;
+      const probeStepPx = ultraClose ? 2.5 : z >= 14 ? 1.5 : 1.2;
 
       for (let si = 0; si < satCandidates.length && synthBuildingCount < maxSynthBuildings; si++) {
         if (buildingCol.vertexCount() > maxBuildingVerts - 48) break;
@@ -1646,38 +1645,38 @@
         const cosA = Math.cos(angRad);
         const sinA = Math.sin(angRad);
 
-        // Uydu görüntüsünde çatı kenarını lokal eksenler boyunca ölç (gerçek ev/depo boyutu!)
+        // Uydu görüntüsünde çatı kenarını lokal eksenler boyunca ölç (gerçek ev/apartman boyutu!)
         const measureHalfPx = (dxDir, dyDir) => {
-          let steps = 1;
-          for (let st = 1; st <= 3; st++) {
-            const pPosX = clamp(Math.round(sc.px + dxDir * st * stepPx * 0.72), 1, imgW - 2);
-            const pPosY = clamp(Math.round(sc.py + dyDir * st * stepPx * 0.72), 1, imgH - 2);
-            const pNegX = clamp(Math.round(sc.px - dxDir * st * stepPx * 0.72), 1, imgW - 2);
-            const pNegY = clamp(Math.round(sc.py - dyDir * st * stepPx * 0.72), 1, imgH - 2);
+          let steps = 1.0;
+          for (let st = 1; st <= 4; st++) {
+            const pPosX = clamp(Math.round(sc.px + dxDir * st * probeStepPx), 1, imgW - 2);
+            const pPosY = clamp(Math.round(sc.py + dyDir * st * probeStepPx), 1, imgH - 2);
+            const pNegX = clamp(Math.round(sc.px - dxDir * st * probeStepPx), 1, imgW - 2);
+            const pNegY = clamp(Math.round(sc.py - dyDir * st * probeStepPx), 1, imgH - 2);
             const iP = (pPosY * imgW + pPosX) * 4;
             const iN = (pNegY * imgW + pNegX) * 4;
             const diffP = Math.abs(imgData[iP] - sc.sr) + Math.abs(imgData[iP + 1] - sc.sg) + Math.abs(imgData[iP + 2] - sc.sb);
             const diffN = Math.abs(imgData[iN] - sc.sr) + Math.abs(imgData[iN + 1] - sc.sg) + Math.abs(imgData[iN + 2] - sc.sb);
             if (diffP < 48 && diffN < 48 && isOcc(pPosX / imgW, pPosY / imgH) === 0 && isOcc(pNegX / imgW, pNegY / imgH) === 0) {
-              steps = st + 0.5;
+              steps = st + 0.45;
             } else {
               break;
             }
           }
-          return steps * stepPx * 0.52;
+          return steps * probeStepPx;
         };
 
         const halfPxW = measureHalfPx(cosA, sinA);
         const halfPxD = measureHalfPx(-sinA, cosA);
-        const halfMetersW = clamp(halfPxW * mPerPxSat, 4.4, sc.isIndustrialZone ? 24.0 : 16.0);
-        const halfMetersD = clamp(halfPxD * mPerPxSat, 4.0, sc.isIndustrialZone ? 20.0 : 13.5);
+        const halfMetersW = clamp(halfPxW * mPerPxSat, 4.6, sc.isIndustrialZone ? 22.0 : 14.5);
+        const halfMetersD = clamp(halfPxD * mPerPxSat, 4.2, sc.isIndustrialZone ? 18.0 : 12.5);
         const halfW = halfMetersW / 111195;
         const halfD = halfMetersD / 111195;
         const areaEstM2 = (halfMetersW * 2) * (halfMetersD * 2);
 
-        // Kapladığı UV kutusunu doluluk maskesine işle (üst üste çakışmayı ve içine ağaç çıkmasını engelle)
-        const du = (Math.max(halfW, halfD) * 1.15) / Math.max(1e-6, patchWWorld);
-        const dv = (Math.max(halfW, halfD) * 1.15) / Math.max(1e-6, patchHWorld);
+        // Kapladığı UV kutusunu doluluk maskesine işle (sık apartman bloklarının arasına komşu bina sığabilsin)
+        const du = (Math.max(halfW, halfD) * 0.95) / Math.max(1e-6, patchWWorld);
+        const dv = (Math.max(halfW, halfD) * 0.95) / Math.max(1e-6, patchHWorld);
         markOccBox(sc.u - du, sc.v - dv, sc.u + du, sc.v + dv, 1);
 
         const [cLon, cLat] = tileToLonLat(txOrigin + sc.u * tileSpan, tyOrigin + sc.v * tileSpan, nRef);
