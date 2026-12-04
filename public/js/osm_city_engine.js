@@ -1,15 +1,19 @@
 /**
- * TÜR·3D İKLİM AI — Gerçek OpenStreetMap (OpenFreeMap MVT) + Uydu Tabanlı 3D Şehir & Yol Motoru
- * - Sıfır dış kütüphane ile saf JS Mapbox Vector Tile (MVT v2 / Protobuf) çözücü
- * - Gerçek OSM bina ayak izleri (poligon kulak-kesme triangülasyonu + gerçek kat yüksekliği + uydu çatı rengi)
- * - Gerçek OSM otoyol, bulvar, cadde, sokak, köprü ve demiryolu ağı (hem 1024x1024 uydu kaplamasında hem 3D WebGL şeritleri olarak)
- * - Gerçek Türkçe cadde/bulvar/köprü/mahalle etiketleri
+ * TÜR·3D İKLİM AI — Overture Maps PMTiles v3 + OpenFreeMap MVT + Uydu Kontur 3D Şehir & Yol Motoru
+ * - Sıfır dış kütüphane ile saf JS Mapbox Vector Tile (MVT v2 / Protobuf) ve PMTiles v3 istemcisi
+ * - Overture Maps Global Buildings (OSM + Microsoft ML + Google Open Buildings + 3D building_part) gerçek bina poligonları
+ * - Köşe koruyucu Visvalingam–Whyatt / RDP sadeleştirme + Türk kırma çatısı (hip), cami kubbesi (dome) ve minare külahı (pyramid)
+ * - Haritalanmamış yapılar için BFS + Minimum-Alan OBB uydu çatı konturu ve gerçek taç yarıçaplı 3D ağaçlar
+ * - Gerçek OSM otoyol, bulvar, cadde, sokak, köprü ve demiryolu ağı + Türkçe yer/cadde etiketleri
  */
 (function () {
   const DEFAULT_TILE_TEMPLATE = "https://tiles.openfreemap.org/planet/20261122_124456_pt/{z}/{x}/{y}.pbf";
   const TILEJSON_URL = "https://tiles.openfreemap.org/planet";
+  const OVERTURE_STAC_URL = "https://stac.overturemaps.org/catalog.json";
+  const OVERTURE_DEFAULT_RELEASE = "2026-11-18.0";
   const WANTED_LAYERS = new Set([
     "building",
+    "building_part",
     "transportation",
     "transportation_name",
     "park",
@@ -23,6 +27,20 @@
   let templatePromise = null;
   const tileCache = new Map(); // "z/x/y" -> decoded layers | null
   const MAX_TILE_CACHE = 48;
+
+  // Overture Maps Global Buildings PMTiles v3 (OSM + Microsoft ML + Google Open Buildings) saf JS istemcisi
+  const ovState = {
+    url: null,
+    header: null,
+    rootDir: null,
+    initPromise: null,
+    leafCache: new Map(), // "off:len" -> decoded entries
+    tileCache: new Map()  // "z/x/y" -> building layer | null
+  };
+  const PMTILES_TZ = [
+    0, 1, 5, 21, 85, 341, 1365, 5461, 21845, 87381, 349525, 1398101,
+    5592405, 22369621, 89478485, 357913941, 1431655765
+  ];
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
@@ -292,8 +310,254 @@
     }
   }
 
+  // =========================================================================
+  // 1B. SAF JS OVERTURE MAPS BUILDINGS PMTILES v3 OKUYUCU (SIFIR KÜTÜPHANE)
+  //     OSM + Microsoft ML Building Footprints + Google Open Buildings birleşik gerçek bina poligonları!
+  // =========================================================================
+  async function gunzipBytes(u8) {
+    if (typeof DecompressionStream !== "undefined") {
+      try {
+        const ds = new DecompressionStream("gzip");
+        const stream = new Blob([u8]).stream().pipeThrough(ds);
+        const ab = await new Response(stream).arrayBuffer();
+        return new Uint8Array(ab);
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function zxyToPmTileId(z, x, y) {
+    if (z <= 0) return 0;
+    let d = 0;
+    let tx = x;
+    let ty = y;
+    const n = 1 << z;
+    for (let s = n >>> 1; s > 0; s >>>= 1) {
+      const rx = (tx & s) > 0 ? 1 : 0;
+      const ry = (ty & s) > 0 ? 1 : 0;
+      d += s * s * ((3 * rx) ^ ry);
+      if (ry === 0) {
+        if (rx === 1) {
+          tx = s - 1 - tx;
+          ty = s - 1 - ty;
+        }
+        const tmp = tx;
+        tx = ty;
+        ty = tmp;
+      }
+    }
+    return PMTILES_TZ[z] + d;
+  }
+
+  function decodePmDirectory(u8) {
+    if (!u8 || !u8.length) return [];
+    let i = 0;
+    const end = u8.length;
+    const readV = () => {
+      let v = 0;
+      let mult = 1;
+      let g = 0;
+      while (i < end && g < 10) {
+        const b = u8[i++];
+        v += (b & 127) * mult;
+        if (!(b & 128)) break;
+        mult *= 128;
+        g++;
+      }
+      return v;
+    };
+    const count = readV();
+    const entries = new Array(count);
+    let lastId = 0;
+    for (let k = 0; k < count; k++) {
+      lastId += readV();
+      entries[k] = { tileId: lastId, runLen: 0, len: 0, off: 0 };
+    }
+    for (let k = 0; k < count; k++) entries[k].runLen = readV();
+    for (let k = 0; k < count; k++) entries[k].len = readV();
+    for (let k = 0; k < count; k++) {
+      const tmp = readV();
+      entries[k].off = tmp === 0 && k > 0 ? entries[k - 1].off + entries[k - 1].len : tmp - 1;
+    }
+    return entries;
+  }
+
+  function findPmEntry(entries, tileId) {
+    let lo = 0;
+    let hi = entries.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const e = entries[mid];
+      if (tileId < e.tileId) {
+        hi = mid - 1;
+      } else if (tileId > e.tileId) {
+        if (e.runLen > 0 && tileId < e.tileId + e.runLen) return e;
+        if (e.runLen === 0 && (mid + 1 === entries.length || tileId < entries[mid + 1].tileId)) return e;
+        lo = mid + 1;
+      } else {
+        return e;
+      }
+    }
+    if (hi >= 0) {
+      const e = entries[hi];
+      if (e.runLen === 0 || tileId < e.tileId + e.runLen) return e;
+    }
+    return null;
+  }
+
+  async function fetchPmRange(url, off, len, timeoutMs = 5500) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        headers: { Range: `bytes=${off}-${off + len - 1}` },
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok && res.status !== 206) return null;
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (_) {
+      clearTimeout(timer);
+      return null;
+    }
+  }
+
+  function readUint64LE(dv, offset) {
+    const lo = dv.getUint32(offset, true);
+    const hi = dv.getUint32(offset + 4, true);
+    return hi * 4294967296 + lo;
+  }
+
+  async function initOverturePmTiles() {
+    if (ovState.header && ovState.rootDir) return true;
+    if (ovState.initPromise) return ovState.initPromise;
+    if (typeof DecompressionStream === "undefined") return false;
+
+    ovState.initPromise = (async () => {
+      let release = OVERTURE_DEFAULT_RELEASE;
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 2800);
+        const res = await fetch(OVERTURE_STAC_URL, { signal: ctrl.signal });
+        clearTimeout(t);
+        if (res.ok) {
+          const cat = await res.json();
+          if (cat && typeof cat.latest === "string" && cat.latest.length >= 8) {
+            release = cat.latest;
+          }
+        }
+      } catch (_) {}
+
+      const url = `https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/${release}/buildings.pmtiles`;
+      // Tek Range isteğiyle hem 127 baytlık başlığı hem de kök dizini (16 KB) indir
+      const initBuf = await fetchPmRange(url, 0, 16384, 5500);
+      if (!initBuf || initBuf.length < 127) {
+        ovState.initPromise = null;
+        return false;
+      }
+      if (initBuf[0] !== 0x50 || initBuf[1] !== 0x4d || initBuf[7] !== 3) {
+        ovState.initPromise = null;
+        return false;
+      }
+      const dv = new DataView(initBuf.buffer, initBuf.byteOffset, initBuf.byteLength);
+      const header = {
+        rootOff: readUint64LE(dv, 8),
+        rootLen: readUint64LE(dv, 16),
+        leafOff: readUint64LE(dv, 40),
+        dataOff: readUint64LE(dv, 56),
+        internalComp: initBuf[97],
+        tileComp: initBuf[98],
+        minZoom: initBuf[100],
+        maxZoom: initBuf[101]
+      };
+      let rootRaw;
+      if (header.rootOff + header.rootLen <= initBuf.length) {
+        rootRaw = initBuf.subarray(header.rootOff, header.rootOff + header.rootLen);
+      } else {
+        rootRaw = await fetchPmRange(url, header.rootOff, header.rootLen, 5500);
+      }
+      if (!rootRaw) {
+        ovState.initPromise = null;
+        return false;
+      }
+      const rootBytes = header.internalComp === 2 ? await gunzipBytes(rootRaw) : rootRaw;
+      if (!rootBytes) {
+        ovState.initPromise = null;
+        return false;
+      }
+      ovState.url = url;
+      ovState.header = header;
+      ovState.rootDir = decodePmDirectory(rootBytes);
+      return ovState.rootDir.length > 0;
+    })();
+    return ovState.initPromise;
+  }
+
+  async function fetchOvertureBuildingTile(z, tx, ty) {
+    if (z < 13 || z > 14) return null;
+    const key = `${z}/${tx}/${ty}`;
+    if (ovState.tileCache.has(key)) return ovState.tileCache.get(key);
+    try {
+      const ok = await initOverturePmTiles();
+      if (!ok) return null;
+      const hdr = ovState.header;
+      if (z < hdr.minZoom || z > hdr.maxZoom) return null;
+
+      const tileId = zxyToPmTileId(z, tx, ty);
+      let dir = ovState.rootDir;
+      let tileRaw = null;
+      for (let depth = 0; depth < 3; depth++) {
+        const entry = findPmEntry(dir, tileId);
+        if (!entry) break;
+        if (entry.runLen > 0) {
+          tileRaw = await fetchPmRange(ovState.url, hdr.dataOff + entry.off, entry.len, 6000);
+          break;
+        }
+        const leafKey = `${entry.off}:${entry.len}`;
+        if (ovState.leafCache.has(leafKey)) {
+          dir = ovState.leafCache.get(leafKey);
+        } else {
+          const leafRaw = await fetchPmRange(ovState.url, hdr.leafOff + entry.off, entry.len, 5500);
+          if (!leafRaw) break;
+          const leafBytes = hdr.internalComp === 2 ? await gunzipBytes(leafRaw) : leafRaw;
+          if (!leafBytes) break;
+          dir = decodePmDirectory(leafBytes);
+          if (ovState.leafCache.size >= 64) {
+            ovState.leafCache.delete(ovState.leafCache.keys().next().value);
+          }
+          ovState.leafCache.set(leafKey, dir);
+        }
+      }
+
+      let ovPack = null;
+      if (tileRaw && tileRaw.length) {
+        const unzipped = hdr.tileComp === 2 ? await gunzipBytes(tileRaw) : tileRaw;
+        if (unzipped && unzipped.length) {
+          const ab = unzipped.buffer.slice(unzipped.byteOffset, unzipped.byteOffset + unzipped.byteLength);
+          const layers = decodeMVT(ab);
+          const bldg = layers.building && layers.building.features.length ? layers.building : null;
+          const parts = layers.building_part && layers.building_part.features.length ? layers.building_part : null;
+          if (bldg || parts) {
+            ovPack = { building: bldg, buildingParts: parts };
+          }
+        }
+      }
+
+      if (ovState.tileCache.size >= MAX_TILE_CACHE) {
+        ovState.tileCache.delete(ovState.tileCache.keys().next().value);
+      }
+      ovState.tileCache.set(key, ovPack);
+      return ovPack;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /**
-   * Belirli bir dikdörtgen karo aralığındaki [minTx..maxTx, minTy..maxTy] OpenFreeMap karolarını paralel çeker.
+   * Belirli bir dikdörtgen karo aralığındaki [minTx..maxTx, minTy..maxTy] OpenFreeMap + Overture Maps
+   * vektör karolarını paralel çeker (Overture: OSM + Microsoft ML + Google Open Buildings gerçek poligonları + 3D building_part).
    */
   async function fetchOsmTilesInRect(z, minTx, maxTx, minTy, maxTy) {
     const coords = [];
@@ -302,8 +566,43 @@
         coords.push([tx, ty]);
       }
     }
-    const results = await Promise.all(coords.map(([tx, ty]) => fetchSingleTile(z, tx, ty)));
-    return results.filter(Boolean);
+    const wantOverture = z >= 13 && z <= 14;
+    const [ofmResults, ovResults] = await Promise.all([
+      Promise.all(coords.map(([tx, ty]) => fetchSingleTile(z, tx, ty))),
+      wantOverture
+        ? Promise.all(coords.map(([tx, ty]) => fetchOvertureBuildingTile(z, tx, ty)))
+        : Promise.resolve(coords.map(() => null))
+    ]);
+
+    const merged = [];
+    const n = Math.pow(2, z);
+    for (let i = 0; i < coords.length; i++) {
+      const [tx, ty] = coords[i];
+      const base = ofmResults[i];
+      const ovPack = ovResults[i];
+      if (base) {
+        if (ovPack) {
+          merged.push({
+            ...base,
+            overtureBuildings: ovPack.building || null,
+            overtureBuildingParts: ovPack.buildingParts || null
+          });
+        } else {
+          merged.push(base);
+        }
+      } else if (ovPack) {
+        merged.push({
+          z,
+          tx,
+          ty,
+          n,
+          layers: {},
+          overtureBuildings: ovPack.building || null,
+          overtureBuildingParts: ovPack.buildingParts || null
+        });
+      }
+    }
+    return merged;
   }
 
   /**
@@ -593,8 +892,26 @@
     return tris;
   }
 
-  function simplifyRing(ring, maxPts = 12) {
-    // Tekrarlı son köşeyi temizle
+  function perpDistSq(p, a, b) {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-12) {
+      const ex = p[0] - a[0], ey = p[1] - a[1];
+      return ex * ex + ey * ey;
+    }
+    const t = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq, 0, 1);
+    const px = a[0] + t * dx;
+    const py = a[1] + t * dy;
+    const ex = p[0] - px, ey = p[1] - py;
+    return ex * ex + ey * ey;
+  }
+
+  /**
+   * Gerçek Ramer–Douglas–Peucker (RDP) poligon sadeleştirme:
+   * Eski sabit indeks atlaması yerine gerçek bina köşelerini (L, U, T, avlu ve kubbe duvarlarını) %100 korur!
+   */
+  function simplifyRing(ring, maxPts = 16, tolPx = 0.65) {
     let pts = ring;
     if (pts.length >= 2) {
       const first = pts[0];
@@ -603,53 +920,109 @@
         pts = pts.slice(0, -1);
       }
     }
-    // Çok yakın ardışık noktaları atla
     const clean = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
       const prev = clean[clean.length - 1];
-      if (!prev || Math.abs(p[0] - prev[0]) + Math.abs(p[1] - prev[1]) > 0.5) {
+      if (!prev || Math.abs(p[0] - prev[0]) + Math.abs(p[1] - prev[1]) > 0.35) {
         clean.push(p);
       }
     }
-    if (clean.length <= maxPts) return clean;
-    const out = [];
-    const step = clean.length / maxPts;
-    for (let i = 0; i < maxPts; i++) {
-      out.push(clean[Math.floor(i * step)]);
+    if (clean.length <= 3) return clean;
+
+    // 1) Eşdoğrusal ara noktaları (180° düz duvar üzerindeki gereksiz düğümleri) temizle
+    const noCollinear = [];
+    const m = clean.length;
+    const colTolSq = tolPx * tolPx;
+    for (let i = 0; i < m; i++) {
+      const prev = clean[(i - 1 + m) % m];
+      const curr = clean[i];
+      const next = clean[(i + 1) % m];
+      if (perpDistSq(curr, prev, next) >= colTolSq * 0.25) {
+        noCollinear.push(curr);
+      }
     }
-    return out;
+    const work = noCollinear.length >= 3 ? noCollinear : clean;
+    if (work.length <= maxPts) return work;
+
+    // 2) Kapalı halka için gerçek köşe önem puanına göre en kritik maxPts köşeyi koru (Visvalingam-Whyatt / RDP)
+    const cur = work.slice();
+    while (cur.length > maxPts && cur.length > 3) {
+      let minScore = Infinity;
+      let minIdx = 0;
+      const len = cur.length;
+      for (let i = 0; i < len; i++) {
+        const a = cur[(i - 1 + len) % len];
+        const b = cur[i];
+        const c = cur[(i + 1) % len];
+        // Üçgen alanı ne kadar küçükse o nokta düz duvara o kadar yakındır; gerçek 90° köşeler yüksek alana sahiptir!
+        const triArea = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+        if (triArea < minScore) {
+          minScore = triArea;
+          minIdx = i;
+        }
+      }
+      cur.splice(minIdx, 1);
+    }
+    return cur;
   }
 
   // =========================================================================
   // 4. GERÇEK 3D OSM BİNA + 3D YOL/KÖPRÜ MESH ÜRETİCİ
   // =========================================================================
-  function createCollector() {
-    const localPos = [];
-    const centers = [];
-    const normals = [];
-    const colors = [];
-    const tectonics = [];
-    const cityInfos = [];
+  function createCollector(initVerts = 8192) {
+    let cap = initVerts;
+    let count = 0;
+    let localPos = new Float32Array(cap * 3);
+    let centers = new Float32Array(cap * 3);
+    let normals = new Float32Array(cap * 3);
+    let colors = new Float32Array(cap * 3);
+    let tectonics = new Float32Array(cap * 4);
+    let cityInfos = new Float32Array(cap * 4);
 
-    const pushVert = (lx, ly, lz, cx, cy, cz, nx, ny, nz, r, g, b, tec, lat, lon, hNorm, tier) => {
-      localPos.push(lx, ly, lz);
-      centers.push(cx, cy, cz);
-      normals.push(nx, ny, nz);
-      colors.push(r, g, b);
-      tectonics.push(tec[0], tec[1], tec[2], tec[3]);
-      cityInfos.push(lat, lon, hNorm, tier);
+    const grow = () => {
+      const nextCap = cap * 2;
+      const growArr = (oldArr, stride) => {
+        const next = new Float32Array(nextCap * stride);
+        next.set(oldArr);
+        return next;
+      };
+      localPos = growArr(localPos, 3);
+      centers = growArr(centers, 3);
+      normals = growArr(normals, 3);
+      colors = growArr(colors, 3);
+      tectonics = growArr(tectonics, 4);
+      cityInfos = growArr(cityInfos, 4);
+      cap = nextCap;
     };
 
+    const pushVert = (lx, ly, lz, cx, cy, cz, nx, ny, nz, r, g, b, tec, lat, lon, hNorm, tier) => {
+      if (count >= cap) grow();
+      const i3 = count * 3;
+      const i4 = count * 4;
+      localPos[i3] = lx; localPos[i3 + 1] = ly; localPos[i3 + 2] = lz;
+      centers[i3] = cx; centers[i3 + 1] = cy; centers[i3 + 2] = cz;
+      normals[i3] = nx; normals[i3 + 1] = ny; normals[i3 + 2] = nz;
+      colors[i3] = r; colors[i3 + 1] = g; colors[i3 + 2] = b;
+      tectonics[i4] = tec[0]; tectonics[i4 + 1] = tec[1]; tectonics[i4 + 2] = tec[2]; tectonics[i4 + 3] = tec[3];
+      cityInfos[i4] = lat; cityInfos[i4 + 1] = lon; cityInfos[i4 + 2] = hNorm; cityInfos[i4 + 3] = tier;
+      count++;
+    };
+
+    const finish = () => ({
+      localPos: localPos.slice(0, count * 3),
+      centers: centers.slice(0, count * 3),
+      normals: normals.slice(0, count * 3),
+      colors: colors.slice(0, count * 3),
+      tectonics: tectonics.slice(0, count * 4),
+      cityInfos: cityInfos.slice(0, count * 4),
+      vertexCount: count
+    });
+
     return {
-      localPos,
-      centers,
-      normals,
-      colors,
-      tectonics,
-      cityInfos,
       pushVert,
-      vertexCount: () => localPos.length / 3
+      finish,
+      vertexCount: () => count
     };
   }
 
@@ -788,26 +1161,166 @@
     }
   }
 
-  /**
-   * Uydu görüntüsünden tespit edilen OSM dışı (haritalanmamış) ev/apartman/köy yapısı için
-   * sokak açısına hizalı 3D bina (isteğe bağlı 4 eğimli kırma kiremit çatılı) üretir.
-   */
-  function pushSatHouse3D(col, cx, cy, cz, cLat, cLon, tec, halfW, halfD, cosA, sinA, yBot, yTop, wallCol, roofCol, tier, pitched) {
-    // 4 köşe (CCW yerel XZ düzleminde)
-    const c0x = -halfW * cosA - halfD * sinA, c0z = -halfW * sinA + halfD * cosA;
-    const c1x = halfW * cosA - halfD * sinA, c1z = halfW * sinA + halfD * cosA;
-    const c2x = halfW * cosA + halfD * sinA, c2z = halfW * sinA - halfD * cosA;
-    const c3x = -halfW * cosA + halfD * sinA, c3z = -halfW * sinA - halfD * cosA;
-    const pts = [[c0x, c0z], [c1x, c1z], [c2x, c2z], [c3x, c3z]];
-    if (polygonSignedAreaXZ(pts) < 0) pts.reverse();
+  const COS8 = [1, 0.7071068, 0, -0.7071068, -1, -0.7071068, 0, 0.7071068];
+  const SIN8 = [0, 0.7071068, 1, 0.7071068, 0, -0.7071068, -1, -0.7071068];
 
+  function parseCssHexColor(str) {
+    if (typeof str !== "string") return null;
+    const m = str.trim().match(/^#([0-9a-f]{6})$/i);
+    if (!m) return null;
+    const v = parseInt(m[1], 16);
+    return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+  }
+
+  function isConvexQuad(pts) {
+    if (!pts || pts.length !== 4) return false;
+    let sign = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) & 3];
+      const c = pts[(i + 2) & 3];
+      const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (Math.abs(cr) < 1e-12) return false;
+      const s = cr > 0 ? 1 : -1;
+      if (sign === 0) sign = s;
+      else if (s !== sign) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 4 köşeli gerçek bina poligonu üzerine uzun eksene paralel yatay mahyalı
+   * otantik 4 eğimli Türk kırma çatısı (hip roof) üretir.
+   * Mahya uzunluğu gerçek mimari oranla (L - W) hesaplanır.
+   */
+  function pushRidgeHipRoof3D(col, pts4, cx, cy, cz, cLat, cLon, tec, yTop, ridgeDelta, roofCol, tier) {
+    const p0 = pts4[0], p1 = pts4[1], p2 = pts4[2], p3 = pts4[3];
+    const len01 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    const len12 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    // Uzun kenar çifti (a0->a1 ve a3->a2) boyunca mahya hattını yerleştir
+    let a0, a1, a2, a3, lenLong, lenShort;
+    if (len01 >= len12) {
+      a0 = p0; a1 = p1; a2 = p2; a3 = p3;
+      lenLong = len01; lenShort = len12;
+    } else {
+      a0 = p1; a1 = p2; a2 = p3; a3 = p0;
+      lenLong = len12; lenShort = len01;
+    }
+    const endA = [(a0[0] + a3[0]) * 0.5, (a0[1] + a3[1]) * 0.5];
+    const endB = [(a1[0] + a2[0]) * 0.5, (a1[1] + a2[1]) * 0.5];
+    const inset = clamp((lenShort * 0.5) / Math.max(1e-7, lenLong), 0.14, 0.44);
+    const rA = [endA[0] + (endB[0] - endA[0]) * inset, endA[1] + (endB[1] - endA[1]) * inset];
+    const rB = [endB[0] + (endA[0] - endB[0]) * inset, endB[1] + (endA[1] - endB[1]) * inset];
+    const yPeak = yTop + ridgeDelta;
+    const [rr, rg, rb] = roofCol;
+    const rrHi = Math.min(1, rr * 1.07), rgHi = Math.min(1, rg * 1.06), rbHi = Math.min(1, rb * 1.05);
+
+    const pushSlopeTri = (va, ya, vb, yb, vc, yc, hiC) => {
+      const ux = vb[0] - va[0], uy = yb - ya, uz = vb[1] - va[1];
+      const vx = vc[0] - va[0], vy = yc - ya, vz = vc[1] - va[1];
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      col.pushVert(va[0], ya, va[1], cx, cy, cz, nx, ny, nz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(vb[0], yb, vb[1], cx, cy, cz, nx, ny, nz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(vc[0], yc, vc[1], cx, cy, cz, nx, ny, nz, hiC ? rrHi : rr, hiC ? rgHi : rg, hiC ? rbHi : rb, tec, cLat, cLon, 1.0, tier);
+    };
+
+    // 2 uzun yan yüzey (yamuk -> 2 üçgen)
+    pushSlopeTri(a0, yTop, a1, yTop, rB, yPeak, true);
+    pushSlopeTri(a0, yTop, rB, yPeak, rA, yPeak, true);
+    pushSlopeTri(a2, yTop, a3, yTop, rA, yPeak, true);
+    pushSlopeTri(a2, yTop, rA, yPeak, rB, yPeak, true);
+    // 2 kısa kırma uç üçgen
+    pushSlopeTri(a3, yTop, a0, yTop, rA, yPeak, true);
+    pushSlopeTri(a1, yTop, a2, yTop, rB, yPeak, true);
+  }
+
+  /**
+   * Minare külahı, kümbet, türbe ve piramit çatılar (roof_shape === "pyramidal"/"cone") için 3D külah/piramit çatı.
+   */
+  function pushPyramidalRoof3D(col, localPts, cx, cy, cz, cLat, cLon, tec, yTop, apexDelta, roofCol, tier) {
+    const nPts = localPts.length;
+    if (nPts < 3) return;
+    const yApex = yTop + apexDelta;
+    const [rr, rg, rb] = roofCol;
+    const rHi = Math.min(1, rr * 1.10), gHi = Math.min(1, rg * 1.10), bHi = Math.min(1, rb * 1.10);
+    for (let k = 0; k < nPts; k++) {
+      const a = localPts[k];
+      const b = localPts[(k + 1) % nPts];
+      const ux = b[0] - a[0], uz = b[1] - a[1];
+      const vx = -a[0], vy = apexDelta, vz = -a[1];
+      let nx = -uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy;
+      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      col.pushVert(a[0], yTop, a[1], cx, cy, cz, nx, ny, nz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(b[0], yTop, b[1], cx, cy, cz, nx, ny, nz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(0, yApex, 0, cx, cy, cz, nx, ny, nz, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+    }
+  }
+
+  /**
+   * Cami / tarihi kubbeli yapılar (roof_shape === "dome") için 2 kademeli 8 yüzlü gerçekçi 3D kubbe üretir.
+   */
+  function pushDomeRoof3D(col, localPts, cx, cy, cz, cLat, cLon, tec, yTop, domeH, roofCol, tier) {
+    let minDist = 1e9;
+    let sumDist = 0;
+    for (let i = 0; i < localPts.length; i++) {
+      const d = Math.hypot(localPts[i][0], localPts[i][1]);
+      sumDist += d;
+      if (d < minDist) minDist = d;
+    }
+    const avgDist = sumDist / Math.max(1, localPts.length);
+    const r0 = clamp(minDist * 0.78 + avgDist * 0.14, 0.000032, 0.00034);
+    const r1 = r0 * 0.62;
+    const yMid = yTop + domeH * 0.62;
+    const yApex = yTop + domeH;
+    const [rr, rg, rb] = roofCol;
+    const rHi = Math.min(1, rr * 1.12), gHi = Math.min(1, rg * 1.12), bHi = Math.min(1, rb * 1.12);
+    for (let i = 0; i < 8; i++) {
+      const ni = (i + 1) & 7;
+      const nx = (COS8[i] + COS8[ni]) * 0.5;
+      const nz = (SIN8[i] + SIN8[ni]) * 0.5;
+      const nl1 = Math.hypot(nx, 0.65, nz) || 1;
+      const nl2 = Math.hypot(nx * 0.5, 0.88, nz * 0.5) || 1;
+      const x0a = COS8[i] * r0, z0a = SIN8[i] * r0;
+      const x0b = COS8[ni] * r0, z0b = SIN8[ni] * r0;
+      const x1a = COS8[i] * r1, z1a = SIN8[i] * r1;
+      const x1b = COS8[ni] * r1, z1b = SIN8[ni] * r1;
+      col.pushVert(x0a, yTop, z0a, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(x0b, yTop, z0b, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(x1b, yMid, z1b, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+
+      col.pushVert(x0a, yTop, z0a, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(x1b, yMid, z1b, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(x1a, yMid, z1a, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+
+      col.pushVert(x1a, yMid, z1a, cx, cy, cz, (nx * 0.5) / nl2, 0.88 / nl2, (nz * 0.5) / nl2, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(x1b, yMid, z1b, cx, cy, cz, (nx * 0.5) / nl2, 0.88 / nl2, (nz * 0.5) / nl2, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(0, yApex, 0, cx, cy, cz, 0, 1, 0, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+    }
+  }
+
+  /**
+   * Tek ortak gerçek poligon bina ekstrüzyonu (Overture Maps, OpenFreeMap OSM ve uydu kontur poligonları için).
+   */
+  function extrudeBuildingPolygon(col, localPts, cx, cy, cz, cLat, cLon, tec, yBot, yTop, wallCol, roofCol, tier, roofMode, roofH) {
+    const nPts = localPts.length;
+    if (nPts < 3) return;
     const [wr, wg, wb] = wallCol;
-    for (let k = 0; k < 4; k++) {
-      const p0 = pts[k];
-      const p1 = pts[(k + 1) & 3];
+    for (let k = 0; k < nPts; k++) {
+      const p0 = localPts[k];
+      const p1 = localPts[(k + 1) % nPts];
       const ex = p1[0] - p0[0];
       const ez = p1[1] - p0[1];
-      const elen = Math.hypot(ex, ez) || 1;
+      const elen = Math.hypot(ex, ez);
+      if (elen < 1e-7) continue;
       const nx = ez / elen;
       const nz = -ex / elen;
       col.pushVert(p0[0], yBot, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 0.0, tier);
@@ -819,31 +1332,256 @@
       col.pushVert(p0[0], yTop, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 1.0, tier);
     }
 
-    const [rr, rg, rb] = roofCol;
-    if (pitched) {
-      const ridgeH = yTop + Math.min(0.00024, Math.min(halfW, halfD) * 0.42);
-      for (let k = 0; k < 4; k++) {
-        const p0 = pts[k];
-        const p1 = pts[(k + 1) & 3];
-        const mx = (p0[0] + p1[0]) * 0.5;
-        const mz = (p0[1] + p1[1]) * 0.5;
-        const nl = Math.hypot(mx, ridgeH - yTop, mz) || 1;
-        const rnx = (mx / nl) * 0.35;
-        const rnz = (mz / nl) * 0.35;
-        const rny = Math.sqrt(Math.max(0.2, 1 - rnx * rnx - rnz * rnz));
-        col.pushVert(p0[0], yTop, p0[1], cx, cy, cz, rnx, rny, rnz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-        col.pushVert(p1[0], yTop, p1[1], cx, cy, cz, rnx, rny, rnz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-        col.pushVert(0, ridgeH, 0, cx, cy, cz, 0, 1, 0, Math.min(1, rr * 1.08), Math.min(1, rg * 1.06), Math.min(1, rb * 1.04), tec, cLat, cLon, 1.0, tier);
-      }
-    } else {
-      col.pushVert(pts[0][0], yTop, pts[0][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(pts[1][0], yTop, pts[1][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(pts[2][0], yTop, pts[2][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-
-      col.pushVert(pts[0][0], yTop, pts[0][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(pts[2][0], yTop, pts[2][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(pts[3][0], yTop, pts[3][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+    if (roofMode === "hip" && nPts === 4 && isConvexQuad(localPts)) {
+      pushRidgeHipRoof3D(col, localPts, cx, cy, cz, cLat, cLon, tec, yTop, roofH || 0.00014, roofCol, tier);
+      return;
     }
+
+    if (roofMode === "pyramid") {
+      pushPyramidalRoof3D(col, localPts, cx, cy, cz, cLat, cLon, tec, yTop, roofH || 0.00020, roofCol, tier);
+      return;
+    }
+
+    const roofTris = triangulatePolygon2D(localPts);
+    const [rr, rg, rb] = roofCol;
+    for (let ti = 0; ti < roofTris.length; ti++) {
+      const t = roofTris[ti];
+      const pa = localPts[t[0]];
+      const pb = localPts[t[1]];
+      const pc = localPts[t[2]];
+      col.pushVert(pa[0], yTop, pa[1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(pb[0], yTop, pb[1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(pc[0], yTop, pc[1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+    }
+
+    if (roofMode === "dome") {
+      pushDomeRoof3D(col, localPts, cx, cy, cz, cLat, cLon, tec, yTop, roofH || 0.00024, roofCol, tier);
+    }
+  }
+
+  // Minimum-Area OBB açıları (0°, 7.5°, ..., 82.5° -> hem dikdörtgen hem L-şekli gerçek duvar açısını yakalar)
+  const OBB_ANGLES = [];
+  for (let ai = 0; ai < 12; ai++) {
+    const a = (ai * Math.PI) / 24;
+    OBB_ANGLES.push([Math.cos(a), Math.sin(a)]);
+  }
+
+  /**
+   * Gerçek Bilgisayarlı Görü Çatı Segmentasyonu & Kontur Çıkarımı:
+   * Hem OSM hem Overture'da bulunmayan yeni/kırsal yapılarda uydu görüntüsündeki gerçek çatı piksellerini
+   * BFS ile bölütler, Minimum-Alan OBB + 2x2 PCA ile yapının gerçek duvar açısını bulur ve dikdörtgen ya da
+   * gerçek kanat kalınlıklı 6 köşeli L-bina ayak izi çıkarır.
+   */
+  function traceSatelliteRoofPolygon(imgData, imgW, imgH, seedPx, seedPy, sr, sg, sb, stepPx, occMask, noBuildMask, OCC_N, roadAngRad = null) {
+    const seedLum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+    const maxCells = 84;
+    const maxRadPx = stepPx * 9;
+    const visited = new Set();
+    const queue = [[seedPx, seedPy]];
+    visited.add(seedPy * imgW + seedPx);
+    const blob = [];
+
+    let sumX = 0, sumY = 0;
+    let sumR = 0, sumG = 0, sumB = 0;
+    let minX = seedPx, maxX = seedPx, minY = seedPy, maxY = seedPy;
+
+    let head = 0;
+    while (head < queue.length && blob.length < maxCells) {
+      const [px, py] = queue[head++];
+      const idx = (py * imgW + px) * 4;
+      const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
+      blob.push([px, py]);
+      sumX += px; sumY += py;
+      sumR += r; sumG += g; sumB += b;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+
+      const nbs = [
+        [px + stepPx, py],
+        [px - stepPx, py],
+        [px, py + stepPx],
+        [px, py - stepPx]
+      ];
+      for (let k = 0; k < 4; k++) {
+        const nx = nbs[k][0], ny = nbs[k][1];
+        if (nx < 3 || nx >= imgW - 3 || ny < 3 || ny >= imgH - 3) continue;
+        if (Math.abs(nx - seedPx) > maxRadPx || Math.abs(ny - seedPy) > maxRadPx) continue;
+        const nKey = ny * imgW + nx;
+        if (visited.has(nKey)) continue;
+        const gx = Math.floor((nx / imgW) * OCC_N);
+        const gy = Math.floor((ny / imgH) * OCC_N);
+        const oIdx = gy * OCC_N + gx;
+        if (occMask[oIdx] !== 0 || noBuildMask[oIdx] !== 0) continue;
+
+        const ni = nKey * 4;
+        const nr = imgData[ni], ng = imgData[ni + 1], nb = imgData[ni + 2];
+        const nLum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+        if (nLum < 52 || (nb > nr + 8 && nb > ng + 4) || (ng > nr + 3.2 && ng > nb + 5.2)) continue;
+        const cDiff = Math.abs(nr - sr) + Math.abs(ng - sg) + Math.abs(nb - sb);
+        if (cDiff > 44 || Math.abs(nLum - seedLum) > 26) continue;
+
+        visited.add(nKey);
+        queue.push([nx, ny]);
+      }
+    }
+
+    if (blob.length < 3 || blob.length >= maxCells) return null;
+
+    const cnt = blob.length;
+    const meanX = sumX / cnt;
+    const meanY = sumY / cnt;
+
+    // 2x2 PCA açısı + Minimum-Alan OBB seçimi (simetrik L-şekillerinin 45° kaymasını önler!)
+    let cxx = 0, cxy = 0, cyy = 0;
+    const rel = new Array(cnt);
+    for (let i = 0; i < cnt; i++) {
+      const dx = blob[i][0] - meanX;
+      const dy = blob[i][1] - meanY;
+      rel[i] = [dx, dy];
+      cxx += dx * dx;
+      cxy += dx * dy;
+      cyy += dy * dy;
+    }
+    const thetaPCA = Math.abs(cxx - cyy) + Math.abs(2 * cxy) > 1e-4 ? 0.5 * Math.atan2(2 * cxy, cxx - cyy) : 0;
+    const candDirs = [[Math.cos(thetaPCA), Math.sin(thetaPCA)]];
+    if (roadAngRad !== null && isFinite(roadAngRad)) {
+      candDirs.push([Math.cos(roadAngRad), Math.sin(roadAngRad)]);
+    }
+    for (let ai = 0; ai < OBB_ANGLES.length; ai++) candDirs.push(OBB_ANGLES[ai]);
+
+    let bestArea = Infinity;
+    let cosT = 1, sinT = 0;
+    let uMin = 0, uMax = 0, vMin = 0, vMax = 0;
+
+    for (let ci = 0; ci < candDirs.length; ci++) {
+      const cA = candDirs[ci][0];
+      const sA = candDirs[ci][1];
+      let loU = 1e9, hiU = -1e9, loV = 1e9, hiV = -1e9;
+      for (let i = 0; i < cnt; i++) {
+        const dx = rel[i][0], dy = rel[i][1];
+        const pu = dx * cA + dy * sA;
+        const pv = -dx * sA + dy * cA;
+        if (pu < loU) loU = pu;
+        if (pu > hiU) hiU = pu;
+        if (pv < loV) loV = pv;
+        if (pv > hiV) hiV = pv;
+      }
+      const area = (hiU - loU + stepPx) * (hiV - loV + stepPx);
+      if (area < bestArea) {
+        bestArea = area;
+        cosT = cA; sinT = sA;
+        uMin = loU; uMax = hiU; vMin = loV; vMax = hiV;
+      }
+    }
+
+    const proj = new Array(cnt);
+    for (let i = 0; i < cnt; i++) {
+      const dx = rel[i][0], dy = rel[i][1];
+      proj[i] = [dx * cosT + dy * sinT, -dx * sinT + dy * cosT];
+    }
+
+    const pad = stepPx * 0.55;
+    uMin -= pad; uMax += pad;
+    vMin -= pad; vMax += pad;
+    const wU = uMax - uMin;
+    const wV = vMax - vMin;
+    if (wU < stepPx * 1.1 || wV < stepPx * 1.1) return null;
+    if (Math.max(wU, wV) / Math.min(wU, wV) > 7.5) return null;
+
+    const blobAreaPx2 = cnt * stepPx * stepPx;
+    const obbAreaPx2 = wU * wV;
+    const fillRatio = clamp(blobAreaPx2 / Math.max(1, obbAreaPx2), 0, 1);
+
+    const toPxPt = (pu, pv) => [
+      clamp(meanX + pu * cosT - pv * sinT, 1, imgW - 2),
+      clamp(meanY + pu * sinT + pv * cosT, 1, imgH - 2)
+    ];
+
+    let polyPx = null;
+    // L / iç bükey çatı: Minimum-Alan OBB çerçevesinde 2x2 çeyrek analizinden gerçek kanat kalınlıklı 6 köşeli L-poligonu!
+    if (fillRatio < 0.74 && cnt >= 6) {
+      const uMid = (uMin + uMax) * 0.5;
+      const vMid = (vMin + vMax) * 0.5;
+      const qCnt = [0, 0, 0, 0]; // 0:BL(u<,v<), 1:BR(u>=,v<), 2:TR(u>=,v>=), 3:TL(u<,v>=)
+      for (let i = 0; i < cnt; i++) {
+        const qi = (proj[i][1] >= vMid ? (proj[i][0] >= uMid ? 2 : 3) : (proj[i][0] >= uMid ? 1 : 0));
+        qCnt[qi]++;
+      }
+      const minQ = Math.min(qCnt[0], qCnt[1], qCnt[2], qCnt[3]);
+      const emptyQ = qCnt.indexOf(minQ);
+      if (minQ <= Math.max(0, Math.floor(cnt * 0.06)) && qCnt.filter((c) => c > 0).length === 3) {
+        let uCut = uMid;
+        let vCut = vMid;
+        if (emptyQ === 0) {
+          let uEdge = 1e9, vEdge = 1e9;
+          for (let i = 0; i < cnt; i++) {
+            if (proj[i][1] < vMid && proj[i][0] < uEdge) uEdge = proj[i][0];
+            if (proj[i][0] < uMid && proj[i][1] < vEdge) vEdge = proj[i][1];
+          }
+          if (uEdge < 1e8) uCut = uEdge - pad;
+          if (vEdge < 1e8) vCut = vEdge - pad;
+        } else if (emptyQ === 1) {
+          let uEdge = -1e9, vEdge = 1e9;
+          for (let i = 0; i < cnt; i++) {
+            if (proj[i][1] < vMid && proj[i][0] > uEdge) uEdge = proj[i][0];
+            if (proj[i][0] >= uMid && proj[i][1] < vEdge) vEdge = proj[i][1];
+          }
+          if (uEdge > -1e8) uCut = uEdge + pad;
+          if (vEdge < 1e8) vCut = vEdge - pad;
+        } else if (emptyQ === 2) {
+          let uEdge = -1e9, vEdge = -1e9;
+          for (let i = 0; i < cnt; i++) {
+            if (proj[i][1] >= vMid && proj[i][0] > uEdge) uEdge = proj[i][0];
+            if (proj[i][0] >= uMid && proj[i][1] > vEdge) vEdge = proj[i][1];
+          }
+          if (uEdge > -1e8) uCut = uEdge + pad;
+          if (vEdge > -1e8) vCut = vEdge + pad;
+        } else {
+          let uEdge = 1e9, vEdge = -1e9;
+          for (let i = 0; i < cnt; i++) {
+            if (proj[i][1] >= vMid && proj[i][0] < uEdge) uEdge = proj[i][0];
+            if (proj[i][0] < uMid && proj[i][1] > vEdge) vEdge = proj[i][1];
+          }
+          if (uEdge < 1e8) uCut = uEdge - pad;
+          if (vEdge > -1e8) vCut = vEdge + pad;
+        }
+        uCut = clamp(uCut, uMin + 0.24 * wU, uMax - 0.24 * wU);
+        vCut = clamp(vCut, vMin + 0.24 * wV, vMax - 0.24 * wV);
+
+        const lPtsUV =
+          emptyQ === 0
+            ? [[uCut, vMin], [uMax, vMin], [uMax, vMax], [uMin, vMax], [uMin, vCut], [uCut, vCut]]
+            : emptyQ === 1
+              ? [[uMin, vMin], [uCut, vMin], [uCut, vCut], [uMax, vCut], [uMax, vMax], [uMin, vMax]]
+              : emptyQ === 2
+                ? [[uMin, vMin], [uMax, vMin], [uMax, vCut], [uCut, vCut], [uCut, vMax], [uMin, vMax]]
+                : [[uMin, vMin], [uMax, vMin], [uMax, vMax], [uCut, vMax], [uCut, vCut], [uMin, vCut]];
+        polyPx = lPtsUV.map(([pu, pv]) => toPxPt(pu, pv));
+      }
+    }
+
+    if (!polyPx) {
+      polyPx = [
+        toPxPt(uMin, vMin),
+        toPxPt(uMax, vMin),
+        toPxPt(uMax, vMax),
+        toPxPt(uMin, vMax)
+      ];
+    }
+
+    return {
+      polyPx,
+      cxPx: meanX,
+      cyPx: meanY,
+      minX: Math.max(0, minX - stepPx),
+      maxX: Math.min(imgW - 1, maxX + stepPx),
+      minY: Math.max(0, minY - stepPx),
+      maxY: Math.min(imgH - 1, maxY + stepPx),
+      areaPx2: blobAreaPx2,
+      avgRgb: [sumR / cnt, sumG / cnt, sumB / cnt]
+    };
   }
 
   /**
@@ -974,7 +1712,7 @@
       const gx = clamp(Math.floor(u * ANG_N), 0, ANG_N - 1);
       const gy = clamp(Math.floor(v * ANG_N), 0, ANG_N - 1);
       const val = roadAngleGrid[gy * ANG_N + gx];
-      return val === 32767 ? 0 : ((val / 10) * Math.PI) / 180;
+      return val === 32767 ? null : ((val / 10) * Math.PI) / 180;
     };
     const isOcc = (u, v) => {
       const gx = Math.floor(u * OCC_N);
@@ -1012,9 +1750,9 @@
       }
     };
 
-    const buildingCol = createCollector();
-    const roadCol = createCollector();
-    const propCol = createCollector();
+    const buildingCol = createCollector(z >= 14 ? 65536 : 16384);
+    const roadCol = createCollector(16384);
+    const propCol = createCollector(16384);
 
     // -----------------------------------------------------------------------
     // 0) ÖN GEÇİŞ: OSM SU, DOĞAL ALAN VE YERLEŞİM (LANDUSE / LANDCOVER / PARK) MASKELERİ
@@ -1090,30 +1828,59 @@
     }
 
     // -----------------------------------------------------------------------
-    // A) GERÇEK OSM BİNALARI (Odak öncelikli 6.500 binaya kadar tam kapsamlı 3D!)
+    // A) GERÇEK BİNA AYAK İZLERİ (Overture Maps OSM+Microsoft ML+Google Open Buildings + 3D building_part + OpenFreeMap OSM)
+    //    Gerçek L/U/T/avlu/kubbe/minare geometrileri + köşe koruyucu RDP/VW sadeleştirme + Türk kırma çatısı & kubbe!
     // -----------------------------------------------------------------------
     const candidates = [];
+    const ovCentroidMap = new Map();
     let builtBuildingCount = 0;
+    let overtureBuildingCount = 0;
     let synthBuildingCount = 0;
-    const maxBuildings = ultraClose ? 6500 : z >= 14 ? 6500 : 2200;
-    const maxBuildingVerts = ultraClose ? 255000 : z >= 14 ? 250000 : 108000;
+    const maxBuildings = ultraClose ? 6500 : z >= 14 ? 6500 : 2400;
+    const maxBuildingVerts = ultraClose ? 255000 : z >= 14 ? 250000 : 112000;
 
     if (z >= 13 && safeTiles.length) {
+      // Hangi ana binaların gerçek 3D alt parçaları (kubbe, minare, kademeli kanat) var?
+      const parentIdsWithParts = new Set();
       for (const tile of safeTiles) {
-        const bl = tile.layers.building;
-        if (!bl || !bl.features.length) continue;
-        const ext = bl.extent || 4096;
-        const n = tile.n;
+        const bp = tile.overtureBuildingParts;
+        if (!bp || !bp.features.length) continue;
+        for (let fi = 0; fi < bp.features.length; fi++) {
+          const bid = bp.features[fi].props?.building_id;
+          if (bid) parentIdsWithParts.add(bid);
+        }
+      }
 
-        for (let fi = 0; fi < bl.features.length; fi++) {
-          const feat = bl.features[fi];
-          const rawH = Number(feat.props.render_height) || 0;
-          const minH = Number(feat.props.render_min_height) || 0;
+      const pushVectorLayer = (tile, layer, sourceKind) => {
+        if (!layer || !layer.features.length) return;
+        const ext = layer.extent || 4096;
+        const n = tile.n;
+        const isPart = sourceKind === "ov_part";
+        const isOverture = sourceKind === "ov_bldg" || isPart;
+        const minAreaM2 = isPart ? 3.5 : 8.0;
+
+        for (let fi = 0; fi < layer.features.length; fi++) {
+          const feat = layer.features[fi];
+          const props = feat.props || {};
+          if (props.is_underground === true) continue;
+          if (sourceKind === "ov_bldg" && props.has_parts === true && props.id && parentIdsWithParts.has(props.id)) {
+            continue;
+          }
+
+          const numH = Number(props.height) || Number(props.render_height) || 0;
+          const numFloors = Number(props.num_floors) || 0;
+          const rawH = numH >= 2.5 ? numH : (numFloors > 0 ? numFloors * 3.15 : 0);
+          const minH = Number(props.min_height) || Number(props.render_min_height) || 0;
+          const roofShape = String(props.roof_shape || "").toLowerCase();
+          const roofHVal = Number(props.roof_height) || 0;
+          const ovWallCol = parseCssHexColor(props.facade_color);
+          const ovRoofCol = parseCssHexColor(props.roof_color);
+          const bClass = String(props.class || props.subtype || "").toLowerCase();
           const singleRing = feat.geom.length === 1;
 
           for (let ri = 0; ri < feat.geom.length; ri++) {
             const rawRing = feat.geom[ri];
-            if (rawRing.length < 4) continue;
+            if (rawRing.length < 3) continue;
 
             // MVT ekran koordinatlarında dış halka > 0; tek halkalı binalarda yön hatasına karşı mutlak değer al
             let area2 = 0;
@@ -1123,14 +1890,16 @@
               area2 += p[0] * q[1] - q[0] * p[1];
             }
             const effArea2 = singleRing ? Math.abs(area2) : area2;
-            if (effArea2 <= 0.45) continue;
+            if (effArea2 <= 0.35) continue;
 
             const areaPx = effArea2 * 0.5;
             const mPerPx = (1870 * Math.pow(2, 14 - z)) / ext;
             const areaM2 = areaPx * mPerPx * mPerPx;
-            if (areaM2 < 8) continue;
+            if (areaM2 < minAreaM2) continue;
 
-            const ring = simplifyRing(rawRing, areaM2 < 160 ? 6 : 10);
+            // Köşe koruyucu Visvalingam-Whyatt / RDP sadeleştirme (L/U/T ve avlu köşelerini tam korur)
+            const maxRingPts = isPart ? 18 : areaM2 < 160 ? 10 : areaM2 < 800 ? 18 : 26;
+            const ring = simplifyRing(rawRing, maxRingPts, 0.55);
             if (ring.length < 3) continue;
 
             let sumX = 0, sumY = 0;
@@ -1154,29 +1923,66 @@
             if (rEdge > 1.32) continue;
 
             const spanPx = Math.max(maxPx - minPx, maxPy - minPy);
-            if (spanPx < 0.85) continue;
+            if (spanPx < (isPart ? 0.45 : 0.85)) continue;
+
+            // OpenFreeMap OSM binalarını Overture ile merkez bazlı birleştir (çift çizimi önle, yükseklik yükselt)
+            const kx = Math.round(cxTile * 420);
+            const ky = Math.round(cyTile * 420);
+            if (sourceKind === "ofm") {
+              let dup = null;
+              for (let dy = -1; dy <= 1 && !dup; dy++) {
+                for (let dx = -1; dx <= 1 && !dup; dx++) {
+                  dup = ovCentroidMap.get(`${kx + dx},${ky + dy}`) || null;
+                }
+              }
+              if (dup) {
+                if (rawH >= 3.0 && !dup.hasExplicitH) {
+                  dup.hMeters = clamp(rawH, 4.0, dup.areaM2 < 110 ? 36.0 : 220.0);
+                  dup.hasExplicitH = true;
+                }
+                continue;
+              }
+            }
 
             const u0 = (tile.tx + minPx / ext - txOrigin) * invSpan;
             const u1 = (tile.tx + maxPx / ext - txOrigin) * invSpan;
             const v0 = (tile.ty + minPy / ext - tyOrigin) * invSpan;
             const v1 = (tile.ty + maxPy / ext - tyOrigin) * invSpan;
 
+            const ctxBits = urbanCtxMask[clamp(Math.floor(vPatch * OCC_N), 0, OCC_N - 1) * OCC_N + clamp(Math.floor(uPatch * OCC_N), 0, OCC_N - 1)];
+            const inUrbanZone = (ctxBits & 1) !== 0;
             const hashSeed = Math.abs(Math.sin(cxTile * 4123.7 + cyTile * 7919.3));
-            const hMeters =
-              rawH >= 3.0
-                ? clamp(rawH, 4.0, areaM2 < 110 ? 36.0 : 220.0)
-                : areaM2 > 2200
-                  ? 15 + hashSeed * 16
-                  : areaM2 > 600
-                    ? 12 + hashSeed * 12
-                    : areaM2 > 180
-                      ? 9.5 + hashSeed * 10
-                      : 6.2 + hashSeed * 5.2;
+            const hasExplicitH = rawH >= 3.0;
+            let hMeters;
+            if (hasExplicitH) {
+              hMeters = clamp(rawH, 3.6, isPart ? 220.0 : areaM2 < 110 ? 40.0 : 220.0);
+            } else if (bClass === "mosque" || bClass === "religious" || bClass === "cathedral") {
+              hMeters = 11.5 + hashSeed * 7.5;
+            } else if (bClass === "industrial" || bClass === "warehouse" || bClass === "agricultural" || bClass === "barn") {
+              hMeters = 6.8 + hashSeed * 5.2;
+            } else if (bClass === "house" || bClass === "detached" || bClass === "shed" || bClass === "garage" || bClass === "hut") {
+              hMeters = 5.0 + hashSeed * 4.2;
+            } else if (areaM2 > 2200) {
+              hMeters = 14.0 + hashSeed * 15.0;
+            } else if (areaM2 > 600) {
+              hMeters = inUrbanZone ? 12.0 + hashSeed * 12.0 : 8.5 + hashSeed * 6.0;
+            } else if (areaM2 > 180) {
+              hMeters = inUrbanZone ? 9.5 + hashSeed * 9.5 : 6.8 + hashSeed * 5.0;
+            } else {
+              hMeters = inUrbanZone ? 7.2 + hashSeed * 6.0 : 5.2 + hashSeed * 4.0;
+            }
 
-            // Kamera odağına yakın tüm binalar eksiksiz 3D olsun
+            // Kamera odağına yakın tüm binalar + anıtsal 3D parçalar eksiksiz modellensin
             const distFocus = Math.hypot(uPatch - uFocus, vPatch - vFocus);
-            const prio = -distFocus * 920 + Math.min(80, hMeters) * 4.5 + Math.sqrt(areaM2) * 2.0 - rEdge * 22;
-            candidates.push({
+            const prio =
+              -distFocus * 920 +
+              Math.min(80, hMeters) * 4.5 +
+              Math.sqrt(areaM2) * 2.0 -
+              rEdge * 22 +
+              (isPart ? 160 : 0) +
+              (hasExplicitH ? 24 : 0);
+
+            const cand = {
               tile,
               ext,
               n,
@@ -1191,12 +1997,32 @@
               v1,
               areaM2,
               hMeters,
+              hasExplicitH,
               minH,
+              roofShape,
+              roofHVal,
+              ovWallCol,
+              ovRoofCol,
+              isPart,
+              isOverture,
               prio,
               hashSeed
-            });
+            };
+            candidates.push(cand);
+            if (sourceKind === "ov_bldg") {
+              const cKey = `${kx},${ky}`;
+              if (!ovCentroidMap.has(cKey)) ovCentroidMap.set(cKey, cand);
+            }
           }
         }
+      };
+
+      for (const tile of safeTiles) {
+        if (tile.overtureBuildingParts) pushVectorLayer(tile, tile.overtureBuildingParts, "ov_part");
+        if (tile.overtureBuildings) pushVectorLayer(tile, tile.overtureBuildings, "ov_bldg");
+      }
+      for (const tile of safeTiles) {
+        if (tile.layers.building) pushVectorLayer(tile, tile.layers.building, "ofm");
       }
 
       candidates.sort((a, b) => b.prio - a.prio);
@@ -1205,7 +2031,11 @@
       for (let bi = 0; bi < selected.length; bi++) {
         if (buildingCol.vertexCount() > maxBuildingVerts) break;
         const b = selected[bi];
-        markOccBox(b.u0, b.v0, b.u1, b.v1, 1);
+        if ((b.u1 - b.u0) * OCC_N > 5 || (b.v1 - b.v0) * OCC_N > 5) {
+          rasterizeRingMask(b.tile, b.ext, b.ring, occMask, 1, false);
+        } else {
+          markOccBox(b.u0, b.v0, b.u1, b.v1, 1);
+        }
         markUrbanBrush(b.uPatch, b.vPatch, ultraClose ? 6 : 4, 4);
 
         const [cLon, cLat] = tileToLonLat(b.cxTile, b.cyTile, b.n);
@@ -1229,19 +2059,21 @@
 
         if (polygonSignedAreaXZ(localPts) < 0) localPts.reverse();
 
-        const baseLift = b.minH > 1.5 ? clamp((b.minH / 1000.0) * 0.048, 0, 0.004) : 0;
-        const bh = clamp((b.hMeters / 1000.0) * 0.048, 0.00046, 0.0105);
-        const yTop = bh;
+        const baseLift = b.minH > 1.5 ? clamp((b.minH / 1000.0) * 0.048, 0, 0.0055) : 0;
+        const bh = clamp((b.hMeters / 1000.0) * 0.048, 0.00044, 0.0108);
+        const yTop = Math.max(baseLift + 0.00024, bh);
         const slopeDrop = Math.max(0, cy - minCornerY) * 2.4;
         const yBot = baseLift > 0 ? baseLift : -Math.max(0.0016, slopeDrop + 0.0009);
 
         const satRgb = sampleSatRgb(b.uPatch, b.vPatch);
         const warmSatRoof = satRgb && satRgb[0] > satRgb[2] + 6;
+        let isTerracotta = false;
         let wallCol, roofCol, tier;
         const isTallTower =
-          (b.hMeters >= 68 && !warmSatRoof) ||
-          (b.hMeters >= 44 && b.areaM2 < 2400 && !warmSatRoof) ||
-          (b.hMeters >= 30 && b.areaM2 < 750 && !warmSatRoof && b.hashSeed > 0.62);
+          !b.isPart &&
+          ((b.hMeters >= 68 && !warmSatRoof) ||
+            (b.hMeters >= 44 && b.areaM2 < 2400 && !warmSatRoof) ||
+            (b.hMeters >= 30 && b.areaM2 < 750 && !warmSatRoof && b.hashSeed > 0.62));
         if (isTallTower) {
           tier = 4.2;
           const shade = 0.86 + b.hashSeed * 0.24;
@@ -1250,7 +2082,7 @@
         } else if (satRgb) {
           const [sr, sg, sb] = satRgb;
           const lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-          const isTerracotta = sr > sg + 9 && sr > sb + 14 && lum > 62 && lum < 210;
+          isTerracotta = sr > sg + 9 && sr > sb + 14 && lum > 62 && lum < 210;
           if (isTerracotta) {
             tier = 5.2;
             const wTone = clamp(0.76 + (lum / 255) * 0.16, 0.72, 0.92);
@@ -1277,38 +2109,77 @@
           roofCol = [0.70, 0.42, 0.30];
         }
 
-        const nPts = localPts.length;
-        for (let k = 0; k < nPts; k++) {
-          const p0 = localPts[k];
-          const p1 = localPts[(k + 1) % nPts];
-          const ex = p1[0] - p0[0];
-          const ez = p1[1] - p0[1];
-          const elen = Math.hypot(ex, ez);
-          if (elen < 1e-7) continue;
-          const nx = ez / elen;
-          const nz = -ex / elen;
-          const [wr, wg, wb] = wallCol;
-          buildingCol.pushVert(p0[0], yBot, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 0.0, tier);
-          buildingCol.pushVert(p1[0], yBot, p1[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 0.0, tier);
-          buildingCol.pushVert(p1[0], yTop, p1[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 1.0, tier);
-
-          buildingCol.pushVert(p0[0], yBot, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 0.0, tier);
-          buildingCol.pushVert(p1[0], yTop, p1[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 1.0, tier);
-          buildingCol.pushVert(p0[0], yTop, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 1.0, tier);
+        if (b.ovWallCol) {
+          wallCol = [
+            clamp(b.ovWallCol[0] * 0.65 + wallCol[0] * 0.35, 0.18, 0.96),
+            clamp(b.ovWallCol[1] * 0.65 + wallCol[1] * 0.35, 0.18, 0.96),
+            clamp(b.ovWallCol[2] * 0.65 + wallCol[2] * 0.35, 0.18, 0.96)
+          ];
+        }
+        if (b.ovRoofCol) {
+          roofCol = [
+            clamp(b.ovRoofCol[0] * 0.72 + roofCol[0] * 0.28, 0.16, 0.95),
+            clamp(b.ovRoofCol[1] * 0.72 + roofCol[1] * 0.28, 0.16, 0.95),
+            clamp(b.ovRoofCol[2] * 0.72 + roofCol[2] * 0.28, 0.16, 0.95)
+          ];
         }
 
-        const roofTris = triangulatePolygon2D(localPts);
-        const [rr, rg, rb] = roofCol;
-        for (let ti = 0; ti < roofTris.length; ti++) {
-          const t = roofTris[ti];
-          const pa = localPts[t[0]];
-          const pb = localPts[t[1]];
-          const pc = localPts[t[2]];
-          buildingCol.pushVert(pa[0], yTop, pa[1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-          buildingCol.pushVert(pb[0], yTop, pb[1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-          buildingCol.pushVert(pc[0], yTop, pc[1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+        let roofMode = "flat";
+        let roofH = 0;
+        let yEaves = yTop;
+        if (b.roofShape === "dome" || b.roofShape === "onion") {
+          roofMode = "dome";
+        } else if (b.roofShape === "pyramidal" || b.roofShape === "cone" || b.roofShape === "skillion") {
+          roofMode = "pyramid";
+        } else if (
+          localPts.length === 4 &&
+          isConvexQuad(localPts) &&
+          (b.roofShape === "hipped" ||
+            b.roofShape === "gabled" ||
+            b.roofShape === "half-hipped" ||
+            (isTerracotta && b.areaM2 < 320 && b.hMeters <= 16 && !b.isPart))
+        ) {
+          roofMode = "hip";
         }
+
+        if (roofMode !== "flat") {
+          if (b.roofHVal > 0 && b.hMeters > b.roofHVal + 2.0) {
+            roofH = clamp((b.roofHVal / 1000.0) * 0.048, 0.00008, 0.0022);
+            yEaves = Math.max(baseLift + 0.00018, yTop - roofH);
+          } else if (roofMode === "dome") {
+            if (baseLift > 0) {
+              const spanY = Math.max(0.00024, yTop - baseLift);
+              yEaves = baseLift + spanY * 0.42;
+              roofH = spanY * 0.65;
+            } else {
+              roofH = clamp(Math.min(bh * 0.48, Math.sqrt(b.areaM2) * 0.000018), 0.00014, 0.00072);
+            }
+          } else if (roofMode === "pyramid") {
+            roofH = clamp(Math.min(bh * 0.42, Math.sqrt(b.areaM2) * 0.000018), 0.00012, 0.00060);
+          } else {
+            roofH = clamp(Math.min(bh * 0.34, Math.sqrt(b.areaM2) * 0.000012), 0.00009, 0.00028);
+          }
+        }
+
+        extrudeBuildingPolygon(
+          buildingCol,
+          localPts,
+          cx,
+          cy,
+          cz,
+          cLat,
+          cLon,
+          tec,
+          yBot,
+          yEaves,
+          wallCol,
+          roofCol,
+          tier,
+          roofMode,
+          roofH
+        );
         builtBuildingCount++;
+        if (b.isOverture) overtureBuildingCount++;
       }
     }
 
@@ -1632,59 +2503,68 @@
 
       satCandidates.sort((a, b) => b.prio - a.prio);
       const nRef = Math.pow(2, z);
-      const maxSynthBuildings = ultraClose ? 3200 : z >= 14 ? 3600 : 1400;
-      const probeStepPx = ultraClose ? 2.5 : z >= 14 ? 1.5 : 1.2;
+      const maxSynthBuildings = ultraClose ? 2200 : z >= 14 ? 2200 : 1200;
+      const traceStep = ultraClose ? 2 : 1;
 
       for (let si = 0; si < satCandidates.length && synthBuildingCount < maxSynthBuildings; si++) {
-        if (buildingCol.vertexCount() > maxBuildingVerts - 48) break;
+        if (buildingCol.vertexCount() > maxBuildingVerts - 64) break;
         const sc = satCandidates[si];
         if (isOcc(sc.u, sc.v) !== 0) continue;
 
-        // En yakın sokağın açısına hizala
-        const angRad = getRoadAngleRad(sc.u, sc.v);
-        const cosA = Math.cos(angRad);
-        const sinA = Math.sin(angRad);
+        // Gelişigüzel kutu yerine uydu görüntüsündeki gerçek çatı piksellerini BFS + Minimum-Alan OBB ile konturla!
+        const roadAng = getRoadAngleRad(sc.u, sc.v);
+        const traced = traceSatelliteRoofPolygon(
+          imgData,
+          imgW,
+          imgH,
+          sc.px,
+          sc.py,
+          sc.sr,
+          sc.sg,
+          sc.sb,
+          traceStep,
+          occMask,
+          noBuildMask,
+          OCC_N,
+          roadAng
+        );
+        if (!traced || traced.polyPx.length < 3) continue;
 
-        // Uydu görüntüsünde çatı kenarını lokal eksenler boyunca ölç (gerçek ev/apartman boyutu!)
-        const measureHalfPx = (dxDir, dyDir) => {
-          let steps = 1.0;
-          for (let st = 1; st <= 4; st++) {
-            const pPosX = clamp(Math.round(sc.px + dxDir * st * probeStepPx), 1, imgW - 2);
-            const pPosY = clamp(Math.round(sc.py + dyDir * st * probeStepPx), 1, imgH - 2);
-            const pNegX = clamp(Math.round(sc.px - dxDir * st * probeStepPx), 1, imgW - 2);
-            const pNegY = clamp(Math.round(sc.py - dyDir * st * probeStepPx), 1, imgH - 2);
-            const iP = (pPosY * imgW + pPosX) * 4;
-            const iN = (pNegY * imgW + pNegX) * 4;
-            const diffP = Math.abs(imgData[iP] - sc.sr) + Math.abs(imgData[iP + 1] - sc.sg) + Math.abs(imgData[iP + 2] - sc.sb);
-            const diffN = Math.abs(imgData[iN] - sc.sr) + Math.abs(imgData[iN + 1] - sc.sg) + Math.abs(imgData[iN + 2] - sc.sb);
-            if (diffP < 48 && diffN < 48 && isOcc(pPosX / imgW, pPosY / imgH) === 0 && isOcc(pNegX / imgW, pNegY / imgH) === 0) {
-              steps = st + 0.45;
-            } else {
-              break;
-            }
-          }
-          return steps * probeStepPx;
-        };
+        const areaEstM2 = traced.areaPx2 * mPerPxSat * mPerPxSat;
+        if (areaEstM2 < 24 || areaEstM2 > 2400) {
+          markOccCell(sc.u, sc.v, 1);
+          continue;
+        }
 
-        const halfPxW = measureHalfPx(cosA, sinA);
-        const halfPxD = measureHalfPx(-sinA, cosA);
-        const halfMetersW = clamp(halfPxW * mPerPxSat, 4.6, sc.isIndustrialZone ? 22.0 : 14.5);
-        const halfMetersD = clamp(halfPxD * mPerPxSat, 4.2, sc.isIndustrialZone ? 18.0 : 12.5);
-        const halfW = halfMetersW / 111195;
-        const halfD = halfMetersD / 111195;
-        const areaEstM2 = (halfMetersW * 2) * (halfMetersD * 2);
+        // Gerçek çıkarılan çatı sınırını doluluk maskesine işle
+        markOccBox(traced.minX / imgW, traced.minY / imgH, traced.maxX / imgW, traced.maxY / imgH, 1);
 
-        // Kapladığı UV kutusunu doluluk maskesine işle (sık apartman bloklarının arasına komşu bina sığabilsin)
-        const du = (Math.max(halfW, halfD) * 0.95) / Math.max(1e-6, patchWWorld);
-        const dv = (Math.max(halfW, halfD) * 0.95) / Math.max(1e-6, patchHWorld);
-        markOccBox(sc.u - du, sc.v - dv, sc.u + du, sc.v + dv, 1);
-
-        const [cLon, cLat] = tileToLonLat(txOrigin + sc.u * tileSpan, tyOrigin + sc.v * tileSpan, nRef);
+        const [cLon, cLat] = tileToLonLat(
+          txOrigin + (traced.cxPx / imgW) * tileSpan,
+          tyOrigin + (traced.cyPx / imgH) * tileSpan,
+          nRef
+        );
         const cx = lonToX(cLon);
         const cz = latToZ(cLat);
         const cy = Math.max(0.0, sampleSurfaceY(cLat, cLon));
         const elevM = (cy / 0.088) * 1000.0;
         const tec = computeTec ? computeTec(cLat, cLon, elevM) : [1, 0, 0, 0.5];
+
+        const localPts = [];
+        let minCornerY = cy;
+        for (let k = 0; k < traced.polyPx.length; k++) {
+          const [pLon, pLat] = tileToLonLat(
+            txOrigin + (traced.polyPx[k][0] / imgW) * tileSpan,
+            tyOrigin + (traced.polyPx[k][1] / imgH) * tileSpan,
+            nRef
+          );
+          const wx = lonToX(pLon);
+          const wz = latToZ(pLat);
+          const py = Math.max(0.0, sampleSurfaceY(pLat, pLon));
+          if (py < minCornerY) minCornerY = py;
+          localPts.push([wx - cx, wz - cz]);
+        }
+        if (polygonSignedAreaXZ(localPts) < 0) localPts.reverse();
 
         const hSeed = Math.abs(Math.sin(sc.px * 19.37 + sc.py * 43.11));
         let hMeters;
@@ -1698,50 +2578,53 @@
           hMeters = 5.5 + hSeed * 4.5; // Köy / müstakil Anadolu evi (2-3 kat)
         }
 
-        const yTop = clamp((hMeters / 1000.0) * 0.048, 0.00042, 0.0042);
-        const yBot = -0.0014;
+        const yTop = clamp((hMeters / 1000.0) * 0.048, 0.00042, 0.0044);
+        const slopeDrop = Math.max(0, cy - minCornerY) * 2.2;
+        const yBot = -Math.max(0.0014, slopeDrop + 0.0008);
 
-        let wallCol, roofCol, tier, pitched;
+        const [ar, ag, ab] = traced.avgRgb;
+        const aLum = 0.299 * ar + 0.587 * ag + 0.114 * ab;
+        let wallCol, roofCol, tier, roofMode, roofH;
         if (sc.kind === 1) {
           tier = 5.2;
-          pitched = areaEstM2 < 320;
-          const wTone = clamp(0.76 + (sc.lum / 255) * 0.16, 0.72, 0.92);
+          roofMode = localPts.length === 4 && areaEstM2 < 320 && isConvexQuad(localPts) ? "hip" : "flat";
+          roofH = roofMode === "hip" ? clamp(Math.min(yTop * 0.34, Math.sqrt(areaEstM2) * 0.000012), 0.00009, 0.00024) : 0;
+          const wTone = clamp(0.76 + (aLum / 255) * 0.16, 0.72, 0.92);
           wallCol = [wTone, wTone * 0.94, wTone * 0.85];
           roofCol = [
-            clamp((sc.sr / 255) * 0.52 + 0.40, 0.56, 0.86),
-            clamp((sc.sg / 255) * 0.42 + 0.18, 0.28, 0.48),
-            clamp((sc.sb / 255) * 0.36 + 0.12, 0.18, 0.34)
+            clamp((ar / 255) * 0.52 + 0.40, 0.56, 0.86),
+            clamp((ag / 255) * 0.42 + 0.18, 0.28, 0.48),
+            clamp((ab / 255) * 0.36 + 0.12, 0.18, 0.34)
           ];
         } else {
           tier = 5.6;
-          pitched = false;
-          const wTone = clamp(0.70 + (sc.lum / 255) * 0.22, 0.66, 0.93);
+          roofMode = "flat";
+          roofH = 0;
+          const wTone = clamp(0.70 + (aLum / 255) * 0.22, 0.66, 0.93);
           wallCol = [wTone, wTone * 0.98, wTone * 0.94];
           roofCol = [
-            clamp((sc.sr / 255) * 0.58 + 0.28, 0.44, 0.88),
-            clamp((sc.sg / 255) * 0.58 + 0.27, 0.44, 0.88),
-            clamp((sc.sb / 255) * 0.58 + 0.26, 0.44, 0.88)
+            clamp((ar / 255) * 0.58 + 0.28, 0.44, 0.88),
+            clamp((ag / 255) * 0.58 + 0.27, 0.44, 0.88),
+            clamp((ab / 255) * 0.58 + 0.26, 0.44, 0.88)
           ];
         }
 
-        pushSatHouse3D(
+        extrudeBuildingPolygon(
           buildingCol,
+          localPts,
           cx,
           cy,
           cz,
           cLat,
           cLon,
           tec,
-          halfW,
-          halfD,
-          cosA,
-          sinA,
           yBot,
           yTop,
           wallCol,
           roofCol,
           tier,
-          pitched
+          roofMode,
+          roofH
         );
         synthBuildingCount++;
         builtBuildingCount++;
@@ -1758,7 +2641,37 @@
 
     if (maxTrees > 0) {
       const treeScale = ultraClose ? 0.92 : z >= 14 ? 1.0 : 1.25;
-      const tryPlantTree = (u, v, speciesHint, satRgbOverride = null) => {
+      // Uydu görüntüsündeki gerçek yeşil ağaç tacı yarıçapını ölç (geniş çınar / küçük fidan ayrımı)
+      const measureCanopyScale = (u, v) => {
+        if (!imgData || !imgW || !imgH) return 1.0;
+        const px0 = clamp(Math.floor(u * imgW), 5, imgW - 6);
+        const py0 = clamp(Math.floor(v * imgH), 5, imgH - 6);
+        const c0 = (py0 * imgW + px0) * 4;
+        const lum0 = 0.299 * imgData[c0] + 0.587 * imgData[c0 + 1] + 0.114 * imgData[c0 + 2];
+        const maxSteps = ultraClose ? 4 : 3;
+        const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+        let spanSum = 0;
+        for (let d = 0; d < 4; d++) {
+          let reach = 0.6;
+          for (let st = 1; st <= maxSteps; st++) {
+            const x = px0 + dirs[d][0] * st;
+            const y = py0 + dirs[d][1] * st;
+            const idx = (y * imgW + x) * 4;
+            const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (g >= r + 1.2 && g >= b + 5.0 && lum <= 162 && Math.abs(lum - lum0) < 38) {
+              reach = st + 0.35;
+            } else {
+              break;
+            }
+          }
+          spanSum += reach;
+        }
+        const avgReach = spanSum * 0.25;
+        return clamp(0.68 + avgReach * (ultraClose ? 0.20 : 0.28), 0.72, 1.48);
+      };
+
+      const tryPlantTree = (u, v, speciesHint, satRgbOverride = null, canopyScale = 1.0) => {
         if (treeCount >= maxTrees || propCol.vertexCount() > maxPropVerts - 12000) return false;
         if (u < 0.02 || u > 0.98 || v < 0.02 || v > 0.98) return false;
         const rEdge = Math.hypot((u - 0.5) * 2, (v - 0.5) * 2);
@@ -1784,9 +2697,10 @@
         const seed2 = Math.abs(Math.cos(u * 5381.1 - v * 8191.7));
         const species = speciesHint >= 0 ? speciesHint : (elevM > 950 ? (seed > 0.45 ? 1 : 0) : (seed > 0.76 ? 1 : 0));
 
-        const hMeters = species === 1 ? (8.5 + seed2 * 8.0) : (6.5 + seed2 * 7.0);
-        const heightW = clamp((hMeters / 1000.0) * 0.040 * treeScale, 0.00024, 0.00064);
-        const radiusW = (species === 1 ? (0.000028 + seed * 0.000026) : (0.000050 + seed * 0.000046)) * treeScale;
+        const hScale = clamp(0.84 + (canopyScale - 1.0) * 0.45 + 0.16, 0.80, 1.28);
+        const hMeters = (species === 1 ? (8.5 + seed2 * 8.0) : (6.5 + seed2 * 7.0)) * hScale;
+        const heightW = clamp((hMeters / 1000.0) * 0.040 * treeScale, 0.00022, 0.00072);
+        const radiusW = (species === 1 ? (0.000028 + seed * 0.000026) : (0.000050 + seed * 0.000046)) * treeScale * canopyScale;
 
         let crownCol;
         if (species === 1) {
@@ -1894,7 +2808,8 @@
 
             if (isLushTree || isDryClimateTree) {
               const isDarkPine = lum < 56 && sg < 74;
-              tryPlantTree(u, v, isDarkPine ? 1 : 0, rgb);
+              const canopyScale = measureCanopyScale(u, v);
+              tryPlantTree(u, v, isDarkPine ? 1 : 0, rgb, canopyScale);
             }
           }
         }
@@ -1983,40 +2898,23 @@
       buildingMesh:
         buildingCol.vertexCount() > 0
           ? {
-              localPos: new Float32Array(buildingCol.localPos),
-              centers: new Float32Array(buildingCol.centers),
-              normals: new Float32Array(buildingCol.normals),
-              colors: new Float32Array(buildingCol.colors),
-              tectonics: new Float32Array(buildingCol.tectonics),
-              cityInfos: new Float32Array(buildingCol.cityInfos),
-              vertexCount: buildingCol.vertexCount(),
+              ...buildingCol.finish(),
               buildingCount: builtBuildingCount,
+              overtureBuildingCount,
               synthBuildingCount
             }
           : null,
       roadMesh:
         roadCol.vertexCount() > 0
           ? {
-              localPos: new Float32Array(roadCol.localPos),
-              centers: new Float32Array(roadCol.centers),
-              normals: new Float32Array(roadCol.normals),
-              colors: new Float32Array(roadCol.colors),
-              tectonics: new Float32Array(roadCol.tectonics),
-              cityInfos: new Float32Array(roadCol.cityInfos),
-              vertexCount: roadCol.vertexCount(),
+              ...roadCol.finish(),
               roadSegCount
             }
           : null,
       propMesh:
         propCol.vertexCount() > 0
           ? {
-              localPos: new Float32Array(propCol.localPos),
-              centers: new Float32Array(propCol.centers),
-              normals: new Float32Array(propCol.normals),
-              colors: new Float32Array(propCol.colors),
-              tectonics: new Float32Array(propCol.tectonics),
-              cityInfos: new Float32Array(propCol.cityInfos),
-              vertexCount: propCol.vertexCount(),
+              ...propCol.finish(),
               treeCount,
               lampCount
             }
@@ -2025,6 +2923,7 @@
       stats: {
         zoom: z,
         buildingCount: builtBuildingCount,
+        overtureBuildingCount,
         synthBuildingCount,
         roadSegCount,
         treeCount,
