@@ -958,7 +958,8 @@
           tCol *= (0.86 + leafNoise * 0.28);
           // Mevsimsel yaprak dönüşümü: Sonbaharda (Ekim-Kasım) geniş yapraklılar altın/kızıl, kışın üst dallar kırağılı
           if (isBroadleaf) {
-            float autumnW = exp(-pow((seasonMonth - 10.4) / 1.15, 2.0));
+            float aD = (seasonMonth - 10.4) / 1.15;
+            float autumnW = exp(-(aD * aD));
             vec3 autumnTone = mix(vec3(0.80, 0.54, 0.16), vec3(0.74, 0.30, 0.12), leafNoise);
             tCol = mix(tCol, autumnTone, autumnW * 0.72);
           }
@@ -986,12 +987,14 @@
         return;
       }
 
-      // 3D GERÇEK OSM KARAYOLU, OTOYOL, KÖPRÜ & RAYLI SİSTEM ŞERİDİ (Islanınca ayna gibi parlak asfalt!)
+      // 3D GERÇEK OSM KARAYOLU, MAHALLE SOKAĞI, KÖY YOLU, OTOYOL, KÖPRÜ & RAYLI SİSTEM ŞERİDİ
       if (tier >= 6.95) {
+        bool isTrack = (tier < 7.04);
+        bool isMinor = (tier >= 7.04 && tier < 7.095);
         bool isMotorway = (tier >= 7.35 && tier < 7.52);
         bool isBridge = (tier >= 7.55 && tier < 7.72);
         bool isRail = (tier >= 7.75);
-        float grain = (cHash(floor(vWorldPos.xz * 2400.0)) - 0.5) * 0.05;
+        float grain = (cHash(floor(vWorldPos.xz * 2400.0)) - 0.5) * (isTrack ? 0.08 : 0.05);
         vec3 roadCol = vColor + vec3(grain);
         if (isMotorway) {
           float stripe = smoothstep(0.65, 0.95, sin((vWorldPos.x + vWorldPos.z) * 1800.0) * 0.5 + 0.5);
@@ -1001,15 +1004,15 @@
           roadCol = mix(roadCol * 0.68, vec3(0.66, 0.76, 0.88), tie * 0.35);
         }
         if (wetness > 0.01) {
-          roadCol *= mix(1.0, 0.48, wetness * 0.88);
+          roadCol *= mix(1.0, isTrack ? 0.64 : 0.48, wetness * 0.88);
         }
 
         vec3 rEmissive = vec3(0.0);
-        if (nightGlow > 0.01 && !isRail) {
+        if (nightGlow > 0.01 && !isRail && !isTrack) {
           float lampWave = sin(vWorldPos.x * 920.0 + vWorldPos.z * 920.0) * 0.5 + 0.5;
           float lampPool = smoothstep(0.32, 0.98, lampWave);
           vec3 lampCol = isBridge ? vec3(1.0, 0.90, 0.72) : (isMotorway ? vec3(1.0, 0.74, 0.28) : vec3(1.0, 0.66, 0.26));
-          float boost = (isBridge ? 0.62 : (isMotorway ? 0.84 : 0.56)) * (1.0 + wetness * 0.95);
+          float boost = (isBridge ? 0.62 : (isMotorway ? 0.84 : (isMinor ? 0.34 : 0.56))) * (1.0 + wetness * 0.95);
           rEmissive = lampCol * nightGlow * boost * (0.34 + 0.66 * lampPool);
         }
 
@@ -1018,16 +1021,16 @@
         rLight *= (1.0 - localRain * 0.18);
         rLight += uLightning * rainMask * 0.45;
         vec3 rHalf = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
-        float rSpecPow = mix(36.0, 140.0, wetness);
-        float rSpec = pow(max(dot(n, rHalf), 0.0001), rSpecPow) * (0.06 + wetness * 0.72) * mix(0.36, 1.0, daylight);
+        float rSpecPow = isTrack ? mix(16.0, 42.0, wetness) : mix(36.0, 140.0, wetness);
+        float rSpec = pow(max(dot(n, rHalf), 0.0001), rSpecPow) * (isTrack ? (0.03 + wetness * 0.24) : (0.06 + wetness * 0.72)) * mix(0.36, 1.0, daylight);
         vec3 rOut = roadCol * rLight * sunTint + sunTint * rSpec + rEmissive;
 
         // Islak asfaltta gökyüzü, yağmur dalgası ve gece altın sokak lambası ayna yansıması (Fresnel)
-        if (wetness > 0.01) {
+        if (wetness > 0.01 && !isTrack) {
           float rNdv = clamp(dot(n, viewDir), 0.0, 1.0);
           float rFres = pow(max(1.0 - rNdv, 0.0001), 2.4);
           float rRip = sin(vWorldPos.x * 520.0 + uTime * 11.0) * cos(vWorldPos.z * 520.0 - uTime * 9.5) * localRain;
-          float rReflW = clamp(wetness * 0.78, 0.0, 0.80) * (0.30 + 0.70 * rFres);
+          float rReflW = clamp(wetness * (isMinor ? 0.58 : 0.78), 0.0, 0.80) * (0.30 + 0.70 * rFres);
           rOut = mix(rOut, skyReflCol * (0.96 + rRip * 0.14) + rEmissive * 0.65, rReflW);
         }
 
@@ -1920,9 +1923,9 @@
         let labels = [];
         let isRealOsm = false;
 
-        if (hasOsm && window.OsmCityEngine?.buildRealOsmCityData) {
+        if ((hasOsm || (hasSat && osmZ >= 13)) && window.OsmCityEngine?.buildRealOsmCityData) {
           const osmRes = window.OsmCityEngine.buildRealOsmCityData(
-            osmTiles,
+            hasOsm ? osmTiles : [],
             hasSat ? rawSatCanvas : null,
             txOrigin,
             tyOrigin,

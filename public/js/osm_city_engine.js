@@ -320,23 +320,39 @@
   const ROAD_CANVAS_PASSES = [
     // [sınıf kümesi, dış kontur genişliği, dış renk, iç asfalt genişliği, iç renk, orta çizgi rengi]
     {
-      classes: new Set(["service"]),
+      classes: new Set(["path", "footway", "cycleway", "pedestrian"]),
+      casingW: 0,
+      casingCol: null,
+      fillW: 1.0,
+      fillCol: "rgba(186, 196, 208, 0.30)",
+      centerCol: null
+    },
+    {
+      classes: new Set(["track"]),
       casingW: 0,
       casingCol: null,
       fillW: 1.5,
-      fillCol: "rgba(30, 38, 50, 0.44)",
+      fillCol: "rgba(148, 128, 102, 0.50)",
+      centerCol: null
+    },
+    {
+      classes: new Set(["service"]),
+      casingW: 0,
+      casingCol: null,
+      fillW: 1.6,
+      fillCol: "rgba(30, 38, 50, 0.48)",
       centerCol: null
     },
     {
       classes: new Set(["minor", "minor_construction"]),
       casingW: 3.1,
-      casingCol: "rgba(218, 226, 236, 0.24)",
+      casingCol: "rgba(218, 226, 236, 0.26)",
       fillW: 2.1,
-      fillCol: "rgba(26, 33, 45, 0.62)",
+      fillCol: "rgba(26, 33, 45, 0.65)",
       centerCol: null
     },
     {
-      classes: new Set(["tertiary"]),
+      classes: new Set(["tertiary", "tertiary_construction"]),
       casingW: 4.6,
       casingCol: "rgba(226, 232, 240, 0.34)",
       fillW: 3.2,
@@ -344,7 +360,7 @@
       centerCol: null
     },
     {
-      classes: new Set(["secondary"]),
+      classes: new Set(["secondary", "secondary_construction"]),
       casingW: 6.2,
       casingCol: "rgba(241, 245, 249, 0.44)",
       fillW: 4.4,
@@ -407,10 +423,11 @@
     ctx2d.stroke();
     ctx2d.setLineDash([]);
 
-    // 2) Hiyerarşik karayolu ağı (sokak -> cadde -> bulvar -> otoyol)
+    // 2) Hiyerarşik karayolu ağı (patika -> köy yolu -> sokak -> cadde -> bulvar -> otoyol)
     for (const pass of ROAD_CANVAS_PASSES) {
-      // Küçük sokakları z=12 bölgesel görünümde atlayarak gürültüyü önle
-      if (z <= 12 && (pass.classes.has("service") || pass.classes.has("minor"))) continue;
+      // Küçük patika/servis yollarını uzak z<=12 veya z<=13 görünümünde atlayarak gürültüyü önle
+      if (z <= 12 && (pass.classes.has("service") || pass.classes.has("minor") || pass.classes.has("track") || pass.classes.has("path"))) continue;
+      if (z <= 13 && pass.classes.has("path")) continue;
 
       const buildPath = () => {
         ctx2d.beginPath();
@@ -772,16 +789,75 @@
   }
 
   /**
-   * Gerçek OpenFreeMap vektör karolarından:
-   *  - Odak öncelikli yoğun 3D OSM binaları (6.000'e kadar gerçek bina ayak izi + kat yüksekliği + uydu çatı rengi)
-   *  - Gerçek 3D WebGL karayolu, bulvar, otoyol, köprü ve raylı sistem şeritleri
-   *  - Gerçek 3D ağaçlar (OSM park/orman/mezarlık + uydu yeşil örtü tespiti: Çınar/Geniş Yapraklı + Çam/Servi)
-   *  - Gerçek 3D bulvar aydınlatma direkleri
-   *  - Gerçek Türkçe cadde/bulvar/köprü/mahalle etiketleri
-   * üretir.
+   * Uydu görüntüsünden tespit edilen OSM dışı (haritalanmamış) ev/apartman/köy yapısı için
+   * sokak açısına hizalı 3D bina (isteğe bağlı 4 eğimli kırma kiremit çatılı) üretir.
+   */
+  function pushSatHouse3D(col, cx, cy, cz, cLat, cLon, tec, halfW, halfD, cosA, sinA, yBot, yTop, wallCol, roofCol, tier, pitched) {
+    // 4 köşe (CCW yerel XZ düzleminde)
+    const c0x = -halfW * cosA - halfD * sinA, c0z = -halfW * sinA + halfD * cosA;
+    const c1x = halfW * cosA - halfD * sinA, c1z = halfW * sinA + halfD * cosA;
+    const c2x = halfW * cosA + halfD * sinA, c2z = halfW * sinA - halfD * cosA;
+    const c3x = -halfW * cosA + halfD * sinA, c3z = -halfW * sinA - halfD * cosA;
+    const pts = [[c0x, c0z], [c1x, c1z], [c2x, c2z], [c3x, c3z]];
+    if (polygonSignedAreaXZ(pts) < 0) pts.reverse();
+
+    const [wr, wg, wb] = wallCol;
+    for (let k = 0; k < 4; k++) {
+      const p0 = pts[k];
+      const p1 = pts[(k + 1) & 3];
+      const ex = p1[0] - p0[0];
+      const ez = p1[1] - p0[1];
+      const elen = Math.hypot(ex, ez) || 1;
+      const nx = ez / elen;
+      const nz = -ex / elen;
+      col.pushVert(p0[0], yBot, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 0.0, tier);
+      col.pushVert(p1[0], yBot, p1[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 0.0, tier);
+      col.pushVert(p1[0], yTop, p1[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 1.0, tier);
+
+      col.pushVert(p0[0], yBot, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 0.0, tier);
+      col.pushVert(p1[0], yTop, p1[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(p0[0], yTop, p0[1], cx, cy, cz, nx, 0, nz, wr, wg, wb, tec, cLat, cLon, 1.0, tier);
+    }
+
+    const [rr, rg, rb] = roofCol;
+    if (pitched) {
+      const ridgeH = yTop + Math.min(0.00024, Math.min(halfW, halfD) * 0.42);
+      for (let k = 0; k < 4; k++) {
+        const p0 = pts[k];
+        const p1 = pts[(k + 1) & 3];
+        const mx = (p0[0] + p1[0]) * 0.5;
+        const mz = (p0[1] + p1[1]) * 0.5;
+        const nl = Math.hypot(mx, ridgeH - yTop, mz) || 1;
+        const rnx = (mx / nl) * 0.35;
+        const rnz = (mz / nl) * 0.35;
+        const rny = Math.sqrt(Math.max(0.2, 1 - rnx * rnx - rnz * rnz));
+        col.pushVert(p0[0], yTop, p0[1], cx, cy, cz, rnx, rny, rnz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+        col.pushVert(p1[0], yTop, p1[1], cx, cy, cz, rnx, rny, rnz, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+        col.pushVert(0, ridgeH, 0, cx, cy, cz, 0, 1, 0, Math.min(1, rr * 1.08), Math.min(1, rg * 1.06), Math.min(1, rb * 1.04), tec, cLat, cLon, 1.0, tier);
+      }
+    } else {
+      col.pushVert(pts[0][0], yTop, pts[0][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(pts[1][0], yTop, pts[1][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(pts[2][0], yTop, pts[2][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+
+      col.pushVert(pts[0][0], yTop, pts[0][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(pts[2][0], yTop, pts[2][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(pts[3][0], yTop, pts[3][1], cx, cy, cz, 0, 1, 0, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
+    }
+  }
+
+  /**
+   * Gerçek OpenFreeMap vektör karoları + 1024x1024 uydu hibrit motoru:
+   *  - Odak öncelikli yoğun 3D OSM binaları (6.500'e kadar gerçek bina ayak izi + kat yüksekliği + uydu çatı rengi)
+   *  - OSM'de haritalanmamış mahalle, ilçe ve köyler için uydu tabanlı kiremit/betonarme ev tamamlaması (sokak açısına hizalı + kırma çatılı)
+   *  - Gerçek 3D WebGL otoyol, bulvar, cadde, mahalle sokağı, servis yolu, köy/arazi yolu, köprü ve raylı sistem şeritleri
+   *  - Gerçek 3D ağaçlar (OSM park/orman/meyve bahçesi/zeytinlik/bağ/mezarlık + Anadolu iklimine uyarlı uydu yeşil örtüsü)
+   *  - Gerçek 3D bulvar, cadde ve sokak aydınlatma direkleri
+   *  - Gerçek Türkçe şehir/ilçe/köy/mahalle/cadde/sokak etiketleri
    */
   function buildRealOsmCityData(tilesData, rawSatCanvas, txOrigin, tyOrigin, z, bounds, sampleSurfaceY, lonToX, latToZ, computeTec, opts = {}) {
-    if (!tilesData || !tilesData.length) return null;
+    const safeTiles = Array.isArray(tilesData) ? tilesData : [];
+    if (!safeTiles.length && !rawSatCanvas) return null;
     const [lonW, lonE, latS, latN] = bounds;
     const tileSpan = opts.tileSpan || 2.0;
     const invSpan = 1.0 / tileSpan;
@@ -791,7 +867,7 @@
     const uFocus = opts.focusLon != null ? clamp((opts.focusLon - lonW) / Math.max(1e-6, lonE - lonW), 0.1, 0.9) : 0.5;
     const vFocus = opts.focusLat != null ? clamp((latN - opts.focusLat) / Math.max(1e-6, latN - latS), 0.1, 0.9) : 0.5;
 
-    // Uydu piksellerinden gerçek bina çatı rengi & ağaç örtüsü tespiti için ham uydu görüntüsünü oku
+    // Uydu piksellerinden gerçek bina çatı rengi, haritalanmamış ev ve ağaç örtüsü tespiti
     let imgData = null;
     let imgW = 0;
     let imgH = 0;
@@ -821,9 +897,27 @@
       return [r / 9, g / 9, b / 9];
     };
 
-    // 160x160 doluluk haritası (1=bina, 2=yol, 3=su, 4=ağaç -> ağaçlar binaların/yolların/denizin içine asla çıkmaz)
-    const OCC_N = 160;
+    const samplePxLum = (px, py) => {
+      const cxp = clamp(px, 0, imgW - 1);
+      const cyp = clamp(py, 0, imgH - 1);
+      const idx = (cyp * imgW + cxp) * 4;
+      return 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
+    };
+
+    // 192x192 yüksek çözünürlüklü doluluk & bağlam maskeleri (hızlı + yüksek doğruluk)
+    // occMask: 1=bina, 2=yol, 3=su, 4=ağaç
+    // noBuildMask: 1=park/orman/tarla/mezarlık/su/yeşil (sahte bina kesinlikle yasak)
+    // urbanCtxMask: bit1=OSM yerleşim landuse, bit2=sokak/yol yakını, bit4=mevcut OSM bina yakını
+    const OCC_N = 192;
     const occMask = new Uint8Array(OCC_N * OCC_N);
+    const noBuildMask = new Uint8Array(OCC_N * OCC_N);
+    const urbanCtxMask = new Uint8Array(OCC_N * OCC_N);
+
+    // 64x64 yerel sokak yönü haritası (derece * 10; 32767 = tanımsız) -> uydu evleri gerçek sokaklara paralel dizilir!
+    const ANG_N = 64;
+    const roadAngleGrid = new Int16Array(ANG_N * ANG_N);
+    roadAngleGrid.fill(32767);
+
     const markOccCell = (u, v, code) => {
       const gx = Math.floor(u * OCC_N);
       const gy = Math.floor(v * OCC_N);
@@ -843,11 +937,79 @@
         }
       }
     };
+    const markUrbanBrush = (u, v, radiusCells, bit) => {
+      const cx = Math.floor(u * OCC_N);
+      const cy = Math.floor(v * OCC_N);
+      const x0 = Math.max(0, cx - radiusCells);
+      const x1 = Math.min(OCC_N - 1, cx + radiusCells);
+      const y0 = Math.max(0, cy - radiusCells);
+      const y1 = Math.min(OCC_N - 1, cy + radiusCells);
+      for (let gy = y0; gy <= y1; gy++) {
+        const row = gy * OCC_N;
+        for (let gx = x0; gx <= x1; gx++) {
+          urbanCtxMask[row + gx] |= bit;
+        }
+      }
+    };
+    const recordRoadAngle = (u, v, angRad) => {
+      let deg = ((angRad * 180) / Math.PI) % 90;
+      if (deg < 0) deg += 90;
+      const val = Math.round(deg * 10);
+      const gx = Math.floor(u * ANG_N);
+      const gy = Math.floor(v * ANG_N);
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = gy + dy;
+        if (ny < 0 || ny >= ANG_N) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = gx + dx;
+          if (nx < 0 || nx >= ANG_N) continue;
+          const idx = ny * ANG_N + nx;
+          if (roadAngleGrid[idx] === 32767 || (dx === 0 && dy === 0)) {
+            roadAngleGrid[idx] = val;
+          }
+        }
+      }
+    };
+    const getRoadAngleRad = (u, v) => {
+      const gx = clamp(Math.floor(u * ANG_N), 0, ANG_N - 1);
+      const gy = clamp(Math.floor(v * ANG_N), 0, ANG_N - 1);
+      const val = roadAngleGrid[gy * ANG_N + gx];
+      return val === 32767 ? 0 : ((val / 10) * Math.PI) / 180;
+    };
     const isOcc = (u, v) => {
       const gx = Math.floor(u * OCC_N);
       const gy = Math.floor(v * OCC_N);
       if (gx < 0 || gx >= OCC_N || gy < 0 || gy >= OCC_N) return 1;
       return occMask[gy * OCC_N + gx];
+    };
+    const rasterizeRingMask = (tile, ext, ring, targetArr, val, isBitwise = false) => {
+      if (ring.length < 4) return;
+      let minU = 1e9, maxU = -1e9, minV = 1e9, maxV = -1e9;
+      const uvRing = [];
+      for (let k = 0; k < ring.length; k++) {
+        const u = (tile.tx + ring[k][0] / ext - txOrigin) * invSpan;
+        const v = (tile.ty + ring[k][1] / ext - tyOrigin) * invSpan;
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+        uvRing.push([u, v]);
+      }
+      if (maxU < 0 || minU > 1 || maxV < 0 || minV > 1) return;
+      const gx0 = clamp(Math.floor(minU * OCC_N), 0, OCC_N - 1);
+      const gx1 = clamp(Math.floor(maxU * OCC_N), 0, OCC_N - 1);
+      const gy0 = clamp(Math.floor(minV * OCC_N), 0, OCC_N - 1);
+      const gy1 = clamp(Math.floor(maxV * OCC_N), 0, OCC_N - 1);
+      for (let gy = gy0; gy <= gy1; gy++) {
+        const vc = (gy + 0.5) / OCC_N;
+        const row = gy * OCC_N;
+        for (let gx = gx0; gx <= gx1; gx++) {
+          if (pointInRing2D((gx + 0.5) / OCC_N, vc, uvRing)) {
+            if (isBitwise) targetArr[row + gx] |= val;
+            else if (targetArr[row + gx] === 0) targetArr[row + gx] = val;
+          }
+        }
+      }
     };
 
     const buildingCol = createCollector();
@@ -855,12 +1017,89 @@
     const propCol = createCollector();
 
     // -----------------------------------------------------------------------
-    // A) GERÇEK OSM BİNALARI (Odak öncelikli 6.000 binaya kadar yoğun 3D!)
+    // 0) ÖN GEÇİŞ: OSM SU, DOĞAL ALAN VE YERLEŞİM (LANDUSE / LANDCOVER / PARK) MASKELERİ
+    // -----------------------------------------------------------------------
+    const URBAN_LANDUSE = new Set([
+      "residential", "commercial", "industrial", "retail", "school",
+      "hospital", "university", "college", "suburb", "neighbourhood",
+      "quarter", "garages", "construction", "railway", "bus_station", "military"
+    ]);
+    const NATURAL_NO_BUILD_LANDUSE = new Set([
+      "cemetery", "farmland", "farmyard", "forest", "orchard", "vineyard",
+      "meadow", "grass", "recreation_ground", "village_green", "allotments",
+      "quarry", "park", "pitch", "stadium", "track"
+    ]);
+    const vegSources = [];
+
+    for (const tile of safeTiles) {
+      const wl = tile.layers.water;
+      if (wl && wl.features.length) {
+        const ext = wl.extent || 4096;
+        for (const f of wl.features) {
+          for (const ring of f.geom) {
+            rasterizeRingMask(tile, ext, ring, occMask, 3, false);
+          }
+        }
+      }
+      const lc = tile.layers.landcover;
+      if (lc && lc.features.length) {
+        const ext = lc.extent || 4096;
+        for (const f of lc.features) {
+          const cls = f.props.class || "";
+          const sub = f.props.subclass || "";
+          let vKind = null;
+          if (cls === "wood" || sub === "forest" || sub === "wood") vKind = "forest";
+          else if (sub === "orchard" || sub === "vineyard" || cls === "orchard") vKind = "orchard";
+          else if (sub === "park" || sub === "garden" || sub === "scrub" || sub === "shrub" || sub === "meadow" || sub === "heath") vKind = "park";
+          else if (cls === "grass" || sub === "grass" || sub === "grassland" || cls === "wetland") vKind = "grass";
+          if (vKind) {
+            vegSources.push({ tile, ext, geom: f.geom, kind: vKind });
+            for (const ring of f.geom) rasterizeRingMask(tile, ext, ring, noBuildMask, 1, false);
+          } else if (cls === "farmland" || cls === "sand" || cls === "rock" || cls === "ice") {
+            for (const ring of f.geom) rasterizeRingMask(tile, ext, ring, noBuildMask, 1, false);
+          }
+        }
+      }
+      const lu = tile.layers.landuse;
+      if (lu && lu.features.length) {
+        const ext = lu.extent || 4096;
+        for (const f of lu.features) {
+          const cls = f.props.class || "";
+          if (URBAN_LANDUSE.has(cls)) {
+            const bit = cls === "industrial" || cls === "commercial" ? 9 : 1; // bit8 = ticari/sanayi
+            for (const ring of f.geom) rasterizeRingMask(tile, ext, ring, urbanCtxMask, bit, true);
+          } else if (NATURAL_NO_BUILD_LANDUSE.has(cls)) {
+            for (const ring of f.geom) rasterizeRingMask(tile, ext, ring, noBuildMask, 1, false);
+            if (cls === "cemetery") vegSources.push({ tile, ext, geom: f.geom, kind: "cemetery" });
+            else if (cls === "orchard" || cls === "vineyard") vegSources.push({ tile, ext, geom: f.geom, kind: "orchard" });
+            else if (cls === "forest") vegSources.push({ tile, ext, geom: f.geom, kind: "forest" });
+            else if (cls === "recreation_ground" || cls === "village_green" || cls === "allotments" || cls === "park") {
+              vegSources.push({ tile, ext, geom: f.geom, kind: "park" });
+            }
+          }
+        }
+      }
+      const pk = tile.layers.park;
+      if (pk && pk.features.length) {
+        const ext = pk.extent || 4096;
+        for (const f of pk.features) {
+          vegSources.push({ tile, ext, geom: f.geom, kind: "park" });
+          for (const ring of f.geom) rasterizeRingMask(tile, ext, ring, noBuildMask, 1, false);
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // A) GERÇEK OSM BİNALARI (Odak öncelikli 6.500 binaya kadar tam kapsamlı 3D!)
     // -----------------------------------------------------------------------
     const candidates = [];
     let builtBuildingCount = 0;
-    if (z >= 13) {
-      for (const tile of tilesData) {
+    let synthBuildingCount = 0;
+    const maxBuildings = ultraClose ? 6500 : z >= 14 ? 6500 : 2200;
+    const maxBuildingVerts = ultraClose ? 255000 : z >= 14 ? 250000 : 108000;
+
+    if (z >= 13 && safeTiles.length) {
+      for (const tile of safeTiles) {
         const bl = tile.layers.building;
         if (!bl || !bl.features.length) continue;
         const ext = bl.extent || 4096;
@@ -870,24 +1109,26 @@
           const feat = bl.features[fi];
           const rawH = Number(feat.props.render_height) || 0;
           const minH = Number(feat.props.render_min_height) || 0;
+          const singleRing = feat.geom.length === 1;
 
           for (let ri = 0; ri < feat.geom.length; ri++) {
             const rawRing = feat.geom[ri];
             if (rawRing.length < 4) continue;
 
-            // MVT ekran koordinatlarında (y aşağı) dış halka saat yönünde (signedArea > 0); iç boşluklar (avlu) < 0
+            // MVT ekran koordinatlarında dış halka > 0; tek halkalı binalarda yön hatasına karşı mutlak değer al
             let area2 = 0;
             for (let k = 0; k < rawRing.length; k++) {
               const p = rawRing[k];
               const q = rawRing[(k + 1) % rawRing.length];
               area2 += p[0] * q[1] - q[0] * p[1];
             }
-            if (area2 <= 0.8) continue;
+            const effArea2 = singleRing ? Math.abs(area2) : area2;
+            if (effArea2 <= 0.45) continue;
 
-            const areaPx = area2 * 0.5;
+            const areaPx = effArea2 * 0.5;
             const mPerPx = (1870 * Math.pow(2, 14 - z)) / ext;
             const areaM2 = areaPx * mPerPx * mPerPx;
-            if (areaM2 < 12) continue;
+            if (areaM2 < 8) continue;
 
             const ring = simplifyRing(rawRing, areaM2 < 160 ? 6 : 10);
             if (ring.length < 3) continue;
@@ -907,13 +1148,13 @@
             const cyTile = tile.ty + sumY / ring.length / ext;
             const uPatch = (cxTile - txOrigin) * invSpan;
             const vPatch = (cyTile - tyOrigin) * invSpan;
-            if (uPatch < 0.02 || uPatch > 0.98 || vPatch < 0.02 || vPatch > 0.98) continue;
+            if (uPatch < 0.01 || uPatch > 0.99 || vPatch < 0.01 || vPatch > 0.99) continue;
 
             const rEdge = Math.hypot((uPatch - 0.5) * 2, (vPatch - 0.5) * 2);
-            if (rEdge > 1.08) continue;
+            if (rEdge > 1.32) continue;
 
             const spanPx = Math.max(maxPx - minPx, maxPy - minPy);
-            if (spanPx < 1.35) continue;
+            if (spanPx < 0.85) continue;
 
             const u0 = (tile.tx + minPx / ext - txOrigin) * invSpan;
             const u1 = (tile.tx + maxPx / ext - txOrigin) * invSpan;
@@ -930,11 +1171,11 @@
                     ? 12 + hashSeed * 12
                     : areaM2 > 180
                       ? 9.5 + hashSeed * 10
-                      : 6.5 + hashSeed * 5.5;
+                      : 6.2 + hashSeed * 5.2;
 
-            // Kamera odağına yakın tüm binalar eksiksiz 3D olsun (uzak gökdelenler yakındaki evleri ezmesin!)
+            // Kamera odağına yakın tüm binalar eksiksiz 3D olsun
             const distFocus = Math.hypot(uPatch - uFocus, vPatch - vFocus);
-            const prio = -distFocus * 920 + Math.min(80, hMeters) * 4.5 + Math.sqrt(areaM2) * 2.0 - rEdge * 35;
+            const prio = -distFocus * 920 + Math.min(80, hMeters) * 4.5 + Math.sqrt(areaM2) * 2.0 - rEdge * 22;
             candidates.push({
               tile,
               ext,
@@ -959,14 +1200,13 @@
       }
 
       candidates.sort((a, b) => b.prio - a.prio);
-      const maxBuildings = ultraClose ? 6000 : z >= 14 ? 6000 : 1800;
-      const maxBuildingVerts = ultraClose ? 250000 : z >= 14 ? 245000 : 98000;
       const selected = candidates.slice(0, maxBuildings);
 
       for (let bi = 0; bi < selected.length; bi++) {
         if (buildingCol.vertexCount() > maxBuildingVerts) break;
         const b = selected[bi];
         markOccBox(b.u0, b.v0, b.u1, b.v1, 1);
+        markUrbanBrush(b.uPatch, b.vPatch, ultraClose ? 6 : 4, 4);
 
         const [cLon, cLat] = tileToLonLat(b.cxTile, b.cyTile, b.n);
         const cx = lonToX(cLon);
@@ -998,7 +1238,6 @@
         const satRgb = sampleSatRgb(b.uPatch, b.vPatch);
         const warmSatRoof = satRgb && satRgb[0] > satRgb[2] + 6;
         let wallCol, roofCol, tier;
-        // Tarihi cami/kubbe/saray gibi geniş veya sıcak taş yapılar mavi cam gökdelen olarak boyanmasın!
         const isTallTower =
           (b.hMeters >= 68 && !warmSatRoof) ||
           (b.hMeters >= 44 && b.areaM2 < 2400 && !warmSatRoof) ||
@@ -1074,167 +1313,194 @@
     }
 
     // -----------------------------------------------------------------------
-    // B) GERÇEK 3D WEBGL KARAYOLU, BULVAR, OTOYOL, KÖPRÜ VE RAYLI SİSTEM + 3D AYDINLATMA DİREKLERİ
+    // B) GERÇEK 3D WEBGL KARAYOLU, BULVAR, MAHALLE SOKAĞI, KÖY YOLU, KÖPRÜ & RAYLI SİSTEM
+    //    (Öncelikli geçiş: ana arterler -> sokaklar -> servis/köy yolları; TÜM yollar occMask'a işlenir)
     // -----------------------------------------------------------------------
     const roadScale = ultraClose ? 0.85 : z >= 14 ? 1.0 : z === 13 ? 1.45 : 2.15;
-    const maxRoadVerts = 54000;
+    const maxRoadVerts = 92000;
     let roadSegCount = 0;
     const lampCandidates = [];
 
-    const ALLOWED_3D_ROAD_CLASSES = new Set([
-      "motorway",
-      "trunk",
-      "primary",
-      "secondary",
-      "tertiary",
-      "rail",
-      "transit",
-      "bridge"
-    ]);
-
     const getRoadStyle = (cls, isBridge) => {
-      if (!ALLOWED_3D_ROAD_CLASSES.has(cls)) return null;
-      if (isBridge) {
-        return { halfW: 0.000068 * roadScale, lift: 0.00038, col: [0.46, 0.50, 0.58], tier: 7.6, lamps: true };
+      if (isBridge && cls !== "path" && cls !== "footway" && cls !== "steps") {
+        return { pass: 0, halfW: 0.000068 * roadScale, lift: 0.00038, col: [0.46, 0.50, 0.58], tier: 7.6, lamps: true, ctxRad: 4 };
       }
       if (cls === "motorway" || cls === "trunk") {
-        return { halfW: 0.000135 * roadScale, lift: 0.00028, col: [0.22, 0.24, 0.29], tier: 7.4, lamps: true };
+        return { pass: 0, halfW: 0.000135 * roadScale, lift: 0.00028, col: [0.22, 0.24, 0.29], tier: 7.4, lamps: true, ctxRad: 3 };
       }
-      if (cls === "primary") {
-        return { halfW: 0.000105 * roadScale, lift: 0.00024, col: [0.24, 0.27, 0.32], tier: 7.2, lamps: true };
+      if (cls === "primary" || cls === "primary_construction") {
+        return { pass: 0, halfW: 0.000105 * roadScale, lift: 0.00024, col: [0.24, 0.27, 0.32], tier: 7.2, lamps: true, ctxRad: 5 };
       }
-      if (cls === "secondary") {
-        return { halfW: 0.000080 * roadScale, lift: 0.00020, col: [0.26, 0.29, 0.34], tier: 7.15, lamps: z >= 14 };
-      }
-      if (cls === "tertiary" && z >= 13) {
-        return { halfW: 0.000062 * roadScale, lift: 0.00016, col: [0.27, 0.30, 0.35], tier: 7.1, lamps: ultraClose };
+      if (cls === "secondary" || cls === "secondary_construction") {
+        return { pass: 0, halfW: 0.000080 * roadScale, lift: 0.00020, col: [0.26, 0.29, 0.34], tier: 7.15, lamps: z >= 14, ctxRad: 5 };
       }
       if (cls === "rail" || cls === "transit") {
-        return { halfW: 0.000054 * roadScale, lift: 0.00021, col: [0.42, 0.52, 0.64], tier: 7.8, lamps: false };
+        return { pass: 0, halfW: 0.000054 * roadScale, lift: 0.00021, col: [0.42, 0.52, 0.64], tier: 7.8, lamps: false, ctxRad: 0 };
+      }
+      if ((cls === "tertiary" || cls === "tertiary_construction") && z >= 13) {
+        return { pass: 1, halfW: 0.000062 * roadScale, lift: 0.00016, col: [0.27, 0.30, 0.35], tier: 7.1, lamps: z >= 14, ctxRad: 5 };
+      }
+      if ((cls === "minor" || cls === "minor_construction") && z >= 13) {
+        return { pass: 1, halfW: 0.000045 * roadScale, lift: 0.00013, col: [0.29, 0.32, 0.37], tier: 7.08, lamps: ultraClose, ctxRad: 5 };
+      }
+      if (cls === "service" && z >= 14) {
+        return { pass: 2, halfW: 0.000033 * roadScale, lift: 0.00011, col: [0.33, 0.36, 0.40], tier: 7.08, lamps: false, ctxRad: 4 };
+      }
+      if (cls === "track" && z >= 14) {
+        return { pass: 2, halfW: 0.000034 * roadScale, lift: 0.00010, col: [0.46, 0.40, 0.33], tier: 7.02, lamps: false, ctxRad: 2 };
       }
       return null;
     };
 
-    for (const tile of tilesData) {
-      if (roadCol.vertexCount() > maxRoadVerts) break;
+    const roadJobsByPass = [[], [], []];
+    const MASK_ONLY_PATHS = new Set(["path", "footway", "cycleway", "pedestrian", "steps", "service", "track", "minor"]);
+
+    for (const tile of safeTiles) {
       const tr = tile.layers.transportation;
       if (!tr || !tr.features.length) continue;
       const ext = tr.extent || 4096;
       const n = tile.n;
 
       for (let fi = 0; fi < tr.features.length; fi++) {
-        if (roadCol.vertexCount() > maxRoadVerts) break;
         const feat = tr.features[fi];
         if (feat.props.brunnel === "tunnel") continue;
-        const cls = feat.props.class;
+        const cls = feat.props.class || "";
         const isBridge = feat.props.brunnel === "bridge" || cls === "bridge";
         const style = getRoadStyle(cls, isBridge);
-        if (!style) continue;
+
+        if (!style && !MASK_ONLY_PATHS.has(cls)) continue;
 
         for (let li = 0; li < feat.geom.length; li++) {
           const line = feat.geom[li];
           if (line.length < 2) continue;
 
-          const runs = [];
-          let curRun = [];
-          for (let k = 0; k < line.length; k++) {
-            const txCoord = tile.tx + line[k][0] / ext;
-            const tyCoord = tile.ty + line[k][1] / ext;
-            const uPatch = (txCoord - txOrigin) * invSpan;
-            const vPatch = (tyCoord - tyOrigin) * invSpan;
-            const rEdge = Math.hypot((uPatch - 0.5) * 2, (vPatch - 0.5) * 2);
-            if (uPatch < 0.02 || uPatch > 0.98 || vPatch < 0.02 || vPatch > 0.98 || rEdge > 1.04) {
-              if (curRun.length >= 2) runs.push(curRun);
-              curRun = [];
-              continue;
-            }
-            const [lon, lat] = tileToLonLat(txCoord, tyCoord, n);
-            const wx = lonToX(lon);
-            const wz = latToZ(lat);
-            const sy = Math.max(0.0, sampleSurfaceY(lat, lon));
-            curRun.push({ wx, wz, sy, lat, lon, u: uPatch, v: vPatch });
-          }
-          if (curRun.length >= 2) runs.push(curRun);
-          if (!runs.length) continue;
-
-          const [cr, cg, cb] = style.col;
-
-          for (let rIdx = 0; rIdx < runs.length; rIdx++) {
-            const rawRun = runs[rIdx];
-            const wPts = [rawRun[0]];
-            for (let k = 0; k < rawRun.length - 1; k++) {
-              const a = rawRun[k];
-              const b = rawRun[k + 1];
-              const sl = Math.hypot(b.wx - a.wx, b.wz - a.wz);
-              if (sl > 0.0028 && sl < 0.022) {
-                const subs = Math.min(6, Math.ceil(sl / 0.0026));
-                for (let s = 1; s < subs; s++) {
-                  const t = s / subs;
-                  const sLat = a.lat + (b.lat - a.lat) * t;
-                  const sLon = a.lon + (b.lon - a.lon) * t;
-                  wPts.push({
-                    wx: lonToX(sLon),
-                    wz: latToZ(sLat),
-                    sy: Math.max(0.0, sampleSurfaceY(sLat, sLon)),
-                    lat: sLat,
-                    lon: sLon,
-                    u: a.u + (b.u - a.u) * t,
-                    v: a.v + (b.v - a.v) * t
-                  });
-                }
+          // Yol maskeleme & sokak açısı kaydı (ağaçlar sokaklara çıkmasın, haritalanmamış evler sokaklara hizalansın)
+          for (let k = 0; k < line.length - 1; k++) {
+            const u0 = (tile.tx + line[k][0] / ext - txOrigin) * invSpan;
+            const v0 = (tile.ty + line[k][1] / ext - tyOrigin) * invSpan;
+            const u1 = (tile.tx + line[k + 1][0] / ext - txOrigin) * invSpan;
+            const v1 = (tile.ty + line[k + 1][1] / ext - tyOrigin) * invSpan;
+            if ((u0 < 0 && u1 < 0) || (u0 > 1 && u1 > 1) || (v0 < 0 && v1 < 0) || (v0 > 1 && v1 > 1)) continue;
+            const steps = Math.max(2, Math.min(20, Math.ceil(Math.hypot(u1 - u0, v1 - v0) * OCC_N * 1.4)));
+            const ang = Math.atan2(v1 - v0, u1 - u0);
+            const ctxRad = style ? style.ctxRad : (cls === "minor" || cls === "service" ? 4 : 0);
+            for (let s = 0; s <= steps; s++) {
+              const t = s / steps;
+              const uu = u0 + (u1 - u0) * t;
+              const vv = v0 + (v1 - v0) * t;
+              markOccCell(uu, vv, 2);
+              if (ctxRad > 0 && (s % 2 === 0)) {
+                markUrbanBrush(uu, vv, ultraClose ? Math.min(7, ctxRad + 2) : ctxRad, 2);
+                recordRoadAngle(uu, vv, ang);
               }
-              wPts.push(b);
             }
+          }
 
-            const mid = wPts[Math.floor(wPts.length / 2)];
-            const tec = computeTec ? computeTec(mid.lat, mid.lon, (mid.sy / 0.088) * 1000) : [1, 0, 0, 0.5];
-            let lampDistAcc = 0;
-            const lampSpacing = ultraClose ? 0.00072 : 0.00105;
+          if (style) {
+            roadJobsByPass[style.pass].push({ tile, ext, n, line, style });
+          }
+        }
+      }
+    }
 
-            for (let k = 0; k < wPts.length - 1; k++) {
-              const p0 = wPts[k];
-              const p1 = wPts[k + 1];
-              const dx = p1.wx - p0.wx;
-              const dz = p1.wz - p0.wz;
-              const segLen = Math.hypot(dx, dz);
-              if (segLen < 1e-6 || segLen > 0.022) continue;
+    for (let passIdx = 0; passIdx < 3; passIdx++) {
+      const jobs = roadJobsByPass[passIdx];
+      for (let ji = 0; ji < jobs.length; ji++) {
+        if (roadCol.vertexCount() > maxRoadVerts) break;
+        const { tile, ext, n, line, style } = jobs[ji];
+        const runs = [];
+        let curRun = [];
+        for (let k = 0; k < line.length; k++) {
+          const txCoord = tile.tx + line[k][0] / ext;
+          const tyCoord = tile.ty + line[k][1] / ext;
+          const uPatch = (txCoord - txOrigin) * invSpan;
+          const vPatch = (tyCoord - tyOrigin) * invSpan;
+          const rEdge = Math.hypot((uPatch - 0.5) * 2, (vPatch - 0.5) * 2);
+          if (uPatch < 0.01 || uPatch > 0.99 || vPatch < 0.01 || vPatch > 0.99 || rEdge > 1.30) {
+            if (curRun.length >= 2) runs.push(curRun);
+            curRun = [];
+            continue;
+          }
+          const [lon, lat] = tileToLonLat(txCoord, tyCoord, n);
+          const wx = lonToX(lon);
+          const wz = latToZ(lat);
+          const sy = Math.max(0.0, sampleSurfaceY(lat, lon));
+          curRun.push({ wx, wz, sy, lat, lon, u: uPatch, v: vPatch });
+        }
+        if (curRun.length >= 2) runs.push(curRun);
+        if (!runs.length) continue;
 
-              // Doluluk maskesine yolu işaretle (ağaçlar asfaltın ortasına çıkmasın)
-              markOccCell(p0.u, p0.v, 2);
-              markOccCell((p0.u + p1.u) * 0.5, (p0.v + p1.v) * 0.5, 2);
-              markOccCell(p1.u, p1.v, 2);
+        const [cr, cg, cb] = style.col;
 
-              const nxPerp = -dz / segLen;
-              const nzPerp = dx / segLen;
-              const px = nxPerp * style.halfW;
-              const pz = nzPerp * style.halfW;
-              const lift = style.lift;
+        for (let rIdx = 0; rIdx < runs.length; rIdx++) {
+          const rawRun = runs[rIdx];
+          const wPts = [rawRun[0]];
+          for (let k = 0; k < rawRun.length - 1; k++) {
+            const a = rawRun[k];
+            const b = rawRun[k + 1];
+            const sl = Math.hypot(b.wx - a.wx, b.wz - a.wz);
+            if (sl > 0.0028 && sl < 0.022) {
+              const subs = Math.min(6, Math.ceil(sl / 0.0026));
+              for (let s = 1; s < subs; s++) {
+                const t = s / subs;
+                const sLat = a.lat + (b.lat - a.lat) * t;
+                const sLon = a.lon + (b.lon - a.lon) * t;
+                wPts.push({
+                  wx: lonToX(sLon),
+                  wz: latToZ(sLat),
+                  sy: Math.max(0.0, sampleSurfaceY(sLat, sLon)),
+                  lat: sLat,
+                  lon: sLon,
+                  u: a.u + (b.u - a.u) * t,
+                  v: a.v + (b.v - a.v) * t
+                });
+              }
+            }
+            wPts.push(b);
+          }
 
-              roadCol.pushVert(px, lift, pz, p0.wx, p0.sy, p0.wz, 0, 1, 0, cr, cg, cb, tec, p0.lat, p0.lon, 0, style.tier);
-              roadCol.pushVert(-px, lift, -pz, p0.wx, p0.sy, p0.wz, 0, 1, 0, cr, cg, cb, tec, p0.lat, p0.lon, 0, style.tier);
-              roadCol.pushVert(-px, lift, -pz, p1.wx, p1.sy, p1.wz, 0, 1, 0, cr, cg, cb, tec, p1.lat, p1.lon, 0, style.tier);
+          const mid = wPts[Math.floor(wPts.length / 2)];
+          const tec = computeTec ? computeTec(mid.lat, mid.lon, (mid.sy / 0.088) * 1000) : [1, 0, 0, 0.5];
+          let lampDistAcc = 0;
+          const lampSpacing = style.tier < 7.12 ? 0.00095 : (ultraClose ? 0.00072 : 0.00105);
 
-              roadCol.pushVert(px, lift, pz, p0.wx, p0.sy, p0.wz, 0, 1, 0, cr, cg, cb, tec, p0.lat, p0.lon, 0, style.tier);
-              roadCol.pushVert(-px, lift, -pz, p1.wx, p1.sy, p1.wz, 0, 1, 0, cr, cg, cb, tec, p1.lat, p1.lon, 0, style.tier);
-              roadCol.pushVert(px, lift, pz, p1.wx, p1.sy, p1.wz, 0, 1, 0, cr, cg, cb, tec, p1.lat, p1.lon, 0, style.tier);
-              roadSegCount++;
+          for (let k = 0; k < wPts.length - 1; k++) {
+            const p0 = wPts[k];
+            const p1 = wPts[k + 1];
+            const dx = p1.wx - p0.wx;
+            const dz = p1.wz - p0.wz;
+            const segLen = Math.hypot(dx, dz);
+            if (segLen < 1e-6 || segLen > 0.022) continue;
 
-              // Bulvar ve köprü kenarlarına 3D sokak aydınlatma direği yerleştir
-              if (z >= 14 && style.lamps && lampCandidates.length < 520) {
-                lampDistAcc += segLen;
-                if (lampDistAcc >= lampSpacing) {
-                  lampDistAcc = 0;
-                  const side = (lampCandidates.length & 1) ? 1 : -1;
-                  const off = style.halfW + 0.000038;
-                  lampCandidates.push({
-                    wx: (p0.wx + p1.wx) * 0.5 + nxPerp * off * side,
-                    wz: (p0.wz + p1.wz) * 0.5 + nzPerp * off * side,
-                    sy: (p0.sy + p1.sy) * 0.5,
-                    lat: (p0.lat + p1.lat) * 0.5,
-                    lon: (p0.lon + p1.lon) * 0.5,
-                    tec
-                  });
-                }
+            const nxPerp = -dz / segLen;
+            const nzPerp = dx / segLen;
+            const px = nxPerp * style.halfW;
+            const pz = nzPerp * style.halfW;
+            const lift = style.lift;
+
+            roadCol.pushVert(px, lift, pz, p0.wx, p0.sy, p0.wz, 0, 1, 0, cr, cg, cb, tec, p0.lat, p0.lon, 0, style.tier);
+            roadCol.pushVert(-px, lift, -pz, p0.wx, p0.sy, p0.wz, 0, 1, 0, cr, cg, cb, tec, p0.lat, p0.lon, 0, style.tier);
+            roadCol.pushVert(-px, lift, -pz, p1.wx, p1.sy, p1.wz, 0, 1, 0, cr, cg, cb, tec, p1.lat, p1.lon, 0, style.tier);
+
+            roadCol.pushVert(px, lift, pz, p0.wx, p0.sy, p0.wz, 0, 1, 0, cr, cg, cb, tec, p0.lat, p0.lon, 0, style.tier);
+            roadCol.pushVert(-px, lift, -pz, p1.wx, p1.sy, p1.wz, 0, 1, 0, cr, cg, cb, tec, p1.lat, p1.lon, 0, style.tier);
+            roadCol.pushVert(px, lift, pz, p1.wx, p1.sy, p1.wz, 0, 1, 0, cr, cg, cb, tec, p1.lat, p1.lon, 0, style.tier);
+            roadSegCount++;
+
+            if (z >= 14 && style.lamps && lampCandidates.length < 620) {
+              lampDistAcc += segLen;
+              if (lampDistAcc >= lampSpacing) {
+                lampDistAcc = 0;
+                const side = (lampCandidates.length & 1) ? 1 : -1;
+                const off = style.halfW + 0.000038;
+                lampCandidates.push({
+                  wx: (p0.wx + p1.wx) * 0.5 + nxPerp * off * side,
+                  wz: (p0.wz + p1.wz) * 0.5 + nzPerp * off * side,
+                  sy: (p0.sy + p1.sy) * 0.5,
+                  lat: (p0.lat + p1.lat) * 0.5,
+                  lon: (p0.lon + p1.lon) * 0.5,
+                  tec
+                });
               }
             }
           }
@@ -1243,65 +1509,265 @@
     }
 
     // -----------------------------------------------------------------------
-    // C) GERÇEK 3D AĞAÇLAR (OSM Park/Orman/Mezarlık + Uydu Yeşil Örtü Tespiti) VE 3D KENT DONATILARI
+    // B2) HİBRİT UYDU ÇATI TAMAMLAMASI (TR GENELİ HARİTALANMAMIŞ EV, APARTMAN, SİTE & KÖY YAPILARI!)
+    //     OSM'de eksik kalan mahalle, ilçe ve köylerde gerçek uydu çatı izlerinden sokak açısına hizalı 3D binalar üretir.
     // -----------------------------------------------------------------------
-    let treeCount = 0;
-    let lampCount = 0;
-    const maxTrees = ultraClose ? 3000 : z >= 14 ? 3200 : z === 13 ? 1200 : 0;
-    const maxPropVerts = 185000;
+    if (imgData && z >= 13 && buildingCol.vertexCount() < maxBuildingVerts - 8000) {
+      const patchWWorld = Math.abs(lonToX(lonE) - lonToX(lonW));
+      const patchHWorld = Math.abs(latToZ(latS) - latToZ(latN));
+      const mPerPxSat = ((patchWWorld * 111195) / Math.max(1, imgW));
+      const stepPx = ultraClose ? 8 : z >= 14 ? 7 : 6;
+      const probeSpan = ultraClose ? 10 : z >= 14 ? 8 : 6;
+      const satCandidates = [];
 
-    if (maxTrees > 0) {
-      // 1) OSM Su poligonlarını doluluk haritasına (code = 3) işle -> su üstünde ağaç çıkmaz
-      for (const tile of tilesData) {
-        const wl = tile.layers.water;
-        if (!wl || !wl.features.length) continue;
-        const ext = wl.extent || 4096;
-        for (let fi = 0; fi < wl.features.length; fi++) {
-          const feat = wl.features[fi];
-          for (let ri = 0; ri < feat.geom.length; ri++) {
-            const ring = feat.geom[ri];
-            if (ring.length < 4) continue;
-            let minU = 1e9, maxU = -1e9, minV = 1e9, maxV = -1e9;
-            const uvRing = [];
-            for (let k = 0; k < ring.length; k++) {
-              const u = (tile.tx + ring[k][0] / ext - txOrigin) * invSpan;
-              const v = (tile.ty + ring[k][1] / ext - tyOrigin) * invSpan;
-              if (u < minU) minU = u;
-              if (u > maxU) maxU = u;
-              if (v < minV) minV = v;
-              if (v > maxV) maxV = v;
-              uvRing.push([u, v]);
-            }
-            if (maxU < 0 || minU > 1 || maxV < 0 || minV > 1) continue;
-            const gx0 = clamp(Math.floor(minU * OCC_N), 0, OCC_N - 1);
-            const gx1 = clamp(Math.floor(maxU * OCC_N), 0, OCC_N - 1);
-            const gy0 = clamp(Math.floor(minV * OCC_N), 0, OCC_N - 1);
-            const gy1 = clamp(Math.floor(maxV * OCC_N), 0, OCC_N - 1);
-            for (let gy = gy0; gy <= gy1; gy++) {
-              const vc = (gy + 0.5) / OCC_N;
-              const row = gy * OCC_N;
-              for (let gx = gx0; gx <= gx1; gx++) {
-                if (occMask[row + gx] === 0 && pointInRing2D((gx + 0.5) / OCC_N, vc, uvRing)) {
-                  occMask[row + gx] = 3;
-                }
-              }
+      for (let py = probeSpan + 4; py < imgH - probeSpan - 4; py += stepPx) {
+        const v = py / imgH;
+        const gy = Math.floor(v * OCC_N);
+        const occRow = gy * OCC_N;
+        for (let px = probeSpan + 4; px < imgW - probeSpan - 4; px += stepPx) {
+          const u = px / imgW;
+          const gx = Math.floor(u * OCC_N);
+          const oIdx = occRow + gx;
+          if (occMask[oIdx] !== 0 || noBuildMask[oIdx] !== 0) continue;
+
+          // Komşu 1 hücrede zaten bina varsa çakışmayı önle
+          if (gx > 0 && gx < OCC_N - 1 && gy > 0 && gy < OCC_N - 1) {
+            if (occMask[oIdx - 1] === 1 || occMask[oIdx + 1] === 1 || occMask[oIdx - OCC_N] === 1 || occMask[oIdx + OCC_N] === 1) {
+              continue;
             }
           }
+
+          const cIdx = (py * imgW + px) * 4;
+          const sr = imgData[cIdx];
+          const sg = imgData[cIdx + 1];
+          const sb = imgData[cIdx + 2];
+          const lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+
+          // Su, bitki örtüsü ve karanlık gölgeleri hızlı ele
+          if (lum < 54 || lum > 246) continue;
+          if (sb > sr + 8 && sb > sg + 4) continue;
+          if (sg > sr + 3.2 && sg > sb + 5.2) continue;
+          if (sg > sr + 1.5 && sg > sb + 8.0 && lum < 152) continue;
+
+          // Çatı içi tutarlılık: gerçek çatı merkezinin ±2px komşusu benzer renklidir (tek piksel kenar/gürültü elenir)
+          const r2Idx = (py * imgW + px + 2) * 4;
+          const d2Idx = ((py + 2) * imgW + px) * 4;
+          const cohR = Math.abs(imgData[r2Idx] - sr) + Math.abs(imgData[r2Idx + 1] - sg) + Math.abs(imgData[r2Idx + 2] - sb);
+          const cohD = Math.abs(imgData[d2Idx] - sr) + Math.abs(imgData[d2Idx + 1] - sg) + Math.abs(imgData[d2Idx + 2] - sb);
+          if (cohR > 34 || cohD > 34) continue;
+
+          // Yerel kenar kontrastı ve 3D bina gölgesi tespiti (gerçek yapılar çevresinden koyu gölge ve keskin kenar ayırır)
+          const lN = samplePxLum(px, py - probeSpan);
+          const lS = samplePxLum(px, py + probeSpan);
+          const lW = samplePxLum(px - probeSpan, py);
+          const lE = samplePxLum(px + probeSpan, py);
+          const minNb = Math.min(lN, lS, lW, lE);
+          const maxNb = Math.max(lN, lS, lW, lE);
+          const avgEdge = (Math.abs(lum - lN) + Math.abs(lum - lS) + Math.abs(lum - lW) + Math.abs(lum - lE)) * 0.25;
+          const darkShadow = lum - minNb;
+          // Koyu gerçek gölge (güneşli zeminden farklı olarak karanlık gölge piksel lum < 115)
+          const hasTrueShadow = darkShadow >= 24 && minNb < 118;
+
+          const ctxBits = urbanCtxMask[oIdx];
+          const inUrbanZone = (ctxBits & 1) !== 0;
+          const isIndustrialZone = (ctxBits & 8) !== 0;
+          const nearStreet = (ctxBits & 2) !== 0;
+          const nearOsmBldg = (ctxBits & 4) !== 0;
+          const hasUrbanCtx = ctxBits !== 0;
+
+          const rgDiff = sr - sg;
+          const gbDiff = sg - sb;
+          const chroma = Math.max(sr, sg, sb) - Math.min(sr, sg, sb);
+
+          // Kiremit çatı (kızıl-kiremit): Anadolu bozkır bej/sarı toprağını (gbDiff > rgDiff) kesinlikle dışlar!
+          const isTerracotta =
+            rgDiff >= 20 &&
+            sr > sg * 1.18 &&
+            rgDiff > gbDiff * 1.05 &&
+            sr > sb + 26 &&
+            lum >= 62 &&
+            lum <= 205;
+
+          // Parlak betonarme / beyaz / metal çatı (modern apartman, TOKİ, sanayi — nötr gri/beyaz, sarı toprak değil)
+          const isBrightRoof = lum >= 158 && chroma <= 20 && Math.abs(sr - sb) <= 18;
+
+          // Kent içi gri/taş apartman çatısı (yalnızca OSM yerleşim/sokak bağlamı içinde)
+          const isUrbanRoof = lum >= 92 && lum <= 206 && chroma <= 22 && hasTrueShadow;
+
+          let kind = 0; // 1=kiremit ev, 2=modern/beton apartman/depo, 3=kent içi gri çatı
+          if (isTerracotta && (hasUrbanCtx ? (avgEdge >= 10 || darkShadow >= 16) : hasTrueShadow)) {
+            kind = 1;
+          } else if (isBrightRoof && (hasUrbanCtx ? (hasTrueShadow || (avgEdge >= 14 && darkShadow >= 18)) : (hasTrueShadow && avgEdge >= 20 && maxNb - minNb >= 32))) {
+            kind = 2;
+          } else if (hasUrbanCtx && isUrbanRoof && avgEdge >= 16 && (inUrbanZone || nearStreet || nearOsmBldg)) {
+            kind = 3;
+          }
+          if (!kind) continue;
+
+          const distFocus = Math.hypot(u - uFocus, v - vFocus);
+          const prio =
+            -distFocus * 800 +
+            (inUrbanZone ? 90 : 0) +
+            (nearStreet ? 70 : 0) +
+            (nearOsmBldg ? 50 : 0) +
+            (kind === 1 ? 45 : kind === 2 ? 30 : 18) +
+            Math.min(45, darkShadow);
+
+          satCandidates.push({
+            px,
+            py,
+            u,
+            v,
+            sr,
+            sg,
+            sb,
+            lum,
+            kind,
+            inUrbanZone,
+            isIndustrialZone,
+            nearStreet,
+            prio
+          });
         }
       }
 
+      satCandidates.sort((a, b) => b.prio - a.prio);
+      const nRef = Math.pow(2, z);
+      const maxSynthBuildings = ultraClose ? 2400 : z >= 14 ? 2600 : 1200;
+
+      for (let si = 0; si < satCandidates.length && synthBuildingCount < maxSynthBuildings; si++) {
+        if (buildingCol.vertexCount() > maxBuildingVerts - 48) break;
+        const sc = satCandidates[si];
+        if (isOcc(sc.u, sc.v) !== 0) continue;
+
+        // En yakın sokağın açısına hizala
+        const angRad = getRoadAngleRad(sc.u, sc.v);
+        const cosA = Math.cos(angRad);
+        const sinA = Math.sin(angRad);
+
+        // Uydu görüntüsünde çatı kenarını lokal eksenler boyunca ölç (gerçek ev/depo boyutu!)
+        const measureHalfPx = (dxDir, dyDir) => {
+          let steps = 1;
+          for (let st = 1; st <= 3; st++) {
+            const pPosX = clamp(Math.round(sc.px + dxDir * st * stepPx * 0.72), 1, imgW - 2);
+            const pPosY = clamp(Math.round(sc.py + dyDir * st * stepPx * 0.72), 1, imgH - 2);
+            const pNegX = clamp(Math.round(sc.px - dxDir * st * stepPx * 0.72), 1, imgW - 2);
+            const pNegY = clamp(Math.round(sc.py - dyDir * st * stepPx * 0.72), 1, imgH - 2);
+            const iP = (pPosY * imgW + pPosX) * 4;
+            const iN = (pNegY * imgW + pNegX) * 4;
+            const diffP = Math.abs(imgData[iP] - sc.sr) + Math.abs(imgData[iP + 1] - sc.sg) + Math.abs(imgData[iP + 2] - sc.sb);
+            const diffN = Math.abs(imgData[iN] - sc.sr) + Math.abs(imgData[iN + 1] - sc.sg) + Math.abs(imgData[iN + 2] - sc.sb);
+            if (diffP < 48 && diffN < 48 && isOcc(pPosX / imgW, pPosY / imgH) === 0 && isOcc(pNegX / imgW, pNegY / imgH) === 0) {
+              steps = st + 0.5;
+            } else {
+              break;
+            }
+          }
+          return steps * stepPx * 0.52;
+        };
+
+        const halfPxW = measureHalfPx(cosA, sinA);
+        const halfPxD = measureHalfPx(-sinA, cosA);
+        const halfMetersW = clamp(halfPxW * mPerPxSat, 4.4, sc.isIndustrialZone ? 24.0 : 16.0);
+        const halfMetersD = clamp(halfPxD * mPerPxSat, 4.0, sc.isIndustrialZone ? 20.0 : 13.5);
+        const halfW = halfMetersW / 111195;
+        const halfD = halfMetersD / 111195;
+        const areaEstM2 = (halfMetersW * 2) * (halfMetersD * 2);
+
+        // Kapladığı UV kutusunu doluluk maskesine işle (üst üste çakışmayı ve içine ağaç çıkmasını engelle)
+        const du = (Math.max(halfW, halfD) * 1.15) / Math.max(1e-6, patchWWorld);
+        const dv = (Math.max(halfW, halfD) * 1.15) / Math.max(1e-6, patchHWorld);
+        markOccBox(sc.u - du, sc.v - dv, sc.u + du, sc.v + dv, 1);
+
+        const [cLon, cLat] = tileToLonLat(txOrigin + sc.u * tileSpan, tyOrigin + sc.v * tileSpan, nRef);
+        const cx = lonToX(cLon);
+        const cz = latToZ(cLat);
+        const cy = Math.max(0.0, sampleSurfaceY(cLat, cLon));
+        const elevM = (cy / 0.088) * 1000.0;
+        const tec = computeTec ? computeTec(cLat, cLon, elevM) : [1, 0, 0, 0.5];
+
+        const hSeed = Math.abs(Math.sin(sc.px * 19.37 + sc.py * 43.11));
+        let hMeters;
+        if (sc.isIndustrialZone || areaEstM2 > 550) {
+          hMeters = 7.5 + hSeed * 5.5;
+        } else if (sc.inUrbanZone && sc.kind === 2) {
+          hMeters = 11.0 + hSeed * 12.0; // Modern kent apartmanı / TOKİ (4-7 kat)
+        } else if (sc.inUrbanZone) {
+          hMeters = 8.5 + hSeed * 8.5; // İlçe / mahalle apartmanı (3-5 kat)
+        } else {
+          hMeters = 5.5 + hSeed * 4.5; // Köy / müstakil Anadolu evi (2-3 kat)
+        }
+
+        const yTop = clamp((hMeters / 1000.0) * 0.048, 0.00042, 0.0042);
+        const yBot = -0.0014;
+
+        let wallCol, roofCol, tier, pitched;
+        if (sc.kind === 1) {
+          tier = 5.2;
+          pitched = areaEstM2 < 320;
+          const wTone = clamp(0.76 + (sc.lum / 255) * 0.16, 0.72, 0.92);
+          wallCol = [wTone, wTone * 0.94, wTone * 0.85];
+          roofCol = [
+            clamp((sc.sr / 255) * 0.52 + 0.40, 0.56, 0.86),
+            clamp((sc.sg / 255) * 0.42 + 0.18, 0.28, 0.48),
+            clamp((sc.sb / 255) * 0.36 + 0.12, 0.18, 0.34)
+          ];
+        } else {
+          tier = 5.6;
+          pitched = false;
+          const wTone = clamp(0.70 + (sc.lum / 255) * 0.22, 0.66, 0.93);
+          wallCol = [wTone, wTone * 0.98, wTone * 0.94];
+          roofCol = [
+            clamp((sc.sr / 255) * 0.58 + 0.28, 0.44, 0.88),
+            clamp((sc.sg / 255) * 0.58 + 0.27, 0.44, 0.88),
+            clamp((sc.sb / 255) * 0.58 + 0.26, 0.44, 0.88)
+          ];
+        }
+
+        pushSatHouse3D(
+          buildingCol,
+          cx,
+          cy,
+          cz,
+          cLat,
+          cLon,
+          tec,
+          halfW,
+          halfD,
+          cosA,
+          sinA,
+          yBot,
+          yTop,
+          wallCol,
+          roofCol,
+          tier,
+          pitched
+        );
+        synthBuildingCount++;
+        builtBuildingCount++;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // C) GERÇEK 3D AĞAÇLAR (OSM Park/Orman/Bahçe/Zeytinlik/Mezarlık + Anadolu Uyarlı Uydu Yeşili) VE DİREKLER
+    // -----------------------------------------------------------------------
+    let treeCount = 0;
+    let lampCount = 0;
+    const maxTrees = ultraClose ? 3200 : z >= 14 ? 3400 : z === 13 ? 1400 : 0;
+    const maxPropVerts = 195000;
+
+    if (maxTrees > 0) {
       const treeScale = ultraClose ? 0.92 : z >= 14 ? 1.0 : 1.25;
       const tryPlantTree = (u, v, speciesHint, satRgbOverride = null) => {
         if (treeCount >= maxTrees || propCol.vertexCount() > maxPropVerts - 12000) return false;
-        if (u < 0.03 || u > 0.97 || v < 0.03 || v > 0.97) return false;
+        if (u < 0.02 || u > 0.98 || v < 0.02 || v > 0.98) return false;
         const rEdge = Math.hypot((u - 0.5) * 2, (v - 0.5) * 2);
-        if (rEdge > 1.04) return false;
+        if (rEdge > 1.28) return false;
         if (isOcc(u, v) !== 0) return false;
 
         const rgb = satRgbOverride || sampleSatRgb(u, v);
         if (rgb) {
           const [sr, sg, sb] = rgb;
-          // Koyu deniz / boğaz suyunu kesinlikle ele
           if (sb > sr + 10 && sb > sg + 5) return false;
           if (sr < 30 && sg < 42 && sb < 52 && sg <= sr + 4) return false;
         }
@@ -1316,15 +1782,12 @@
 
         const seed = Math.abs(Math.sin(u * 9137.3 + v * 6421.9));
         const seed2 = Math.abs(Math.cos(u * 5381.1 - v * 8191.7));
-        // Tür seçimi: 1 = Çam / Servi (iğne yapraklı), 0 = Çınar / Meşe / Park Ağacı (yuvarlak kubbe taç)
         const species = speciesHint >= 0 ? speciesHint : (elevM > 950 ? (seed > 0.45 ? 1 : 0) : (seed > 0.76 ? 1 : 0));
 
-        // Gerçek ölçekli yükseklik (1.5-3 katlı ağaç) ve GERÇEK yatay metre cinsinden taç yarıçapı (5-10m)!
         const hMeters = species === 1 ? (8.5 + seed2 * 8.0) : (6.5 + seed2 * 7.0);
         const heightW = clamp((hMeters / 1000.0) * 0.040 * treeScale, 0.00024, 0.00064);
         const radiusW = (species === 1 ? (0.000028 + seed * 0.000026) : (0.000050 + seed * 0.000046)) * treeScale;
 
-        // Yaprak rengi: doğal koyu zeytin, çınar ve Akdeniz çamı tonları (neon yapay yeşilden uzak!)
         let crownCol;
         if (species === 1) {
           crownCol = [0.10 + seed * 0.06, 0.24 + seed2 * 0.10, 0.12 + seed * 0.05];
@@ -1344,53 +1807,19 @@
         return true;
       };
 
-      // 2) Kaynak-1: Gerçek OSM Park, Orman, Bahçe, Mezarlık ve Koruluk poligonlarına ağaç dik
-      const vegSources = [];
-      for (const tile of tilesData) {
-        const lc = tile.layers.landcover;
-        if (lc) {
-          const ext = lc.extent || 4096;
-          for (const f of lc.features) {
-            const cls = f.props.class || "";
-            const sub = f.props.subclass || "";
-            if (cls === "wood" || sub === "forest" || sub === "wood") {
-              vegSources.push({ tile, ext, geom: f.geom, kind: "forest" });
-            } else if (sub === "park" || sub === "garden" || sub === "scrub" || sub === "meadow") {
-              vegSources.push({ tile, ext, geom: f.geom, kind: "park" });
-            } else if (cls === "grass" || sub === "grass" || sub === "grassland") {
-              vegSources.push({ tile, ext, geom: f.geom, kind: "grass" });
-            }
-          }
-        }
-        const lu = tile.layers.landuse;
-        if (lu) {
-          const ext = lu.extent || 4096;
-          for (const f of lu.features) {
-            const cls = f.props.class || "";
-            if (cls === "cemetery") {
-              vegSources.push({ tile, ext, geom: f.geom, kind: "cemetery" });
-            }
-          }
-        }
-        const pk = tile.layers.park;
-        if (pk) {
-          const ext = pk.extent || 4096;
-          for (const f of pk.features) {
-            vegSources.push({ tile, ext, geom: f.geom, kind: "park" });
-          }
-        }
-      }
-
+      // 1) Kaynak-1: Gerçek OSM Park, Orman, Bahçe, Meyvelik/Zeytinlik, Mezarlık ve Koruluk poligonları
       for (let vi = 0; vi < vegSources.length && treeCount < maxTrees * 0.65; vi++) {
         const vs = vegSources[vi];
         const stepUv =
           vs.kind === "forest"
             ? ultraClose ? 0.011 : 0.0072
-            : vs.kind === "cemetery"
-              ? ultraClose ? 0.013 : 0.0085
-              : vs.kind === "park"
-                ? ultraClose ? 0.013 : 0.0088
-                : ultraClose ? 0.020 : 0.014;
+            : vs.kind === "orchard"
+              ? ultraClose ? 0.012 : 0.0082
+              : vs.kind === "cemetery"
+                ? ultraClose ? 0.013 : 0.0085
+                : vs.kind === "park"
+                  ? ultraClose ? 0.013 : 0.0088
+                  : ultraClose ? 0.020 : 0.014;
         for (let ri = 0; ri < vs.geom.length; ri++) {
           const ring = vs.geom[ri];
           if (ring.length < 4) continue;
@@ -1405,11 +1834,11 @@
             if (v > maxV) maxV = v;
             uvRing.push([u, v]);
           }
-          if (maxU < 0.03 || minU > 0.97 || maxV < 0.03 || minV > 0.97) continue;
-          const uStart = Math.max(0.04, minU);
-          const uEnd = Math.min(0.96, maxU);
-          const vStart = Math.max(0.04, minV);
-          const vEnd = Math.min(0.96, maxV);
+          if (maxU < 0.02 || minU > 0.98 || maxV < 0.02 || minV > 0.98) continue;
+          const uStart = Math.max(0.03, minU);
+          const uEnd = Math.min(0.97, maxU);
+          const vStart = Math.max(0.03, minV);
+          const vEnd = Math.min(0.97, maxV);
           for (let v = vStart; v <= vEnd; v += stepUv) {
             for (let u = uStart; u <= uEnd; u += stepUv) {
               if (treeCount >= maxTrees * 0.65) break;
@@ -1418,19 +1847,26 @@
               const pu = u + jx;
               const pv = v + jy;
               if (!pointInRing2D(pu, pv, uvRing)) continue;
-              const spHint = vs.kind === "cemetery" ? 1 : vs.kind === "forest" ? -1 : (Math.sin(pu * 997 + pv * 613) > 0.72 ? 1 : 0);
+              const spHint =
+                vs.kind === "cemetery"
+                  ? 1
+                  : vs.kind === "orchard"
+                    ? 0
+                    : vs.kind === "forest"
+                      ? -1
+                      : (Math.sin(pu * 997 + pv * 613) > 0.72 ? 1 : 0);
               tryPlantTree(pu, pv, spHint);
             }
           }
         }
       }
 
-      // 3) Kaynak-2: Gerçek Uydu Görüntüsünden Yeşil Ağaç Örtüsü Tespiti (cadde ağaçları, bahçeler, korular, yamaç ormanları!)
+      // 2) Kaynak-2: Anadolu / Akdeniz / Karadeniz Uyarlı Uydu Yeşil Örtü Tespiti (cadde ağaçları, bahçeler, kavaklıklar, zeytinlikler!)
       if (imgData && treeCount < maxTrees) {
-        const gridN = ultraClose ? 82 : 94;
+        const gridN = ultraClose ? 88 : 98;
         const cellStep = 1.0 / gridN;
-        for (let gy = 3; gy < gridN - 3 && treeCount < maxTrees; gy++) {
-          for (let gx = 3; gx < gridN - 3 && treeCount < maxTrees; gx++) {
+        for (let gy = 2; gy < gridN - 2 && treeCount < maxTrees; gy++) {
+          for (let gx = 2; gx < gridN - 2 && treeCount < maxTrees; gx++) {
             const jx = Math.sin(gx * 127.1 + gy * 311.7) * 0.34;
             const jy = Math.cos(gx * 269.5 + gy * 183.3) * 0.34;
             const u = (gx + 0.5 + jx) * cellStep;
@@ -1440,9 +1876,23 @@
             if (!rgb) continue;
             const [sr, sg, sb] = rgb;
             const lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-            // Gerçek ağaç tacı yeşili: yeşil kanal kırmızı ve maviden belirgin üstün + makul parlaklık (su/toprak hariç)
             const greenLead = sg - Math.max(sr, sb * 0.96);
-            if (greenLead >= 5.2 && sg > sr + 4.5 && sg > sb + 6.5 && lum >= 22 && lum <= 146) {
+
+            // A) Gür yeşil taç (Karadeniz, Marmara, Ege, park/orman)
+            const isLushTree = greenLead >= 4.4 && sg > sr + 3.8 && sg > sb + 6.0 && lum >= 20 && lum <= 156;
+            // B) İç/Güneydoğu Anadolu kurak yaz zeytin/kavak/çam tacı (tozlu kırmızımsı ortamda yeşil > mavi + gölge kontrastı)
+            let isDryClimateTree = false;
+            if (!isLushTree && sg >= sr + 1.8 && sg >= sb + 8.5 && lum >= 24 && lum <= 144) {
+              const px = clamp(Math.floor(u * imgW), 4, imgW - 5);
+              const py = clamp(Math.floor(v * imgH), 4, imgH - 5);
+              const lAround = (samplePxLum(px - 4, py) + samplePxLum(px + 4, py) + samplePxLum(px, py - 4) + samplePxLum(px, py + 4)) * 0.25;
+              // Ağaç tacı çevresindeki kuru toprak/kaldırımdan belirgin daha koyudur
+              if (lAround - lum >= 9.0 || (urbanCtxMask[Math.floor(v * OCC_N) * OCC_N + Math.floor(u * OCC_N)] !== 0 && lAround - lum >= 4.0)) {
+                isDryClimateTree = true;
+              }
+            }
+
+            if (isLushTree || isDryClimateTree) {
               const isDarkPine = lum < 56 && sg < 74;
               tryPlantTree(u, v, isDarkPine ? 1 : 0, rgb);
             }
@@ -1450,7 +1900,7 @@
         }
       }
 
-      // 4) 3D Bulvar & Köprü Aydınlatma Direkleri
+      // 3) 3D Bulvar, Cadde & Köprü Aydınlatma Direkleri
       const lampH = 0.00044 * (ultraClose ? 0.92 : 1.0);
       for (let li = 0; li < lampCandidates.length && propCol.vertexCount() < maxPropVerts; li++) {
         const lm = lampCandidates[li];
@@ -1460,7 +1910,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // D) GERÇEK TÜRKÇE CADDE / BULVAR / KÖPRÜ / MAHALLE ETİKETLERİ
+    // D) GERÇEK TÜRKÇE ŞEHİR / İLÇE / KÖY / MAHALLE / CADDE / SOKAK ETİKETLERİ
     // -----------------------------------------------------------------------
     const labels = [];
     const seenLabels = new Set();
@@ -1474,7 +1924,19 @@
       labels.push({ name: clean, lat, lon, kind, prio });
     };
 
-    for (const tile of tilesData) {
+    const PLACE_PRIO = {
+      city: 112,
+      town: 104,
+      suburb: 98,
+      village: 94,
+      quarter: 82,
+      neighbourhood: 76,
+      hamlet: 72,
+      isolated_dwelling: 64,
+      city_block: 60
+    };
+
+    for (const tile of safeTiles) {
       const n = tile.n;
       const pl = tile.layers.place;
       if (pl) {
@@ -1484,9 +1946,10 @@
           const pt = f.geom?.[0]?.[0];
           if (!nm || !pt) continue;
           const cls = f.props.class || "";
-          if (!["suburb", "quarter", "neighbourhood", "town", "city_block"].includes(cls)) continue;
+          const prio = PLACE_PRIO[cls];
+          if (!prio) continue;
           const [lon, lat] = tileToLonLat(tile.tx + pt[0] / ext, tile.ty + pt[1] / ext, n);
-          addLabel(nm, lat, lon, "place", cls === "suburb" || cls === "town" ? 100 : 75);
+          addLabel(nm, lat, lon, "place", prio);
         }
       }
       const tn = tile.layers.transportation_name;
@@ -1501,7 +1964,8 @@
           if (cls === "motorway" || cls === "trunk") prio = 92;
           else if (cls === "primary") prio = 80;
           else if (cls === "secondary") prio = 64;
-          else if ((cls === "tertiary" || (ultraClose && cls === "minor")) && z >= 14) prio = 46;
+          else if (cls === "tertiary" && z >= 13) prio = 50;
+          else if (cls === "minor" && z >= 14) prio = 42;
           else if (cls === "bridge") prio = 88;
           if (!prio) continue;
           const midPt = line[Math.floor(line.length / 2)];
@@ -1511,7 +1975,7 @@
       }
     }
     labels.sort((a, b) => b.prio - a.prio);
-    const placeLabels = labels.filter((l) => l.kind === "place").slice(0, 10);
+    const placeLabels = labels.filter((l) => l.kind === "place").slice(0, 12);
     const roadLabels = labels.filter((l) => l.kind === "road").slice(0, 14);
     const balancedLabels = [...placeLabels, ...roadLabels];
 
@@ -1526,7 +1990,8 @@
               tectonics: new Float32Array(buildingCol.tectonics),
               cityInfos: new Float32Array(buildingCol.cityInfos),
               vertexCount: buildingCol.vertexCount(),
-              buildingCount: builtBuildingCount
+              buildingCount: builtBuildingCount,
+              synthBuildingCount
             }
           : null,
       roadMesh:
@@ -1560,6 +2025,7 @@
       stats: {
         zoom: z,
         buildingCount: builtBuildingCount,
+        synthBuildingCount,
         roadSegCount,
         treeCount,
         lampCount
