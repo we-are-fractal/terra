@@ -114,7 +114,7 @@
     const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
     const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
     const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
-    if (!Number.isFinite(cw) || cw <= 0.002) return null;
+    if (!Number.isFinite(cw) || cw <= 0.0004) return null;
     const ndcX = cx / cw;
     const ndcY = cy / cw;
     if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY) || Math.abs(ndcX) > 4.0 || Math.abs(ndcY) > 4.0) {
@@ -638,34 +638,79 @@
         }
       }
 
-      // Aktif yağmurda yüzey ıslaklığı, vadi sel birikimi ve dik yamaç doygunluk uyarısı
-      if (localRain > 0.01 || localAccum > 0.01) {
-        baseCol = mix(baseCol, baseCol * vec3(0.76, 0.82, 0.90), clamp(localRain * 0.52 + localAccum * 0.22, 0.0, 0.65));
-        float valleyMask = (1.0 - smoothstep(1.8, 6.2, slopeDeg)) * smoothstep(0.18, 0.95, localAccum);
-        float runoffRip = 0.5 + 0.5 * sin(vWorldPos.x * 26.0 + uTime * 3.0) * cos(vWorldPos.z * 26.0 - uTime * 2.4);
-        baseCol = mix(baseCol, vec3(0.10, 0.44, 0.68) + vec3(0.05 * runoffRip), valleyMask * 0.58);
-        float slideMask = smoothstep(16.0, 28.0, slopeDeg) * smoothstep(0.32, 0.98, localAccum);
-        float pulse = 0.65 + 0.35 * sin(uTime * 4.5);
-        baseCol = mix(baseCol, vec3(0.88, 0.30, 0.24), slideMask * 0.42 * pulse);
+      // Aktif yağmurda kademeli yüzey ıslanması, doğal su birikintileri, Fresnel gökyüzü yansıması ve dik yamaç doygunluğu
+      float wetness = 0.0;
+      float puddleMask = 0.0;
+      float rainRipple = 0.0;
+      if (localRain > 0.005 || localAccum > 0.005) {
+        wetness = clamp(localRain * 0.24 + localAccum * 0.96, 0.0, 1.0);
+        // Islanan toprak/kaya/asfalt maviye boyanmaz; doğal olarak koyulaşıp parlaklaşır
+        baseCol = mix(baseCol, baseCol * vec3(0.70, 0.73, 0.78), clamp(wetness * 0.72, 0.0, 0.72));
+
+        // Organik çok-ölçekli su birikintisi deseni: hem ülke hem sokak ölçeğinde (localAccum > 0.24 sonrası yavaşça birikir!)
+        float pN1 = sin(vWorldPos.x * 52.0 + cos(vWorldPos.z * 46.0) * 1.45) * 0.5 + 0.5;
+        float pN2 = cos(vWorldPos.z * 116.0 - sin(vWorldPos.x * 102.0) * 1.30) * 0.5 + 0.5;
+        float pN3 = sin(vWorldPos.x * 540.0 + cos(vWorldPos.z * 490.0) * 1.60) * 0.5 + 0.5;
+        float pPatch = pN1 * 0.44 + pN2 * 0.30 + pN3 * 0.26;
+        float flatBasin = 1.0 - smoothstep(1.2, 6.8, slopeDeg);
+        float accumGrow = smoothstep(0.24, 0.96, localAccum);
+        float pThresh = mix(1.02, 0.26, accumGrow);
+        puddleMask = smoothstep(pThresh - 0.14, pThresh + 0.14, pPatch) * flatBasin * accumGrow;
+
+        rainRipple = sin(vWorldPos.x * 460.0 + uTime * 11.5) * cos(vWorldPos.z * 460.0 - uTime * 9.8) * localRain;
+        if (puddleMask > 0.005) {
+          // Su birikintisi düz mavi değil, koyu ayna gibi yansıtıcı su tabakası oluşturur
+          vec3 darkWater = baseCol * 0.38 + vec3(0.04, 0.10, 0.16) * mix(0.35, 1.0, daylight);
+          baseCol = mix(baseCol, darkWater, puddleMask * 0.68);
+        }
+
+        float slideMask = smoothstep(18.0, 30.0, slopeDeg) * smoothstep(0.55, 0.98, localAccum);
+        if (slideMask > 0.01) {
+          float pulse = 0.65 + 0.35 * sin(uTime * 4.5);
+          baseCol = mix(baseCol, vec3(0.84, 0.32, 0.24), slideMask * 0.32 * pulse);
+        }
       }
 
       vec3 n = normalize(vNormal + vec3(0.0, 0.0001, 0.0));
+      // Su birikintilerinde yüzey ayna gibi düzleşir ve yağmur damlası halkalarıyla titreşir
+      vec3 reflN = puddleMask > 0.01
+        ? normalize(mix(n, vec3(rainRipple * 0.045, 1.0, rainRipple * 0.045), clamp(puddleMask * 0.88, 0.0, 0.88)))
+        : n;
+
       float sunDiff = max(dot(n, sunDir), 0.0);
       float skyFill = max(dot(n, fillDir), 0.0) * mix(0.16, 0.26, daylight);
       float ao = 1.0 - smoothstep(8.0, 34.0, slopeDeg) * 0.14;
       float ambBase = mix(0.11, 0.36, daylight);
       float sunWeight = mix(0.24, 0.68, daylight);
       float lighting = clamp((ambBase + sunDiff * sunWeight + skyFill) * ao, 0.10, 1.22);
-      lighting *= (1.0 - localRain * 0.26);
+      lighting *= (1.0 - localRain * 0.22);
       lighting += uLightning * rainMask * 0.52;
 
       vec3 halfV = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
-      float specPow = mix(32.0, 68.0, clamp(localRain + localAccum * 0.5, 0.0, 1.0));
-      float specStr = (0.05 + localRain * 0.16 + localAccum * 0.12) * mix(0.22, 1.0, daylight);
-      float ndh = max(dot(n, halfV), 0.0001);
+      float specPow = mix(28.0, 136.0, clamp(wetness * 0.72 + puddleMask * 0.58, 0.0, 1.0));
+      float specStr = (0.04 + wetness * 0.36 + puddleMask * 0.56) * mix(0.32, 1.0, daylight);
+      float ndh = max(dot(reflN, halfV), 0.0001);
       float spec = pow(ndh, specPow) * specStr;
 
       vec3 litCol = baseCol * lighting * sunTint + sunTint * spec + fireEmissive;
+
+      // Islanan yüzeyler ve su birikintilerinde gerçekçi Fresnel gökyüzü ve gece kent ışığı ayna yansıması
+      if (wetness > 0.01 || puddleMask > 0.01) {
+        float ndv = clamp(dot(reflN, viewDir), 0.0, 1.0);
+        float fresnel = pow(max(1.0 - ndv, 0.0001), 2.6);
+        vec3 stormSkyRefl = mix(
+          mix(vec3(0.14, 0.22, 0.34), vec3(0.64, 0.76, 0.88), daylight),
+          vec3(0.88, 0.54, 0.36),
+          twilight * 0.62
+        ) * (1.0 - localRain * 0.14 + uLightning * rainMask * 0.75);
+        // Gece ıslanan sokak ve meydanlarda sıcak altın şehir ışığı yansıması
+        float nightF = clamp(1.0 - daylight * 1.45, 0.0, 1.0);
+        float urbanShimmer = sin(vWorldPos.x * 780.0 + vWorldPos.z * 720.0) * 0.5 + 0.5;
+        vec3 nightWetGlow = vec3(0.96, 0.68, 0.28) * nightF * uSatAlpha * (0.20 + 0.55 * urbanShimmer) * (wetness * 0.40 + puddleMask * 0.65);
+        float wetReflect = clamp(wetness * 0.28 + puddleMask * 0.74, 0.0, 0.88) * (0.26 + 0.74 * fresnel);
+        litCol = mix(litCol, stormSkyRefl * (0.94 + rainRipple * 0.14) + nightWetGlow, wetReflect);
+      }
+
       if (waveFrontGlow > 0.005) {
         litCol += vec3(1.0, 0.72, 0.36) * waveFrontGlow;
       }
@@ -774,13 +819,31 @@
         float near2 = smoothstep(5.6, 2.2, camDist);
         float on2 = step(0.01, near2);
         lodScale = vec3(mix(0.55, 1.0, near2) * on2, near2, mix(0.55, 1.0, near2) * on2);
-      } else {
+      } else if (tier < 7.95) {
         // Gerçek OSM 3D karayolu, otoyol, bulvar, köprü ve demiryolu şeritleri
         float roadOn = step(camDist, 5.8);
         lodScale = vec3(roadOn);
+      } else if (tier < 9.0) {
+        // Gerçek 3D ağaçlar (geniş yapraklı çınar/park + iğne yapraklı çam/servi)
+        float nearTree = smoothstep(2.9, 0.42, camDist);
+        float tOn = step(0.01, nearTree);
+        lodScale = vec3(tOn * (0.65 + 0.35 * nearTree), nearTree, tOn * (0.65 + 0.35 * nearTree));
+      } else {
+        // 3D bulvar ve köprü aydınlatma direkleri
+        float lampOn = step(camDist, 0.95);
+        lodScale = vec3(lampOn);
       }
 
       vec3 local = aLocalPos * lodScale * visScale;
+
+      // 3D ağaç taçlarında hafif doğal rüzgâr salınımı (gövde toprağa sabit!)
+      if (tier >= 8.3 && tier < 9.0 && lodScale.y > 0.05) {
+        float breeze = 0.000046 * aCityInfo.z * lodScale.y;
+        float ph = aCenter.x * 165.0 + aCenter.z * 142.0;
+        local.x += sin(uTime * 1.9 + ph) * breeze;
+        local.z += cos(uTime * 1.5 - ph * 0.7) * breeze * 0.85;
+      }
+
       float stress = 0.0;
       if (uQuake.w > 0.5 && visScale > 0.05 && lodScale.y > 0.05 && tier < 6.95 && aCitySeismic.x > 4.2) {
         float dtS = uQuake.x - aCitySeismic.y;
@@ -825,6 +888,7 @@
 
     uniform vec3 uEye;
     uniform vec3 uSunDir;
+    uniform float uTime;
     uniform vec4 uRain;
     uniform float uRainRadius;
     uniform float uLightning;
@@ -842,6 +906,7 @@
       float camDist = vMeta.z;
 
       float daylight = clamp(uAtmos.x, 0.12, 1.0);
+      float seasonMonth = uAtmos.y;
       float twilight = clamp(uAtmos.w, 0.0, 1.0);
       float nightGlow = 1.0 - smoothstep(0.16, 0.64, daylight);
 
@@ -852,15 +917,76 @@
       vec3 sunTint = mix(mix(vec3(0.46, 0.62, 0.94), vec3(1.0, 0.99, 0.96), daylight), vec3(1.0, 0.60, 0.30), twilight * 0.78);
 
       float rainMask = 0.0;
-      if (uRain.x > 0.005) {
+      if (uRain.x > 0.005 || uRain.y > 0.005) {
         float safeRad = max(0.05, uRainRadius);
         rainMask = safeRad > 40.0
           ? 1.0
           : (1.0 - smoothstep(safeRad * 0.52, safeRad, length(vWorldPos.xz - uRain.zw)));
       }
       float localRain = uRain.x * rainMask;
+      float localAccum = uRain.y * rainMask;
+      float wetness = clamp(localRain * 0.28 + localAccum * 0.95, 0.0, 1.0);
 
-      // 3D GERÇEK OSM KARAYOLU, OTOYOL, KÖPRÜ & RAYLI SİSTEM ŞERİDİ
+      vec3 skyReflCol = mix(
+        mix(vec3(0.14, 0.22, 0.34), vec3(0.66, 0.78, 0.90), daylight),
+        vec3(0.90, 0.56, 0.36),
+        twilight * 0.62
+      ) * (1.0 - localRain * 0.14 + uLightning * rainMask * 0.70);
+
+      // 3D BULVAR & KÖPRÜ AYDINLATMA DİREĞİ (tier >= 9.0)
+      if (tier >= 9.0) {
+        bool isLantern = (tier >= 9.45);
+        if (isLantern) {
+          vec3 lampGlow = vec3(1.0, 0.82, 0.38) * (0.32 + nightGlow * 1.65);
+          gl_FragColor = vec4(clamp(vColor * mix(0.45, 1.0, daylight) + lampGlow, 0.0, 1.8), 1.0);
+          return;
+        }
+        float pDiff = max(dot(n, sunDir), 0.0);
+        float pLight = clamp(mix(0.16, 0.40, daylight) + pDiff * mix(0.22, 0.56, daylight), 0.12, 1.1);
+        vec3 pOut = vColor * pLight * sunTint + skyReflCol * (wetness * 0.26);
+        gl_FragColor = vec4(clamp(pOut, 0.0, 1.8), 1.0);
+        return;
+      }
+
+      // 3D GERÇEK AĞAÇLAR (Gövde 8.15, Geniş Yapraklı Çınar/Park 8.45, İğne Yapraklı Çam/Servi 8.75)
+      if (tier >= 7.95) {
+        bool isTrunk = (tier < 8.30);
+        bool isBroadleaf = (tier >= 8.30 && tier < 8.62);
+        vec3 tCol = vColor;
+        if (!isTrunk) {
+          float leafNoise = cHash(floor(vWorldPos.xz * 4200.0 + vLocalPos.y * 3000.0));
+          tCol *= (0.86 + leafNoise * 0.28);
+          // Mevsimsel yaprak dönüşümü: Sonbaharda (Ekim-Kasım) geniş yapraklılar altın/kızıl, kışın üst dallar kırağılı
+          if (isBroadleaf) {
+            float autumnW = exp(-pow((seasonMonth - 10.4) / 1.15, 2.0));
+            vec3 autumnTone = mix(vec3(0.80, 0.54, 0.16), vec3(0.74, 0.30, 0.12), leafNoise);
+            tCol = mix(tCol, autumnTone, autumnW * 0.72);
+          }
+          float winterF = cos((seasonMonth - 1.3) * 0.5235988);
+          float snowTip = max(0.0, winterF - 0.58) * smoothstep(0.25, 0.85, n.y) * smoothstep(0.00018, 0.00065, vLocalPos.y);
+          tCol = mix(tCol, vec3(0.90, 0.95, 0.99), clamp(snowTip * 1.45, 0.0, 0.75));
+        }
+        if (wetness > 0.01) {
+          tCol *= mix(1.0, 0.78, wetness * 0.65);
+        }
+        float tDiff = max(dot(n, sunDir), 0.0);
+        float tFill = max(dot(n, fillDir), 0.0) * mix(0.22, 0.36, daylight);
+        float tLight = clamp(mix(0.16, 0.42, daylight) + tDiff * mix(0.24, 0.64, daylight) + tFill, 0.14, 1.20);
+        tLight *= (1.0 - localRain * 0.18);
+        tLight += uLightning * rainMask * 0.45;
+        vec3 tHalf = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
+        float tSpec = pow(max(dot(n, tHalf), 0.0001), mix(18.0, 56.0, wetness)) * (0.04 + wetness * 0.28) * mix(0.25, 1.0, daylight);
+        vec3 tOut = tCol * tLight * sunTint + sunTint * tSpec;
+        if (wetness > 0.05) {
+          float tNdv = clamp(dot(n, viewDir), 0.0, 1.0);
+          float tFres = pow(max(1.0 - tNdv, 0.0001), 3.0);
+          tOut = mix(tOut, skyReflCol, wetness * tFres * 0.30);
+        }
+        gl_FragColor = vec4(clamp(tOut, 0.0, 1.8), 1.0);
+        return;
+      }
+
+      // 3D GERÇEK OSM KARAYOLU, OTOYOL, KÖPRÜ & RAYLI SİSTEM ŞERİDİ (Islanınca ayna gibi parlak asfalt!)
       if (tier >= 6.95) {
         bool isMotorway = (tier >= 7.35 && tier < 7.52);
         bool isBridge = (tier >= 7.55 && tier < 7.72);
@@ -874,27 +1000,38 @@
           float tie = step(0.5, fract((vWorldPos.x + vWorldPos.z) * 1400.0));
           roadCol = mix(roadCol * 0.68, vec3(0.66, 0.76, 0.88), tie * 0.35);
         }
-        if (localRain > 0.01) {
-          roadCol *= mix(1.0, 0.68, localRain * 0.75);
+        if (wetness > 0.01) {
+          roadCol *= mix(1.0, 0.48, wetness * 0.88);
         }
 
         vec3 rEmissive = vec3(0.0);
         if (nightGlow > 0.01 && !isRail) {
           float lampWave = sin(vWorldPos.x * 920.0 + vWorldPos.z * 920.0) * 0.5 + 0.5;
-          float lampPool = smoothstep(0.38, 0.98, lampWave);
+          float lampPool = smoothstep(0.32, 0.98, lampWave);
           vec3 lampCol = isBridge ? vec3(1.0, 0.90, 0.72) : (isMotorway ? vec3(1.0, 0.74, 0.28) : vec3(1.0, 0.66, 0.26));
-          float boost = isBridge ? 0.58 : (isMotorway ? 0.78 : 0.48);
-          rEmissive = lampCol * nightGlow * boost * (0.30 + 0.70 * lampPool);
+          float boost = (isBridge ? 0.62 : (isMotorway ? 0.84 : 0.56)) * (1.0 + wetness * 0.95);
+          rEmissive = lampCol * nightGlow * boost * (0.34 + 0.66 * lampPool);
         }
 
         float rDiff = max(dot(n, sunDir), 0.0);
         float rLight = clamp(mix(0.18, 0.48, daylight) + rDiff * mix(0.22, 0.58, daylight), 0.14, 1.15);
-        rLight *= (1.0 - localRain * 0.20);
+        rLight *= (1.0 - localRain * 0.18);
         rLight += uLightning * rainMask * 0.45;
         vec3 rHalf = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
-        float rSpec = pow(max(dot(n, rHalf), 0.0001), 42.0) * (0.06 + localRain * 0.34) * mix(0.25, 1.0, daylight);
-        vec3 rOut = clamp(roadCol * rLight * sunTint + sunTint * rSpec + rEmissive, 0.0, 1.8);
-        gl_FragColor = vec4(rOut, 1.0);
+        float rSpecPow = mix(36.0, 140.0, wetness);
+        float rSpec = pow(max(dot(n, rHalf), 0.0001), rSpecPow) * (0.06 + wetness * 0.72) * mix(0.36, 1.0, daylight);
+        vec3 rOut = roadCol * rLight * sunTint + sunTint * rSpec + rEmissive;
+
+        // Islak asfaltta gökyüzü, yağmur dalgası ve gece altın sokak lambası ayna yansıması (Fresnel)
+        if (wetness > 0.01) {
+          float rNdv = clamp(dot(n, viewDir), 0.0, 1.0);
+          float rFres = pow(max(1.0 - rNdv, 0.0001), 2.4);
+          float rRip = sin(vWorldPos.x * 520.0 + uTime * 11.0) * cos(vWorldPos.z * 520.0 - uTime * 9.5) * localRain;
+          float rReflW = clamp(wetness * 0.78, 0.0, 0.80) * (0.30 + 0.70 * rFres);
+          rOut = mix(rOut, skyReflCol * (0.96 + rRip * 0.14) + rEmissive * 0.65, rReflW);
+        }
+
+        gl_FragColor = vec4(clamp(rOut, 0.0, 1.8), 1.0);
         return;
       }
 
@@ -959,6 +1096,12 @@
         }
       }
 
+      // Islanan çatılar & cepheler koyulaşır ve yansıtıcı parlaklık kazanır
+      bool isRoof = (n.y >= 0.80);
+      if (wetness > 0.01) {
+        matCol *= mix(1.0, isRoof ? 0.72 : 0.84, wetness * 0.75);
+      }
+
       // Gece genel bakışta (81 il silueti & Boğaz/Çanakkale köprüleri + anıtlar) sıcak şehir ışıkları
       if (nightGlow > 0.01) {
         float urbanNoise = cHash(floor(vWorldPos.xz * (isRealOsm ? 280.0 : 42.0)));
@@ -976,13 +1119,21 @@
       float diff = max(dot(n, sunDir), 0.0);
       float fill = max(dot(n, fillDir), 0.0) * mix(0.18, 0.34, daylight);
       float light = clamp(mix(0.14, 0.42, daylight) + diff * mix(0.22, 0.64, daylight) + fill, 0.12, 1.24) * baseAO;
-      light *= (1.0 - localRain * 0.22);
+      light *= (1.0 - localRain * 0.18);
       light += uLightning * rainMask * 0.45;
 
       vec3 halfV = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
-      float spec = pow(max(dot(n, halfV), 0.0001), isGlass ? 54.0 : 34.0) * (0.08 + localRain * 0.22 + (isLandmark ? 0.10 : 0.0) + extraSpec) * mix(0.25, 1.0, daylight);
+      float bSpecPow = mix(isGlass ? 54.0 : 34.0, 118.0, wetness * (isRoof ? 1.0 : 0.6));
+      float spec = pow(max(dot(n, halfV), 0.0001), bSpecPow) * (0.08 + wetness * (isRoof ? 0.44 : 0.24) + (isLandmark ? 0.10 : 0.0) + extraSpec) * mix(0.25, 1.0, daylight);
 
-      vec3 col = clamp(matCol * light * sunTint + sunTint * spec + emissive, 0.0, 1.8);
+      vec3 col = matCol * light * sunTint + sunTint * spec + emissive;
+      if (wetness > 0.02 && (isRoof || isGlass)) {
+        float bNdv = clamp(dot(n, viewDir), 0.0, 1.0);
+        float bFres = pow(max(1.0 - bNdv, 0.0001), 2.5);
+        float bRefl = wetness * (isRoof ? 0.54 : 0.36) * (0.26 + 0.74 * bFres);
+        col = mix(col, skyReflCol, clamp(bRefl, 0.0, 0.62));
+      }
+      col = clamp(col, 0.0, 1.8);
       // Gerçekçi MMI hasar/gerilme göstergesi (VI kehribar -> VIII koyu turuncu -> IX+ kızıl)
       if (stress > 0.06) {
         vec3 midCol = vec3(0.96, 0.72, 0.18);
@@ -1388,6 +1539,18 @@
       this.bufOsmRoadTectonics = gl.createBuffer();
       this.bufOsmRoadInfos = gl.createBuffer();
       this.bufOsmRoadSeismic = gl.createBuffer();
+
+      // Gerçek 3D ağaçlar (çınar, çam, servi) ve 3D sokak aydınlatma direkleri tamponları
+      this.osmPropVertCount = 0;
+      this.osmTreeCount = 0;
+      this.osmLampCount = 0;
+      this.bufOsmPropLocalPos = gl.createBuffer();
+      this.bufOsmPropCenters = gl.createBuffer();
+      this.bufOsmPropNormals = gl.createBuffer();
+      this.bufOsmPropColors = gl.createBuffer();
+      this.bufOsmPropTectonics = gl.createBuffer();
+      this.bufOsmPropInfos = gl.createBuffer();
+      this.bufOsmPropSeismic = gl.createBuffer();
     }
 
     _sampleBaseElevNorm(lat, lon) {
@@ -1624,6 +1787,8 @@
       this.satActiveCity = entry.city;
       this.satBuildingCount = entry.buildingMesh?.buildingCount || 0;
       this.osmRoadSegCount = entry.roadMesh?.roadSegCount || 0;
+      this.osmTreeCount = entry.propMesh?.treeCount || 0;
+      this.osmLampCount = entry.propMesh?.lampCount || 0;
       this.osmHasRealBuildings = Boolean(entry.isRealOsm && entry.buildingMesh?.vertexCount > 0);
       this.osmZoomLoaded = entry.osmZoom || 12;
       this.osmLabels = entry.labels || [];
@@ -1668,21 +1833,31 @@
       } else {
         this.osmRoadVertCount = 0;
       }
+
+      if (entry.propMesh && entry.propMesh.vertexCount > 0) {
+        const pr = entry.propMesh;
+        this.osmPropVertCount = pr.vertexCount;
+        upload(this.bufOsmPropLocalPos, pr.localPos);
+        upload(this.bufOsmPropCenters, pr.centers);
+        upload(this.bufOsmPropNormals, pr.normals);
+        upload(this.bufOsmPropColors, pr.colors);
+        upload(this.bufOsmPropTectonics, pr.tectonics);
+        upload(this.bufOsmPropInfos, pr.cityInfos);
+        upload(this.bufOsmPropSeismic, new Float32Array(pr.vertexCount * 4));
+      } else {
+        this.osmPropVertCount = 0;
+      }
     }
 
-    _loadSatelliteCity(key, osmZ, tx0, ty0, cityObj) {
+    _loadSatelliteCity(key, osmZ, satZ, sx0, sy0, txOrigin, tyOrigin, tileSpan, cityObj, focusLat, focusLon) {
       if (this.satInFlight.has(key)) return;
       this.satInFlight.add(key);
 
-      // 2x2 OSM vektör bloğu [tx0..tx0+1, ty0..ty0+1] == (osmZ+1) seviyesinde 4x4 (1024x1024) ArcGIS uydu mozağiyle birebir örtüşür!
-      const nOsm = Math.pow(2, osmZ);
-      const tileLon = (x) => (x / nOsm) * 360 - 180;
-      const tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / nOsm))) * 180) / Math.PI;
-      const bounds = [tileLon(tx0), tileLon(tx0 + 2), tileLat(ty0 + 2), tileLat(ty0)];
-
-      const satZ = osmZ + 1;
-      const sx0 = tx0 * 2;
-      const sy0 = ty0 * 2;
+      // 4x4 (1024x1024) ArcGIS uydu mozaiğinin kesin enlem/boylam sınırları (satZ = 13, 14, 15 veya ultra-yakın 16!)
+      const nSat = Math.pow(2, satZ);
+      const satLon = (x) => (x / nSat) * 360 - 180;
+      const satLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / nSat))) * 180) / Math.PI;
+      const bounds = [satLon(sx0), satLon(sx0 + 4), satLat(sy0 + 4), satLat(sy0)];
 
       const rawSatCanvas = document.createElement("canvas");
       rawSatCanvas.width = 1024;
@@ -1712,9 +1887,15 @@
         }
       }
 
-      const osmPromise = window.OsmCityEngine?.fetchOsmTileBlock
-        ? window.OsmCityEngine.fetchOsmTileBlock(osmZ, tx0, ty0)
-        : Promise.resolve([]);
+      const minTx = Math.floor(txOrigin);
+      const maxTx = Math.floor(txOrigin + tileSpan - 0.0001);
+      const minTy = Math.floor(tyOrigin);
+      const maxTy = Math.floor(tyOrigin + tileSpan - 0.0001);
+      const osmPromise = window.OsmCityEngine?.fetchOsmTilesInRect
+        ? window.OsmCityEngine.fetchOsmTilesInRect(osmZ, minTx, maxTx, minTy, maxTy)
+        : window.OsmCityEngine?.fetchOsmTileBlock
+          ? window.OsmCityEngine.fetchOsmTileBlock(osmZ, minTx, minTy)
+          : Promise.resolve([]);
 
       Promise.all([Promise.all(satJobs), osmPromise]).then(([, osmTiles]) => {
         this.satInFlight.delete(key);
@@ -1722,7 +1903,7 @@
         const hasOsm = Array.isArray(osmTiles) && osmTiles.length > 0;
         if (!hasSat && !hasOsm) return;
 
-        // Ham uydu kopyasını çatı rengi örneklemesi için koru; son kaplama tuvaline gerçek OSM sokak/bulvar/otoyol ağını işle
+        // Ham uydu kopyasını çatı rengi ve ağaç tespiti için koru; son kaplamaya gerçek OSM yollarını işle
         const displayCanvas = document.createElement("canvas");
         displayCanvas.width = 1024;
         displayCanvas.height = 1024;
@@ -1730,11 +1911,12 @@
         dispCtx.drawImage(rawSatCanvas, 0, 0);
 
         if (hasOsm && window.OsmCityEngine?.renderOsmRoadsToCanvas) {
-          window.OsmCityEngine.renderOsmRoadsToCanvas(dispCtx, osmTiles, tx0, ty0, 1024, osmZ);
+          window.OsmCityEngine.renderOsmRoadsToCanvas(dispCtx, osmTiles, txOrigin, tyOrigin, 1024, osmZ, tileSpan);
         }
 
         let buildingMesh = null;
         let roadMesh = null;
+        let propMesh = null;
         let labels = [];
         let isRealOsm = false;
 
@@ -1742,18 +1924,20 @@
           const osmRes = window.OsmCityEngine.buildRealOsmCityData(
             osmTiles,
             hasSat ? rawSatCanvas : null,
-            tx0,
-            ty0,
+            txOrigin,
+            tyOrigin,
             osmZ,
             bounds,
             (lat, lon) => this._sampleSurfaceElevNorm(lat, lon),
             lonToX,
             latToZ,
-            window.EarthSim?.computeTectonicWeights || null
+            window.EarthSim?.computeTectonicWeights || null,
+            { tileSpan, focusLat, focusLon }
           );
           if (osmRes) {
             buildingMesh = osmRes.buildingMesh;
             roadMesh = osmRes.roadMesh;
+            propMesh = osmRes.propMesh || null;
             labels = osmRes.labels || [];
             isRealOsm = Boolean(buildingMesh && buildingMesh.vertexCount > 0);
           }
@@ -1777,12 +1961,13 @@
           bounds,
           buildingMesh,
           roadMesh,
+          propMesh,
           labels,
           isRealOsm,
           osmZoom: osmZ,
           city: cityObj
         };
-        if (this.satCache.size >= 8) {
+        if (this.satCache.size >= 12) {
           const oldest = this.satCache.keys().next().value;
           this.satCache.delete(oldest);
         }
@@ -1862,8 +2047,8 @@
     }
 
     _updateWideSatelliteBackdrop(tLat, tLon, goalDist, nowMs) {
-      // Yakınlaştırma mesafesine göre 4 kademeli canlı uydu ufku (240km -> 120km -> 60km -> 30km)
-      const wideZ = goalDist < 0.55 ? 12 : goalDist < 1.35 ? 11 : goalDist < 3.10 ? 10 : 9;
+      // Yakınlaştırma mesafesine göre 5 kademeli canlı uydu ufku (240km -> 120km -> 60km -> 30km -> 15km)
+      const wideZ = goalDist < 0.08 ? 13 : goalDist < 0.55 ? 12 : goalDist < 1.35 ? 11 : goalDist < 3.10 ? 10 : 9;
       const nW = Math.pow(2, wideZ);
       const fx = ((tLon + 180) / 360) * nW;
       const rad = (tLat * Math.PI) / 180;
@@ -1880,7 +2065,6 @@
         return;
       }
 
-      // İlk yüklemede anında başlat; hızlı tekerlek kaydırmasında 100ms bekleyerek yalnızca hedef zoom karosunu çek
       if (this.satWideReadyKey !== null) {
         if (this._widePendingKey !== wideKey) {
           this._widePendingKey = wideKey;
@@ -1917,7 +2101,6 @@
 
       const nowMs = performance.now();
 
-      // 1) Gerçek zamanlı geniş uydu ufku (TEXTURE1: 240km -> 30km, zoomladığınız her yerde anında açılır)
       if (wantWide) {
         this._updateWideSatelliteBackdrop(tLat, tLon, this.cam.goalDist, nowMs);
       }
@@ -1940,20 +2123,43 @@
 
       if (!wantDetail) return;
 
-      // 2) Gerçek zamanlı 3 kademeli OSM 3D bina + yol + ultra-HD uydu (daima tam zoomlanan noktaya hizalı!):
-      //  - goalDist < 1.15 -> z=14 OSM (2.100 gerçek 3D bina + sokak/bulvar/köprü + Türkçe etiketler) + z=15 1024x1024 uydu
-      //  - goalDist < 2.85 -> z=13 OSM (850 gerçek 3D bina + tüm ilçe yolları) + z=14 1024x1024 uydu
-      //  - goalDist < 5.60 -> z=12 OSM (otoyol/çevre yolu/köprü ağı) + z=13 1024x1024 uydu
-      const osmZ = this.cam.goalDist < 1.15 ? 14 : this.cam.goalDist < 2.85 ? 13 : 12;
-
-      const n = Math.pow(2, osmZ);
-      const fx = ((tLon + 180) / 360) * n;
+      // 4 kademeli gerçek zamanlı şehir çözünürlüğü (daima tam zoomlanan noktaya hizalı!):
+      //  - goalDist < 0.0155 -> ULTRA-YAKIN SOKAK: z=16 uydu (1.9km x 1.9km, 2x keskin!) + 6.000 gerçek 3D bina + 3.000 ağaç + sokak lambaları
+      //  - goalDist < 1.15   -> ŞEHİR ÇEKİRDEĞİ: z=15 uydu (3.8km x 3.8km, ufka kadar eksiksiz!) + 6.000 gerçek 3D bina + 3.200 ağaç + yollar
+      //  - goalDist < 2.85   -> İLÇE: z=14 uydu (7.6km) + 1.800 gerçek 3D bina + 1.200 ağaç + yollar
+      //  - goalDist < 5.60   -> BÖLGESEL: z=13 uydu + otoyol/çevre yolu/köprü ağı
+      let osmZ, satZ, sx0, sy0, txOrigin, tyOrigin, tileSpan, key;
       const rad = (tLat * Math.PI) / 180;
-      const fy = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
-      const tx0 = Math.floor(fx - 0.5);
-      const ty0 = Math.floor(fy - 0.5);
+      const mercY = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2;
 
-      const key = `osm_${osmZ}_${tx0}_${ty0}`;
+      if (this.cam.goalDist < 0.0155) {
+        osmZ = 14;
+        satZ = 16;
+        const n16 = 65536;
+        const fx16 = ((tLon + 180) / 360) * n16;
+        const fy16 = mercY * n16;
+        sx0 = Math.floor(fx16 - 1.5);
+        sy0 = Math.floor(fy16 - 1.5);
+        txOrigin = sx0 / 4;
+        tyOrigin = sy0 / 4;
+        tileSpan = 1.0;
+        key = `osm16_${sx0}_${sy0}`;
+      } else {
+        osmZ = this.cam.goalDist < 1.15 ? 14 : this.cam.goalDist < 2.85 ? 13 : 12;
+        satZ = osmZ + 1;
+        const n = Math.pow(2, osmZ);
+        const fx = ((tLon + 180) / 360) * n;
+        const fy = mercY * n;
+        const tx0 = Math.floor(fx - 0.5);
+        const ty0 = Math.floor(fy - 0.5);
+        sx0 = tx0 * 2;
+        sy0 = ty0 * 2;
+        txOrigin = tx0;
+        tyOrigin = ty0;
+        tileSpan = 2.0;
+        key = `osm_${osmZ}_${tx0}_${ty0}`;
+      }
+
       if (this.satActiveKey === key) return;
       if (this.satCache.has(key)) {
         this.satActiveKey = key;
@@ -1962,7 +2168,6 @@
         return;
       }
 
-      // İlk yakınlaştırmada sıfır gecikme; hızlı kaydırmada 100ms debounce ile gereksiz ara istekleri atla
       if (this.satReadyKey !== null) {
         if (this._satPendingKey !== key) {
           this._satPendingKey = key;
@@ -1974,7 +2179,7 @@
 
       this._satPendingKey = null;
       this.satActiveKey = key;
-      this._loadSatelliteCity(key, osmZ, tx0, ty0, cityObj);
+      this._loadSatelliteCity(key, osmZ, satZ, sx0, sy0, txOrigin, tyOrigin, tileSpan, cityObj, tLat, tLon);
     }
 
     _buildBorderLines() {
@@ -2032,27 +2237,45 @@
     }
 
     _respawnRainDrop(d, randomY = false) {
-      const { bbox } = this.grid;
+      const dist = Math.max(0.009, this.cam?.dist || 6.0);
+      const camLat = zToLat(this.cam?.target?.[2] ?? 0.06);
+      const camLon = xToLon(this.cam?.target?.[0] ?? 0.0);
+      const spanLat = Math.min(2.6, Math.max(0.0032, dist * 0.44));
+      const spanLon = spanLat / COS_CENTER;
+
       if (this.rain.localized) {
+        const dCamStorm = Math.hypot(
+          lonToX(camLon) - lonToX(this.rain.centerLon),
+          latToZ(camLat) - latToZ(this.rain.centerLat)
+        );
+        const nearStorm = dCamStorm <= this.rain.radiusWorld * 1.15;
+        const cLat = nearStorm ? camLat : this.rain.centerLat;
+        const cLon = nearStorm ? camLon : this.rain.centerLon;
+        const maxR = nearStorm ? Math.min(spanLat * 1.15, this.rain.radiusWorld * 0.92) : Math.min(2.15, this.rain.radiusWorld * 0.92);
         const ang = Math.random() * Math.PI * 2;
-        const rad = Math.sqrt(Math.random()) * 2.15;
-        d.lat = this.rain.centerLat + Math.sin(ang) * rad * 0.85;
-        d.lon = this.rain.centerLon + Math.cos(ang) * rad * 1.1;
+        const rad = Math.sqrt(Math.random()) * maxR;
+        d.lat = cLat + Math.sin(ang) * rad;
+        d.lon = cLon + (Math.cos(ang) * rad) / COS_CENTER;
       } else {
-        d.lat = bbox.lat_min + Math.random() * (bbox.lat_max - bbox.lat_min);
-        d.lon = bbox.lon_min + Math.random() * (bbox.lon_max - bbox.lon_min);
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.sqrt(Math.random()) * 1.18;
+        d.lat = Math.max(35.3, Math.min(42.3, camLat + Math.sin(ang) * rad * spanLat));
+        d.lon = Math.max(25.3, Math.min(45.2, camLon + Math.cos(ang) * rad * spanLon));
       }
-      const surf = Math.max(0, this._sampleBaseElevNorm(d.lat, d.lon)) * this.exag;
-      const top = surf + 1.05 + Math.random() * 0.95;
-      d.y = randomY ? surf + Math.random() * (top - surf) : top;
-      d.speed = 2.1 + Math.random() * 1.4;
-      d.len = 0.09 + Math.random() * 0.08;
+
+      const surf = Math.max(0, this._sampleSurfaceElevNorm(d.lat, d.lon)) * this.exag;
+      const colH = Math.max(0.0035, dist * (0.46 + Math.random() * 0.34));
+      const top = surf + colH;
+      d.y = randomY ? surf + Math.random() * colH : top;
+      d.speed = Math.max(0.006, dist * (0.44 + Math.random() * 0.28));
+      d.len = Math.max(0.00018, dist * (0.011 + Math.random() * 0.010));
+      d.spawnDist = dist;
     }
 
     _initRainParticles() {
       this.rainDrops = [];
       this.rainSplashes = [];
-      const count = 360;
+      const count = 420;
       for (let i = 0; i < count; i++) {
         const d = {};
         this._respawnRainDrop(d, true);
@@ -2591,7 +2814,7 @@
     flyTo(lat, lon, zoomDist = 5.5, pitch = 0.80, yaw = null) {
       const x = lonToX(lon);
       const z = latToZ(lat);
-      const clampedDist = Math.max(0.032, Math.min(19.5, Number(zoomDist) || 5.5));
+      const clampedDist = Math.max(0.009, Math.min(19.5, Number(zoomDist) || 5.5));
       const surfY = Math.max(0, this._sampleSurfaceElevNorm(lat, lon)) * this.exag;
       const targetY = clampedDist < 3.6 ? surfY : surfY * 0.55;
       const jumpXZ = Math.hypot(x - this.cam.target[0], z - this.cam.target[2]);
@@ -2606,7 +2829,7 @@
       }
     }
 
-    flyToCityStreet(lat, lon, zoomDist = 0.14, pitch = 0.58, yaw = null) {
+    flyToCityStreet(lat, lon, zoomDist = 0.038, pitch = 0.54, yaw = null) {
       this.flyTo(lat, lon, zoomDist, pitch, yaw);
     }
 
@@ -2640,7 +2863,7 @@
         this.rain.centerLon = opts.centerLon;
       }
       if (this.rain.active) {
-        for (let i = 0; i < Math.min(180, this.rainDrops.length); i++) {
+        for (let i = 0; i < this.rainDrops.length; i++) {
           this._respawnRainDrop(this.rainDrops[i], true);
         }
       } else {
@@ -2980,7 +3203,7 @@
             if (prevPinchDist) {
               const scale = prevPinchDist / dist;
               const oldDist = this.cam.goalDist;
-              const newDist = Math.max(0.032, Math.min(19.5, oldDist * scale));
+              const newDist = Math.max(0.009, Math.min(19.5, oldDist * scale));
               if (scale < 0.995) {
                 const hit = this._raycastScreen(mid[0], mid[1]);
                 if (hit && hit.lat >= 35.2 && hit.lat <= 42.6 && hit.lon >= 25.0 && hit.lon <= 45.5) {
@@ -3061,8 +3284,8 @@
         if (this.quakeClickMode || this.fire.clickMode) return;
         const hit = this._raycastScreen(e.clientX, e.clientY);
         if (!hit) return;
-        const nextDist = this.cam.dist > 2.2 ? 0.85 : this.cam.dist > 0.32 ? 0.12 : Math.max(0.045, this.cam.dist * 0.42);
-        this.flyTo(hit.lat, hit.lon, nextDist, 0.56);
+        const nextDist = this.cam.dist > 2.2 ? 0.85 : this.cam.dist > 0.32 ? 0.11 : Math.max(0.014, this.cam.dist * 0.40);
+        this.flyTo(hit.lat, hit.lon, nextDist, 0.54);
       });
 
       this.canvas.addEventListener(
@@ -3072,7 +3295,7 @@
           const step = Math.min(0.28, Math.max(0.14, Math.abs(e.deltaY) * 0.0022));
           const factor = e.deltaY > 0 ? 1 / (1 - step) : 1 - step;
           const oldDist = this.cam.goalDist;
-          const newDist = Math.max(0.032, Math.min(19.5, oldDist * factor));
+          const newDist = Math.max(0.009, Math.min(19.5, oldDist * factor));
 
           // İmleç odaklı gerçek zamanlı yakınlaştırma: fare nereye bakıyorsa doğrudan oraya zoomlar!
           if (e.deltaY < 0) {
@@ -3226,17 +3449,20 @@
         }
       }
 
-      // 2) AKTİF 3D YAĞMUR DAMLALARI, SIÇRAMA HALKALARI VE ŞİMŞEK (GPU-dostu toplu çizim)
+      // 2) AKTİF 3D YAĞMUR DAMLALARI, SIÇRAMA HALKALARI VE ŞİMŞEK (Yakınlaştıkça belirginleşen kamera-odaklı damlalar)
       if (this.rain.active && this.rain.intensity > 0.01 && this.rainDrops.length) {
-        const dropCount = Math.min(this.rainDrops.length, Math.floor(90 + this.rain.intensity * (this.rainDrops.length - 90)));
-        const speedMul = 0.72 + this.rain.intensity * 0.95;
+        const camDistNow = Math.max(0.009, this.cam.dist);
+        const camLatNow = zToLat(this.cam.target[2]);
+        const camLonNow = xToLon(this.cam.target[0]);
+        // Uzaktan bakışta büyük çizgiler sahneyi kirletmez; haritaya yaklaştıkça (dist < 7.4) damlalar & sıçramalar canlı biçimde belirir!
+        const zoomVis = Math.max(0.0, Math.min(1.0, (7.4 - camDistNow) / 4.8));
 
         // Yerel fırtına hücresi bulut halesi
-        if (this.rain.localized) {
+        if (this.rain.localized && camDistNow > 0.65) {
           const cx = lonToX(this.rain.centerLon);
           const cz = latToZ(this.rain.centerLat);
           const cScr = projectToScreen(cx, 0.95, cz, this.vpMatrix, cw, ch);
-          const radPx = Math.max(60, Math.min(240, (1800 / Math.max(3, this.cam.dist)) * 0.78));
+          const radPx = Math.max(60, Math.min(240, (1800 / Math.max(3, camDistNow)) * 0.78));
           if (
             cScr &&
             Number.isFinite(cScr.x) &&
@@ -3245,8 +3471,8 @@
             cScr.y >= -radPx && cScr.y <= ch + radPx
           ) {
             const grad = ctx.createRadialGradient(cScr.x, cScr.y, radPx * 0.1, cScr.x, cScr.y, radPx);
-            grad.addColorStop(0, `rgba(15, 23, 42, ${(0.42 * this.rain.intensity).toFixed(3)})`);
-            grad.addColorStop(0.6, `rgba(30, 41, 59, ${(0.22 * this.rain.intensity).toFixed(3)})`);
+            grad.addColorStop(0, `rgba(15, 23, 42, ${(0.38 * this.rain.intensity).toFixed(3)})`);
+            grad.addColorStop(0.6, `rgba(30, 41, 59, ${(0.20 * this.rain.intensity).toFixed(3)})`);
             grad.addColorStop(1, "rgba(15, 23, 42, 0)");
             ctx.fillStyle = grad;
             ctx.beginPath();
@@ -3255,72 +3481,109 @@
           }
         }
 
-        ctx.lineCap = "butt";
-        ctx.lineWidth = 1.05 + this.rain.intensity * 0.55;
-        ctx.strokeStyle = `rgba(186, 230, 253, ${(0.36 + this.rain.intensity * 0.42).toFixed(3)})`;
-        ctx.beginPath();
+        const inStormView =
+          !this.rain.localized ||
+          Math.hypot(lonToX(camLonNow) - lonToX(this.rain.centerLon), latToZ(camLatNow) - latToZ(this.rain.centerLat)) <=
+            this.rain.radiusWorld * 1.35;
 
-        for (let i = 0; i < dropCount; i++) {
-          const d = this.rainDrops[i];
-          const wv = this._sampleWindUV(d.lat, d.lon);
-          const driftLon = wv.inDomain ? wv.u * 0.018 * dt : -0.025 * dt;
-          const driftLat = wv.inDomain ? wv.v * 0.014 * dt : -0.015 * dt;
-          d.lon += driftLon;
-          d.lat += driftLat;
-          d.y -= d.speed * speedMul * dt;
+        if (zoomVis > 0.03 && inStormView) {
+          const densityScale = 0.35 + 0.65 * zoomVis;
+          const dropCount = Math.min(
+            this.rainDrops.length,
+            Math.floor((75 + this.rain.intensity * (this.rainDrops.length - 75)) * densityScale)
+          );
+          const speedMul = 0.75 + this.rain.intensity * 0.95;
+          const maxSpanLat = Math.min(3.4, Math.max(0.006, camDistNow * 0.78));
+          const driftScale = Math.max(0.0002, Math.min(0.018, camDistNow * 0.0024));
+          const slantScale = Math.max(0.000035, Math.min(0.012, camDistNow * 0.0016));
+          const dropAlpha = (0.24 + this.rain.intensity * 0.44) * zoomVis;
 
-          const surfY = Math.max(0, this._sampleBaseElevNorm(d.lat, d.lon)) * this.exag;
-          if (d.y <= surfY) {
-            if (this.rainSplashes.length < 48 && Math.random() < 0.28 + this.rain.intensity * 0.35) {
-              this.rainSplashes.push({ lat: d.lat, lon: d.lon, y: surfY + 0.008, age: 0, maxAge: 0.28 + Math.random() * 0.14 });
-            }
-            this._respawnRainDrop(d, false);
-            continue;
-          }
-
-          const wx = lonToX(d.lon);
-          const wz = latToZ(d.lat);
-          const slantX = (wv.inDomain ? wv.u : -1.5) * 0.014;
-          const slantZ = -(wv.inDomain ? wv.v : -1.0) * 0.012;
-          const pHead = projectToScreen(wx, d.y, wz, this.vpMatrix, cw, ch);
-          const pTail = projectToScreen(wx - slantX, d.y + d.len * (0.75 + this.rain.intensity * 0.6), wz - slantZ, this.vpMatrix, cw, ch);
-          if (!pHead || !pTail) continue;
-          if (pHead.x < -40 || pHead.x > cw + 40 || pHead.y < -40 || pHead.y > ch + 40) continue;
-          if (pTail.x < -80 || pTail.x > cw + 80 || pTail.y < -80 || pTail.y > ch + 80) continue;
-          if (Math.abs(pHead.x - pTail.x) > 120 || Math.abs(pHead.y - pTail.y) > 140) continue;
-          ctx.moveTo(pTail.x, pTail.y);
-          ctx.lineTo(pHead.x, pHead.y);
-        }
-        ctx.stroke();
-
-        // Yağmur damlası zemin sıçrama halkaları (3 opaklık grubunda toplu GPU çizimi)
-        const splashBuckets = [[], [], []];
-        for (let i = this.rainSplashes.length - 1; i >= 0; i--) {
-          const sp = this.rainSplashes[i];
-          sp.age += dt;
-          if (sp.age >= sp.maxAge) {
-            this.rainSplashes.splice(i, 1);
-            continue;
-          }
-          const t = sp.age / sp.maxAge;
-          const scr = projectToScreen(lonToX(sp.lon), sp.y, latToZ(sp.lat), this.vpMatrix, cw, ch);
-          if (!scr || scr.x < -20 || scr.x > cw + 20 || scr.y < -20 || scr.y > ch + 20) continue;
-          const bIdx = t < 0.34 ? 0 : t < 0.67 ? 1 : 2;
-          splashBuckets[bIdx].push({ x: scr.x, y: scr.y, rx: 2 + t * 7.2, ry: 1 + t * 3.6 });
-        }
-        const bucketAlphas = [0.48, 0.30, 0.14];
-        ctx.lineWidth = 1.1;
-        for (let b = 0; b < 3; b++) {
-          const list = splashBuckets[b];
-          if (!list.length) continue;
-          ctx.strokeStyle = `rgba(186, 230, 253, ${bucketAlphas[b]})`;
+          ctx.lineCap = "round";
+          ctx.lineWidth = (0.76 + this.rain.intensity * 0.36) * (0.76 + 0.34 * zoomVis);
+          ctx.strokeStyle = `rgba(212, 240, 255, ${dropAlpha.toFixed(3)})`;
           ctx.beginPath();
-          for (let j = 0; j < list.length; j++) {
-            const s = list[j];
-            ctx.moveTo(s.x + s.rx, s.y);
-            ctx.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2);
+
+          for (let i = 0; i < dropCount; i++) {
+            const d = this.rainDrops[i];
+            // Kamera yakınlaşıp uzaklaştığında damla hacmini ve boyutunu anında kameraya uydur
+            if (
+              !d.spawnDist ||
+              d.spawnDist > camDistNow * 2.15 ||
+              d.spawnDist < camDistNow * 0.42 ||
+              Math.abs(d.lat - camLatNow) > maxSpanLat ||
+              Math.abs(d.lon - camLonNow) > maxSpanLat / COS_CENTER
+            ) {
+              this._respawnRainDrop(d, true);
+              continue;
+            }
+
+            const wv = this._sampleWindUV(d.lat, d.lon);
+            d.lon += (wv.inDomain ? wv.u : -1.4) * driftScale * dt;
+            d.lat += (wv.inDomain ? wv.v : -0.9) * driftScale * 0.82 * dt;
+            d.y -= d.speed * speedMul * dt;
+
+            const surfY = Math.max(0, this._sampleSurfaceElevNorm(d.lat, d.lon)) * this.exag;
+            if (d.y <= surfY) {
+              if (zoomVis > 0.25 && this.rainSplashes.length < 88 && Math.random() < (0.26 + this.rain.intensity * 0.38) * zoomVis) {
+                this.rainSplashes.push({
+                  lat: d.lat,
+                  lon: d.lon,
+                  y: surfY + Math.max(0.0003, camDistNow * 0.0025),
+                  age: 0,
+                  maxAge: 0.28 + Math.random() * 0.16
+                });
+              }
+              this._respawnRainDrop(d, false);
+              continue;
+            }
+
+            const wx = lonToX(d.lon);
+            const wz = latToZ(d.lat);
+            const slantX = (wv.inDomain ? wv.u : -1.4) * slantScale;
+            const slantZ = -(wv.inDomain ? wv.v : -0.9) * slantScale * 0.85;
+            const pHead = projectToScreen(wx, d.y, wz, this.vpMatrix, cw, ch);
+            const pTail = projectToScreen(wx - slantX, d.y + d.len * (0.76 + this.rain.intensity * 0.48), wz - slantZ, this.vpMatrix, cw, ch);
+            if (!pHead || !pTail) continue;
+            if (pHead.x < -40 || pHead.x > cw + 40 || pHead.y < -40 || pHead.y > ch + 40) continue;
+            if (pTail.x < -80 || pTail.x > cw + 80 || pTail.y < -80 || pTail.y > ch + 80) continue;
+            if (Math.abs(pHead.x - pTail.x) > 90 || Math.abs(pHead.y - pTail.y) > 95) continue;
+            ctx.moveTo(pTail.x, pTail.y);
+            ctx.lineTo(pHead.x, pHead.y);
           }
           ctx.stroke();
+
+          // Yağmur damlası zemin & çatı sıçrama halkaları (yakınlaşınca net su halkaları!)
+          const splashBuckets = [[], [], []];
+          for (let i = this.rainSplashes.length - 1; i >= 0; i--) {
+            const sp = this.rainSplashes[i];
+            sp.age += dt;
+            if (sp.age >= sp.maxAge) {
+              this.rainSplashes.splice(i, 1);
+              continue;
+            }
+            const t = sp.age / sp.maxAge;
+            const scr = projectToScreen(lonToX(sp.lon), sp.y, latToZ(sp.lat), this.vpMatrix, cw, ch);
+            if (!scr || scr.x < -20 || scr.x > cw + 20 || scr.y < -20 || scr.y > ch + 20) continue;
+            const bIdx = t < 0.34 ? 0 : t < 0.67 ? 1 : 2;
+            const rScale = 0.7 + 0.55 * zoomVis;
+            splashBuckets[bIdx].push({ x: scr.x, y: scr.y, rx: (1.6 + t * 6.8) * rScale, ry: (0.8 + t * 3.4) * rScale });
+          }
+          const bucketAlphas = [0.50 * zoomVis, 0.32 * zoomVis, 0.14 * zoomVis];
+          ctx.lineWidth = 1.05;
+          for (let b = 0; b < 3; b++) {
+            const list = splashBuckets[b];
+            if (!list.length) continue;
+            ctx.strokeStyle = `rgba(186, 230, 253, ${bucketAlphas[b].toFixed(3)})`;
+            ctx.beginPath();
+            for (let j = 0; j < list.length; j++) {
+              const s = list[j];
+              ctx.moveTo(s.x + s.rx, s.y);
+              ctx.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2);
+            }
+            ctx.stroke();
+          }
+        } else if (this.rainSplashes.length) {
+          this.rainSplashes.length = 0;
         }
 
         // Şiddetli fırtınada çatallı 3D şimşek
@@ -4073,7 +4336,7 @@
           }
         }
 
-        const beaconH = Math.min(0.34, Math.max(0.0032, this.cam.dist * 0.068));
+        const beaconH = Math.min(0.34, Math.max(0.0011, this.cam.dist * 0.055));
         const wyTop = wyBase + beaconH;
         const pBase = projectToScreen(wx, wyBase, wz, this.vpMatrix, cw, ch);
         const pTop = projectToScreen(wx, wyTop, wz, this.vpMatrix, cw, ch);
@@ -4177,8 +4440,9 @@
         const placeName = localPlace || this.satActiveCity?.name || "Canlı Bölge";
         let satTxt;
         if (this.showCities && this.osmHasRealBuildings && this.satBuildingCount > 0 && this.cam.dist < 3.4) {
+          const treePart = this.osmTreeCount > 0 ? ` · ${this.osmTreeCount.toLocaleString("tr-TR")} ağaç` : "";
           const roadPart = this.osmRoadSegCount > 0 ? ` · ${this.osmRoadSegCount.toLocaleString("tr-TR")} yol` : "";
-          satTxt = `Gerçek OSM 3D · ${placeName} (${this.satBuildingCount.toLocaleString("tr-TR")} bina${roadPart})`;
+          satTxt = `Gerçek OSM 3D · ${placeName} (${this.satBuildingCount.toLocaleString("tr-TR")} bina${treePart}${roadPart})`;
         } else if (this.showCities && this.satAlpha > 0.12 && this.osmRoadSegCount > 0 && this.cam.dist < 5.6) {
           satTxt = `Uydu + OSM Yollar · ${placeName} (${this.osmRoadSegCount.toLocaleString("tr-TR")} yol · Yaklaşın: 3D Binalar)`;
         } else if (this.satWideAlpha > 0.12 || this.satAlpha > 0.12) {
@@ -4255,9 +4519,9 @@
         }
       }
 
-      // 1) Yağmur zemin doygunluğu ve fırtına şimşek güncellemesi
+      // 1) Yağmur kademeli ıslanma & su birikimi (yavaş ve gerçekçi birikir, yağmur durunca yavaşça kurur) ve şimşek
       if (this.rain.active && this.rain.intensity > 0.01) {
-        this.rain.accum = Math.min(1.0, this.rain.accum + dt * (0.14 + this.rain.intensity * 0.34));
+        this.rain.accum = Math.min(1.0, this.rain.accum + dt * (0.016 + this.rain.intensity * 0.038));
         if (this.rain.intensity >= 0.68 && !this.prefersReduced) {
           this._nextLightningCooldown -= dt;
           if (this._nextLightningCooldown <= 0) {
@@ -4284,7 +4548,7 @@
           }
         }
       } else {
-        this.rain.accum = Math.max(0.0, this.rain.accum - dt * 0.14);
+        this.rain.accum = Math.max(0.0, this.rain.accum - dt * 0.032);
       }
       if (this.lightningFlash > 0) {
         this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.4);
@@ -4445,7 +4709,7 @@
       const lookTarget = [this.cam.target[0] + shakeX * 0.4, this.cam.target[1] + shakeY * 0.4, this.cam.target[2]];
 
       const aspect = (this.canvas.width || 1) / (this.canvas.height || 1);
-      const nearPlane = Math.max(0.0014, Math.min(0.08, this.cam.dist * 0.04));
+      const nearPlane = Math.max(0.00035, Math.min(0.08, this.cam.dist * 0.032));
       const farPlane = Math.max(10.0, Math.min(65.0, this.cam.dist * 26.0 + 18.0));
       const proj = mat4Perspective((39 * Math.PI) / 180, aspect, nearPlane, farPlane);
       const view = mat4LookAt(eye, lookTarget, [0, 1, 0]);
@@ -4603,6 +4867,18 @@
           bindAttr(this.bufSatCityInfos, lc.aCityInfo, 4);
           bindAttr(this.bufSatCitySeismic, lc.aCitySeismic, 4);
           gl.drawArrays(gl.TRIANGLES, 0, this.satCityVertCount);
+        }
+
+        // 2d) Gerçek 3D Ağaçlar (Çınar/Park & Çam/Servi) ve 3D Bulvar/Köprü Aydınlatma Direkleri
+        if (this.osmPropVertCount > 0 && this.cam.dist < 3.1 && Math.abs(this.geoTimeMy) < 0.45) {
+          bindAttr(this.bufOsmPropLocalPos, lc.aLocalPos, 3);
+          bindAttr(this.bufOsmPropCenters, lc.aCenter, 3);
+          bindAttr(this.bufOsmPropNormals, lc.aNormal, 3);
+          bindAttr(this.bufOsmPropColors, lc.aColor, 3);
+          bindAttr(this.bufOsmPropTectonics, lc.aTectonic, 4);
+          bindAttr(this.bufOsmPropInfos, lc.aCityInfo, 4);
+          bindAttr(this.bufOsmPropSeismic, lc.aCitySeismic, 4);
+          gl.drawArrays(gl.TRIANGLES, 0, this.osmPropVertCount);
         }
 
         disableAttrs([lc.aLocalPos, lc.aCenter, lc.aNormal, lc.aColor, lc.aTectonic, lc.aCityInfo, lc.aCitySeismic]);
