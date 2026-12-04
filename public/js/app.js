@@ -503,6 +503,25 @@
     btnRadarPlay.textContent = playing ? "Duraklat" : "Oynat";
   });
 
+  document.getElementById("btnZoomCity3D")?.addEventListener("click", () => {
+    if (!state.primaryAnalysis) return;
+    const { lat, lon } = state.primaryAnalysis.coordinates;
+    if (state.mode !== "webgl") switchToWebGLMode();
+    if (Math.abs(state.terrain3D.geoTimeMy || 0) > 0.2) {
+      state.terrain3D.setGeoTime(0);
+    }
+    if (!state.terrain3D.showCities) {
+      state.terrain3D.setShowCities(true);
+      const chk = document.getElementById("chkCities3D");
+      if (chk) chk.checked = true;
+    }
+    if (state.activeLayer !== "elev") {
+      setActiveLayerUI("elev");
+    }
+    state.terrain3D.flyToCityStreet(lat, lon, 0.048, 0.55);
+    showToast("3D kabartma üzerinde gerçek OSM yollar, binalar ve uydu dokusu yükleniyor...");
+  });
+
   document.getElementById("btnInspectParcel").addEventListener("click", async () => {
     if (!state.primaryAnalysis) return;
     const { lat, lon } = state.primaryAnalysis.coordinates;
@@ -3970,8 +3989,8 @@
       steps: [
         {
           title: "Gece Işıklarında İstanbul & Boğaz Köprüleri",
-          caption: "Gece modunda 81 ilin kentsel dokusu, Boğaz köprüleri ve Levent/Ataşehir silueti gerçek ArcGIS uydu kaplaması üzerinde parlar.",
-          durationMs: 7000,
+          caption: "Gece modunda gerçek OpenStreetMap 3D binaları, aydınlatmalı otoyol/bulvar ağı ve Boğaz köprüleri canlı 1024×1024 uydu kaplaması üzerinde parlar.",
+          durationMs: 7500,
           run: () => {
             setSimStudioOpen(false);
             state.terrain3D.setGeoTime(0);
@@ -3980,7 +3999,7 @@
             setActiveLayerUI("elev");
             state.terrain3D.setSeasonMonth(5);
             state.terrain3D.setTimeOfDay(22.5, false);
-            state.terrain3D.flyTo(41.02, 29.01, 1.95, 0.58, -0.35);
+            state.terrain3D.flyTo(41.035, 29.015, 0.38, 0.56, -0.25);
           }
         },
         {

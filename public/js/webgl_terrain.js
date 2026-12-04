@@ -114,7 +114,7 @@
     const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
     const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
     const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
-    if (!Number.isFinite(cw) || cw <= 0.12) return null;
+    if (!Number.isFinite(cw) || cw <= 0.002) return null;
     const ndcX = cx / cw;
     const ndcY = cy / cw;
     if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY) || Math.abs(ndcX) > 4.0 || Math.abs(ndcY) > 4.0) {
@@ -376,12 +376,15 @@
     uniform float uLightning;   // 0..1 şimşek parlaması
     uniform vec4 uQuake;        // x: elapsedSec, y: mag, z: ruptureDurSec, w: hasEvent
     uniform vec4 uQuakeOpts;    // x: showShakeMap, y: showSiteVs30, z: isPlaying, w: reserved
-    uniform sampler2D uSatTex;  // Yakınlaşılan şehrin canlı ArcGIS uydu fotoğrafı (512x512)
-    uniform vec4 uSatBounds;    // x: lonW, y: lonE, z: latS, w: latN
-    uniform float uSatAlpha;    // 0..0.92 yakınlaştırma uydu harmanlama ağırlığı
-    uniform vec4 uAtmos;        // x: daylight (0.14..1.0), y: seasonMonth (1..12), z: drought (0..1), w: twilight (0..1)
-    uniform vec4 uTsunami;      // xy: seaSrcXZ, z: radiusWorld, w: alpha (0..1)
-    uniform vec4 uFire;         // xy: fireXZ, z: radiusWorld, w: intensity (0..1)
+    uniform sampler2D uSatTex;      // Yakınlaşılan şehrin canlı 1024x1024 ArcGIS uydu + OSM yol dokusu (TEXTURE0)
+    uniform vec4 uSatBounds;        // x: lonW, y: lonE, z: latS, w: latN
+    uniform float uSatAlpha;        // 0..0.96 yakınlaştırma uydu harmanlama ağırlığı
+    uniform sampler2D uSatWideTex;  // Geniş ufuk (~30km x 30km) 1024x1024 uydu arka planı (TEXTURE1)
+    uniform vec4 uSatWideBounds;    // x: lonW, y: lonE, z: latS, w: latN
+    uniform float uSatWideAlpha;    // 0..0.95 geniş uydu harmanlama ağırlığı
+    uniform vec4 uAtmos;            // x: daylight (0.14..1.0), y: seasonMonth (1..12), z: drought (0..1), w: twilight (0..1)
+    uniform vec4 uTsunami;          // xy: seaSrcXZ, z: radiusWorld, w: alpha (0..1)
+    uniform vec4 uFire;             // xy: fireXZ, z: radiusWorld, w: intensity (0..1)
 
     float hash21(vec2 p) {
       p = fract(p * vec2(123.34, 456.21));
@@ -389,19 +392,44 @@
       return fract(p.x * p.y);
     }
 
-    // Canlı uydu görüntüsü UV ve yumuşak eliptik kenar geçişi
+    // Çift katmanlı canlı uydu görüntüsü (30km geniş ufuk + 3.8km ultra-HD şehir çekirdeği)
     vec4 sampleCitySatellite(vec2 worldXZ) {
-      if (uSatAlpha <= 0.01 || abs(uGeoTime) > 0.45) return vec4(0.0);
+      if (abs(uGeoTime) > 0.45) return vec4(0.0);
+      if (uSatAlpha <= 0.01 && uSatWideAlpha <= 0.01) return vec4(0.0);
       float lon = worldXZ.x / 0.77769 + 35.25;
       float lat = 38.95 - worldXZ.y;
-      float u = (lon - uSatBounds.x) / max(0.001, uSatBounds.y - uSatBounds.x);
-      float v = (uSatBounds.w - lat) / max(0.001, uSatBounds.w - uSatBounds.z);
-      if (u <= 0.01 || u >= 0.99 || v <= 0.01 || v >= 0.99) return vec4(0.0);
-      float rad = length(vec2(u - 0.5, v - 0.5) * 2.0);
-      float feather = 1.0 - smoothstep(0.50, 0.97, rad);
-      if (feather <= 0.005) return vec4(0.0);
-      vec3 rgb = texture2D(uSatTex, vec2(u, v)).rgb;
-      return vec4(rgb, feather * uSatAlpha);
+      vec3 col = vec3(0.0);
+      float alpha = 0.0;
+
+      if (uSatWideAlpha > 0.01) {
+        float uw = (lon - uSatWideBounds.x) / max(0.001, uSatWideBounds.y - uSatWideBounds.x);
+        float vw = (uSatWideBounds.w - lat) / max(0.001, uSatWideBounds.w - uSatWideBounds.z);
+        if (uw > 0.005 && uw < 0.995 && vw > 0.005 && vw < 0.995) {
+          float radW = length(vec2(uw - 0.5, vw - 0.5) * 2.0);
+          float fW = (1.0 - smoothstep(0.68, 0.99, radW)) * uSatWideAlpha;
+          if (fW > 0.005) {
+            col = texture2D(uSatWideTex, vec2(uw, vw)).rgb;
+            alpha = fW;
+          }
+        }
+      }
+
+      if (uSatAlpha > 0.01) {
+        float u = (lon - uSatBounds.x) / max(0.001, uSatBounds.y - uSatBounds.x);
+        float v = (uSatBounds.w - lat) / max(0.001, uSatBounds.w - uSatBounds.z);
+        if (u > 0.005 && u < 0.995 && v > 0.005 && v < 0.995) {
+          float rad = length(vec2(u - 0.5, v - 0.5) * 2.0);
+          float fInner = (1.0 - smoothstep(0.72, 0.98, rad)) * uSatAlpha;
+          if (fInner > 0.005) {
+            vec3 hiRgb = texture2D(uSatTex, vec2(u, v)).rgb;
+            float blendHi = alpha > 0.01 ? clamp(fInner / max(alpha, fInner), 0.0, 1.0) : 1.0;
+            col = mix(col, hiRgb, blendHi);
+            alpha = max(alpha, fInner);
+          }
+        }
+      }
+
+      return vec4(col, alpha);
     }
 
     // Resmi USGS / AFAD ShakeMap MMI Renk Paleti
@@ -480,9 +508,9 @@
         float stormDim = (1.0 - localRain * 0.22 + uLightning * rainMask * 0.45) * mix(0.26, 1.0, daylight);
         vec3 finalSea = ((seaBase + shoreGlow) * vignette * stormDim) * mix(vec3(0.75, 0.85, 1.0), sunTint, 0.55) + sunTint * spec;
 
-        // Kıyı şehirlerine yakınlaşınca gerçek uydu kıyı şeridi & Boğaz/Körfez dokusu yumuşakça belirir
+        // Kıyı şehirlerine yakınlaşınca gerçek uydu kıyı şeridi & Boğaz/Körfez dokusu netleşir
         if (satSample.a > 0.01) {
-          finalSea = mix(finalSea, satSample.rgb * stormDim + sunTint * (spec * 0.45), clamp(satSample.a * 0.84, 0.0, 0.84));
+          finalSea = mix(finalSea, satSample.rgb * stormDim + sunTint * (spec * 0.35), clamp(satSample.a * 0.96, 0.0, 0.96));
         }
 
         // Denizde yalnızca hissedilen bölge içi ince S-dalgası geçiş izi
@@ -523,7 +551,7 @@
           lakeCol = mix(lakeCol, saltCrust, clamp(dryRim * 0.85, 0.0, 0.85));
         }
         if (satSample.a > 0.01) {
-          lakeCol = mix(lakeCol, satSample.rgb * mix(0.32, 1.0, daylight), clamp(satSample.a * 0.72, 0.0, 0.72));
+          lakeCol = mix(lakeCol, satSample.rgb * mix(0.32, 1.0, daylight), clamp(satSample.a * 0.84, 0.0, 0.84));
         }
         gl_FragColor = vec4(lakeCol, 1.0);
         return;
@@ -554,7 +582,7 @@
 
         // Yakınlaşılan şehrin canlı ArcGIS uydu görüntüsünü 3D kabartma üzerine giydir
         if (satSample.a > 0.01) {
-          baseCol = mix(baseCol, satSample.rgb * 1.08, clamp(satSample.a, 0.0, 0.92));
+          baseCol = mix(baseCol, satSample.rgb * 1.06, clamp(satSample.a, 0.0, 0.96));
         }
       }
 
@@ -671,6 +699,8 @@
     uniform float uGeoTime;
     uniform vec4 uQuake;        // x: elapsedSec, y: mag, z: ruptureDurSec, w: hasEvent
     uniform vec4 uQuakeOpts;    // x: showShakeMap, y: showSiteVs30, z: isPlaying, w: reserved
+    uniform vec4 uOsmBounds;    // x: lonW, y: lonE, z: latS, w: latN (gerçek OSM 3D yaması)
+    uniform float uOsmActive;   // 1.0 iken OSM yaması içindeki sentetik LOD-1 küpler gizlenir
 
     varying vec3 vNormal;
     varying vec3 vColor;
@@ -699,15 +729,16 @@
       float paleoElevM = baseElevM * upliftScale - tethysDropM;
 
       float modernMask = 1.0 - smoothstep(1.5, 6.5, abs(t));
-      float aboveSea = step(0.0, paleoElevM);
+      float tier = aCityInfo.w;
+      float isBridgeTier = step(7.55, tier) * step(tier, 7.70);
+      float aboveSea = max(step(-5.0, paleoElevM), isBridgeTier);
       float visScale = modernMask * aboveSea;
 
       float groundY = max(0.0, (paleoElevM / 1000.0) * 0.088) * uExag;
       vec3 worldCenter = vec3(aCenter.x + dx, groundY, aCenter.z + dz);
 
-      // Çoklu Detay Düzeyi (Multi-LOD): Uzaktan sade şehir işaretleri, yakınlaştıkça gerçek mahalleler ve uydu yapıları yükselir!
+      // Çoklu Detay Düzeyi (Multi-LOD): Uzak siluet -> İlçe yayılımı -> Gerçek OSM 3D binalar & yollar
       float camDist = length(uEye - worldCenter);
-      float tier = aCityInfo.w;
       vec3 lodScale = vec3(1.0);
       if (tier < 0.35) {
         // LOD-0 Uzak siluet: yakından yavaşça geri çekilerek detaylı binaların önünü açar
@@ -715,22 +746,43 @@
         float distGrow = clamp(camDist / 10.5, 0.72, 1.18);
         lodScale = vec3(farW * distGrow);
       } else if (tier < 0.95) {
-        // Simge mimari anıtlar (Köprü, Ayasofya, Galata, Anıtkabir, Atakule, Bayraklı): her mesafede görünür
-        float markS = mix(1.05, 0.85, smoothstep(3.2, 11.5, camDist));
+        // Simge mimari anıtlar: uzak/orta mesafede görünür, sokak düzeyinde gerçek OSM ayak izlerine yol açar
+        float markS = mix(1.0, 0.85, smoothstep(3.2, 11.5, camDist));
+        if (uOsmActive > 0.5) {
+          float inLon = step(uOsmBounds.x, aCityInfo.y) * step(aCityInfo.y, uOsmBounds.y);
+          float inLat = step(uOsmBounds.z, aCityInfo.x) * step(aCityInfo.x, uOsmBounds.w);
+          markS *= mix(1.0, smoothstep(0.14, 0.42, camDist), inLon * inLat);
+        }
         lodScale = vec3(markS);
       } else if (tier < 3.95) {
-        // LOD-1 Gerçek coğrafi ilçe & mahalle yayılımı: yaklaştıkça topraktan yükselir
+        // LOD-1 Sentetik ilçe yayılımı: gerçek OSM binaları yüklendiğinde yama ve yakın çevresindeki küpler temizce gizlenir
         float near1 = smoothstep(8.6, 3.6, camDist);
+        if (uOsmActive > 0.5) {
+          float pad = 0.035;
+          float inLon = step(uOsmBounds.x - pad, aCityInfo.y) * step(aCityInfo.y, uOsmBounds.y + pad);
+          float inLat = step(uOsmBounds.z - pad, aCityInfo.x) * step(aCityInfo.x, uOsmBounds.w + pad);
+          near1 *= (1.0 - inLon * inLat) * smoothstep(0.32, 0.95, camDist);
+        }
         lodScale = vec3(mix(0.55, 1.0, near1) * step(0.01, near1), near1, mix(0.55, 1.0, near1) * step(0.01, near1));
+      } else if (tier < 5.95) {
+        // LOD-2 GERÇEK OpenStreetMap 3D binaları (tam ayak izi korunur, yükseklik yumuşak yükselir)
+        float nearOsm = smoothstep(2.4, 0.55, camDist);
+        float on = step(0.01, nearOsm);
+        lodScale = vec3(on, nearOsm, on);
+      } else if (tier < 6.95) {
+        // Yedek uydu pikselinden çıkarılan binalar (çevrimdışı veya orta zoomda)
+        float near2 = smoothstep(5.2, 2.0, camDist);
+        float on2 = step(0.01, near2);
+        lodScale = vec3(mix(0.55, 1.0, near2) * on2, near2, mix(0.55, 1.0, near2) * on2);
       } else {
-        // LOD-2 Canlı uydu fotoğrafı pikselinden çıkarılan mikro yapılar: yakın şehir görünümünde ortaya çıkar
-        float near2 = smoothstep(5.4, 2.4, camDist);
-        lodScale = vec3(mix(0.55, 1.0, near2) * step(0.01, near2), near2, mix(0.55, 1.0, near2) * step(0.01, near2));
+        // Gerçek OSM 3D karayolu, otoyol, bulvar, köprü ve demiryolu şeritleri
+        float roadOn = step(camDist, 5.4);
+        lodScale = vec3(roadOn);
       }
 
       vec3 local = aLocalPos * lodScale * visScale;
       float stress = 0.0;
-      if (uQuake.w > 0.5 && visScale > 0.05 && lodScale.y > 0.05 && aCitySeismic.x > 4.2) {
+      if (uQuake.w > 0.5 && visScale > 0.05 && lodScale.y > 0.05 && tier < 6.95 && aCitySeismic.x > 4.2) {
         float dtS = uQuake.x - aCitySeismic.y;
         float arrived = smoothstep(-0.8, 1.6, dtS);
         float softSoil = 1.0 - aCitySeismic.w;
@@ -742,7 +794,8 @@
           float env = arrived * exp(-max(0.0, dtS) / codaDur);
           float pgaClamped = clamp(aCitySeismic.z, 0.0, 1.35);
           float natFreq = mix(24.0, 11.5, clamp(aCityInfo.z * 0.55 + softSoil * 0.45, 0.0, 1.0));
-          float swayAmp = env * (0.005 + 0.026 * sqrt(pgaClamped)) * aCityInfo.z;
+          float swayScale = (tier >= 4.0 && tier < 5.95) ? 0.14 : 1.0;
+          float swayAmp = env * (0.005 + 0.026 * sqrt(pgaClamped)) * aCityInfo.z * swayScale;
           local.x += sin(uTime * natFreq + aCityInfo.x * 13.0) * swayAmp;
           local.z += cos(uTime * (natFreq * 0.91) + aCityInfo.y * 17.0) * swayAmp;
         }
@@ -795,7 +848,7 @@
       vec3 sunDir = normalize(uSunDir);
       vec3 fillDir = normalize(vec3(-uSunDir.x * 0.6, 0.65, -uSunDir.z * 0.6 + 0.3));
       vec3 viewDir = normalize(uEye - vWorldPos);
-      vec3 n = normalize(vNormal);
+      vec3 n = normalize(vNormal + vec3(0.0, 0.0001, 0.0));
       vec3 sunTint = mix(mix(vec3(0.46, 0.62, 0.94), vec3(1.0, 0.99, 0.96), daylight), vec3(1.0, 0.60, 0.30), twilight * 0.78);
 
       float rainMask = 0.0;
@@ -807,11 +860,52 @@
       }
       float localRain = uRain.x * rainMask;
 
-      // Bina tabanında doğal temas gölgesi (Ambient Occlusion)
-      float baseAO = mix(0.68, 1.0, smoothstep(-0.002, 0.014, vLocalPos.y));
+      // 3D GERÇEK OSM KARAYOLU, OTOYOL, KÖPRÜ & RAYLI SİSTEM ŞERİDİ
+      if (tier >= 6.95) {
+        bool isMotorway = (tier >= 7.35 && tier < 7.52);
+        bool isBridge = (tier >= 7.55 && tier < 7.72);
+        bool isRail = (tier >= 7.75);
+        float grain = (cHash(floor(vWorldPos.xz * 2400.0)) - 0.5) * 0.05;
+        vec3 roadCol = vColor + vec3(grain);
+        if (isMotorway) {
+          float stripe = smoothstep(0.65, 0.95, sin((vWorldPos.x + vWorldPos.z) * 1800.0) * 0.5 + 0.5);
+          roadCol = mix(roadCol, vec3(0.76, 0.58, 0.22), stripe * 0.24);
+        } else if (isRail) {
+          float tie = step(0.5, fract((vWorldPos.x + vWorldPos.z) * 1400.0));
+          roadCol = mix(roadCol * 0.68, vec3(0.66, 0.76, 0.88), tie * 0.35);
+        }
+        if (localRain > 0.01) {
+          roadCol *= mix(1.0, 0.68, localRain * 0.75);
+        }
 
-      // Yakınlaştıkça beliren prosedürel mimari cephe (kat çizgileri, cam/pencere ızgarası, çatı parapeti)
-      float detailFade = smoothstep(6.2, 2.0, camDist);
+        vec3 rEmissive = vec3(0.0);
+        if (nightGlow > 0.01 && !isRail) {
+          float lampWave = sin(vWorldPos.x * 920.0 + vWorldPos.z * 920.0) * 0.5 + 0.5;
+          float lampPool = smoothstep(0.38, 0.98, lampWave);
+          vec3 lampCol = isBridge ? vec3(1.0, 0.90, 0.72) : (isMotorway ? vec3(1.0, 0.74, 0.28) : vec3(1.0, 0.66, 0.26));
+          float boost = isBridge ? 0.58 : (isMotorway ? 0.78 : 0.48);
+          rEmissive = lampCol * nightGlow * boost * (0.30 + 0.70 * lampPool);
+        }
+
+        float rDiff = max(dot(n, sunDir), 0.0);
+        float rLight = clamp(mix(0.18, 0.48, daylight) + rDiff * mix(0.22, 0.58, daylight), 0.14, 1.15);
+        rLight *= (1.0 - localRain * 0.20);
+        rLight += uLightning * rainMask * 0.45;
+        vec3 rHalf = normalize(sunDir + viewDir + vec3(0.0, 0.0001, 0.0));
+        float rSpec = pow(max(dot(n, rHalf), 0.0001), 42.0) * (0.06 + localRain * 0.34) * mix(0.25, 1.0, daylight);
+        vec3 rOut = clamp(roadCol * rLight * sunTint + sunTint * rSpec + rEmissive, 0.0, 1.8);
+        gl_FragColor = vec4(rOut, 1.0);
+        return;
+      }
+
+      bool isRealOsm = (tier >= 3.95 && tier < 5.95);
+      // Bina tabanında doğal temas gölgesi (Ambient Occlusion)
+      float baseAO = isRealOsm
+        ? mix(0.76, 1.0, smoothstep(-0.0002, 0.0009, vLocalPos.y))
+        : mix(0.68, 1.0, smoothstep(-0.002, 0.014, vLocalPos.y));
+
+      // Yakınlaştıkça beliren prosedürel mimari cephe (kat çizgileri, cam/pencere ızgarası, çatı dokusu)
+      float detailFade = isRealOsm ? smoothstep(2.4, 0.45, camDist) : smoothstep(6.2, 2.0, camDist);
       vec3 matCol = vColor;
       float extraSpec = 0.0;
       vec3 emissive = vec3(0.0);
@@ -824,12 +918,12 @@
           // Dikey bina cephesi: katlar & pencereler
           float uCoord = abs(n.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
           float vCoord = max(0.0, vLocalPos.y);
-          float uFreq = isGlass ? 420.0 : 340.0;
-          float vFreq = isGlass ? 210.0 : 185.0;
+          float uFreq = isRealOsm ? (isGlass ? 2600.0 : 2100.0) : (isGlass ? 420.0 : 340.0);
+          float vFreq = isRealOsm ? (isGlass ? 2300.0 : 1950.0) : (isGlass ? 210.0 : 185.0);
           vec2 cell = vec2(uCoord * uFreq, vCoord * vFreq);
           vec2 fCell = fract(cell);
           vec2 idCell = floor(cell);
-          float rnd = cHash(idCell + floor(vWorldPos.xz * 20.0));
+          float rnd = cHash(idCell + floor(vWorldPos.xz * (isRealOsm ? 180.0 : 20.0)));
 
           float winMask = step(0.16, fCell.x) * step(fCell.x, 0.84) * step(0.22, fCell.y) * step(fCell.y, 0.78);
           float floorBand = 1.0 - smoothstep(0.0, 0.14, abs(fCell.y - 0.06));
@@ -859,22 +953,22 @@
             }
           }
         } else if (n.y >= 0.85) {
-          // Düz çatı dokusu & hafif mekanik kat izi
-          float roofNoise = cHash(floor(vWorldPos.xz * 260.0));
-          matCol = mix(matCol, matCol * (0.86 + roofNoise * 0.16), detailFade * 0.55);
+          // Gerçek poligon çatı dokusu & mekanik çatı detayı
+          float roofNoise = cHash(floor(vWorldPos.xz * (isRealOsm ? 1400.0 : 260.0)));
+          matCol = mix(matCol, matCol * (0.88 + roofNoise * 0.16), detailFade * 0.55);
         }
       }
 
       // Gece genel bakışta (81 il silueti & Boğaz/Çanakkale köprüleri + anıtlar) sıcak şehir ışıkları
       if (nightGlow > 0.01) {
-        float urbanNoise = cHash(floor(vWorldPos.xz * 42.0));
+        float urbanNoise = cHash(floor(vWorldPos.xz * (isRealOsm ? 280.0 : 42.0)));
         if (isLandmark) {
           vec3 markCol = vColor.r > 0.75 ? vec3(1.0, 0.42, 0.34) : vec3(1.0, 0.84, 0.46);
           emissive += markCol * nightGlow * 0.68;
         } else {
           float farMix = mix(0.28, 1.0, 1.0 - detailFade);
           vec3 cityNightCol = mix(vec3(1.0, 0.68, 0.26), vec3(1.0, 0.88, 0.58), urbanNoise);
-          float heightGlow = smoothstep(-0.002, 0.045, vLocalPos.y);
+          float heightGlow = smoothstep(-0.002, isRealOsm ? 0.004 : 0.045, vLocalPos.y);
           emissive += cityNightCol * nightGlow * farMix * (0.42 + 0.45 * heightGlow) * (0.65 + 0.35 * urbanNoise);
         }
       }
@@ -1193,6 +1287,9 @@
         uSatTex: gl.getUniformLocation(this.progTerrain, "uSatTex"),
         uSatBounds: gl.getUniformLocation(this.progTerrain, "uSatBounds"),
         uSatAlpha: gl.getUniformLocation(this.progTerrain, "uSatAlpha"),
+        uSatWideTex: gl.getUniformLocation(this.progTerrain, "uSatWideTex"),
+        uSatWideBounds: gl.getUniformLocation(this.progTerrain, "uSatWideBounds"),
+        uSatWideAlpha: gl.getUniformLocation(this.progTerrain, "uSatWideAlpha"),
         uAtmos: gl.getUniformLocation(this.progTerrain, "uAtmos"),
         uTsunami: gl.getUniformLocation(this.progTerrain, "uTsunami"),
         uFire: gl.getUniformLocation(this.progTerrain, "uFire"),
@@ -1216,6 +1313,8 @@
         uQuake: gl.getUniformLocation(this.progCity, "uQuake"),
         uQuakeOpts: gl.getUniformLocation(this.progCity, "uQuakeOpts"),
         uAtmos: gl.getUniformLocation(this.progCity, "uAtmos"),
+        uOsmBounds: gl.getUniformLocation(this.progCity, "uOsmBounds"),
+        uOsmActive: gl.getUniformLocation(this.progCity, "uOsmActive"),
         aLocalPos: gl.getAttribLocation(this.progCity, "aLocalPos"),
         aCenter: gl.getAttribLocation(this.progCity, "aCenter"),
         aNormal: gl.getAttribLocation(this.progCity, "aNormal"),
@@ -1231,7 +1330,7 @@
         aLinePos: gl.getAttribLocation(this.progLine, "aLinePos")
       };
 
-      // Canlı ArcGIS uydu kaplaması (TEXTURE0) ve LOD-2 uydu bina tamponları
+      // Canlı ArcGIS uydu + OSM yol kaplaması (TEXTURE0, 1024x1024 mipmap) ve gerçek OSM 3D bina/yol tamponları
       this.satTex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, this.satTex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1245,8 +1344,28 @@
       this.satActiveKey = null;
       this.satActiveCity = null;
       this.satBuildingCount = 0;
+      this.osmRoadSegCount = 0;
+      this.osmHasRealBuildings = false;
+      this.osmZoomLoaded = 0;
+      this.osmLabels = [];
       this.satCache = new Map();
       this.satInFlight = new Set();
+
+      // Geniş ufuk (~30km x 30km) 1024x1024 ArcGIS uydu arka planı (TEXTURE1, mipmap)
+      this.satWideTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.satWideTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+      this.satWideBounds = [0, 1, 0, 1];
+      this.satWideAlpha = 0.0;
+      this.satWideReadyKey = null;
+      this.satWideActiveKey = null;
+      this.satWideCache = new Map();
+      this.satWideInFlight = new Set();
+
       this.satCityVertCount = 0;
       this.bufSatCityLocalPos = gl.createBuffer();
       this.bufSatCityCenters = gl.createBuffer();
@@ -1255,6 +1374,16 @@
       this.bufSatCityTectonics = gl.createBuffer();
       this.bufSatCityInfos = gl.createBuffer();
       this.bufSatCitySeismic = gl.createBuffer();
+
+      // Gerçek OSM 3D karayolu / bulvar / otoyol / köprü / raylı sistem şerit tamponları
+      this.osmRoadVertCount = 0;
+      this.bufOsmRoadLocalPos = gl.createBuffer();
+      this.bufOsmRoadCenters = gl.createBuffer();
+      this.bufOsmRoadNormals = gl.createBuffer();
+      this.bufOsmRoadColors = gl.createBuffer();
+      this.bufOsmRoadTectonics = gl.createBuffer();
+      this.bufOsmRoadInfos = gl.createBuffer();
+      this.bufOsmRoadSeismic = gl.createBuffer();
     }
 
     _sampleBaseElevNorm(lat, lon) {
@@ -1273,6 +1402,33 @@
       const e11 = Math.max(0, this.grid.elev[r1][c1]);
       const e = (1 - dr) * ((1 - dc) * e00 + dc * e01) + dr * ((1 - dc) * e10 + dc * e11);
       return (e / 1000.0) * HEIGHT_UNIT;
+    }
+
+    /**
+     * 340x160 3D arazi ağının (i00-i01-i10 / i01-i11-i10) üçgen düzlemiyle birebir örtüşen
+     * barisentrik yüzey yüksekliği; 3D yol şeritleri ve gerçek OSM binaları eğimli yamaçlara tam oturur.
+     */
+    _sampleSurfaceElevNorm(lat, lon) {
+      const { bbox, rows, cols, mask, elev } = this.grid;
+      const rf = Math.max(0, Math.min(rows - 1, ((lat - bbox.lat_min) / (bbox.lat_max - bbox.lat_min)) * (rows - 1)));
+      const cf = Math.max(0, Math.min(cols - 1, ((lon - bbox.lon_min) / (bbox.lon_max - bbox.lon_min)) * (cols - 1)));
+      const r0 = Math.min(rows - 2, Math.floor(rf));
+      const c0 = Math.min(cols - 2, Math.floor(cf));
+      const r1 = r0 + 1;
+      const c1 = c0 + 1;
+      const dr = rf - r0;
+      const dc = cf - c0;
+
+      const nodeY = (r, c) => (mask[r][c] > 0 ? (Math.max(0, elev[r][c]) / 1000.0) * HEIGHT_UNIT : -0.008);
+      const y00 = nodeY(r0, c0);
+      const y01 = nodeY(r0, c1);
+      const y10 = nodeY(r1, c0);
+      const y11 = nodeY(r1, c1);
+
+      if (dr + dc <= 1.0) {
+        return y00 + dc * (y01 - y00) + dr * (y10 - y00);
+      }
+      return y11 + (1.0 - dc) * (y10 - y11) + (1.0 - dr) * (y01 - y11);
     }
 
     _buildTerrainMesh() {
@@ -1462,20 +1618,28 @@
       this.satReadyKey = key;
       this.satBounds = entry.bounds;
       this.satActiveCity = entry.city;
-      this.satBuildingCount = entry.mesh?.buildingCount || 0;
+      this.satBuildingCount = entry.buildingMesh?.buildingCount || 0;
+      this.osmRoadSegCount = entry.roadMesh?.roadSegCount || 0;
+      this.osmHasRealBuildings = Boolean(entry.isRealOsm && entry.buildingMesh?.vertexCount > 0);
+      this.osmZoomLoaded = entry.osmZoom || 12;
+      this.osmLabels = entry.labels || [];
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.satTex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, entry.canvas);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
 
-      if (entry.mesh && entry.mesh.vertexCount > 0) {
-        const m = entry.mesh;
+      const upload = (buf, data) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      };
+
+      if (entry.buildingMesh && entry.buildingMesh.vertexCount > 0) {
+        const m = entry.buildingMesh;
         this.satCityVertCount = m.vertexCount;
-        const upload = (buf, data) => {
-          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-          gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-        };
         upload(this.bufSatCityLocalPos, m.localPos);
         upload(this.bufSatCityCenters, m.centers);
         upload(this.bufSatCityNormals, m.normals);
@@ -1486,46 +1650,55 @@
       } else {
         this.satCityVertCount = 0;
       }
+
+      if (entry.roadMesh && entry.roadMesh.vertexCount > 0) {
+        const r = entry.roadMesh;
+        this.osmRoadVertCount = r.vertexCount;
+        upload(this.bufOsmRoadLocalPos, r.localPos);
+        upload(this.bufOsmRoadCenters, r.centers);
+        upload(this.bufOsmRoadNormals, r.normals);
+        upload(this.bufOsmRoadColors, r.colors);
+        upload(this.bufOsmRoadTectonics, r.tectonics);
+        upload(this.bufOsmRoadInfos, r.cityInfos);
+        upload(this.bufOsmRoadSeismic, new Float32Array(r.vertexCount * 4));
+      } else {
+        this.osmRoadVertCount = 0;
+      }
     }
 
-    _loadSatelliteCity(key, centerLat, centerLon, cityObj, zoomLevel) {
+    _loadSatelliteCity(key, osmZ, tx0, ty0, cityObj) {
       if (this.satInFlight.has(key)) return;
       this.satInFlight.add(key);
 
-      const z = zoomLevel;
-      const n = Math.pow(2, z);
-      const tx = Math.floor(((centerLon + 180) / 360) * n);
-      const latRad = (centerLat * Math.PI) / 180;
-      const ty = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+      // 2x2 OSM vektör bloğu [tx0..tx0+1, ty0..ty0+1] == (osmZ+1) seviyesinde 4x4 (1024x1024) ArcGIS uydu mozağiyle birebir örtüşür!
+      const nOsm = Math.pow(2, osmZ);
+      const tileLon = (x) => (x / nOsm) * 360 - 180;
+      const tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / nOsm))) * 180) / Math.PI;
+      const bounds = [tileLon(tx0), tileLon(tx0 + 2), tileLat(ty0 + 2), tileLat(ty0)];
 
-      const tileLon = (x) => (x / n) * 360 - 180;
-      const tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
-      const bounds = [tileLon(tx - 1), tileLon(tx + 2), tileLat(ty + 2), tileLat(ty - 1)];
+      const satZ = osmZ + 1;
+      const sx0 = tx0 * 2;
+      const sy0 = ty0 * 2;
 
-      const canvas = document.createElement("canvas");
-      canvas.width = 512;
-      canvas.height = 512;
-      const ctx2d = canvas.getContext("2d", { willReadFrequently: true });
-      const tileDraw = 512 / 3;
+      const rawSatCanvas = document.createElement("canvas");
+      rawSatCanvas.width = 1024;
+      rawSatCanvas.height = 1024;
+      const rawCtx = rawSatCanvas.getContext("2d", { willReadFrequently: true });
+      rawCtx.fillStyle = "#1a222c";
+      rawCtx.fillRect(0, 0, 1024, 1024);
 
-      const jobs = [];
-      let loadedTiles = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty + dy}/${tx + dx}`;
-          jobs.push(
+      const satJobs = [];
+      let loadedSatTiles = 0;
+      for (let dy = 0; dy < 4; dy++) {
+        for (let dx = 0; dx < 4; dx++) {
+          const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${satZ}/${sy0 + dy}/${sx0 + dx}`;
+          satJobs.push(
             new Promise((resolve) => {
               const img = new Image();
               img.crossOrigin = "anonymous";
               img.onload = () => {
-                ctx2d.drawImage(
-                  img,
-                  Math.floor((dx + 1) * tileDraw),
-                  Math.floor((dy + 1) * tileDraw),
-                  Math.ceil(tileDraw) + 1,
-                  Math.ceil(tileDraw) + 1
-                );
-                loadedTiles++;
+                rawCtx.drawImage(img, dx * 256, dy * 256, 256, 256);
+                loadedSatTiles++;
                 resolve();
               };
               img.onerror = () => resolve();
@@ -1535,23 +1708,77 @@
         }
       }
 
-      Promise.all(jobs).then(() => {
-        this.satInFlight.delete(key);
-        if (loadedTiles < 5) return;
-        const mesh = window.EarthSim?.buildSatelliteCityMesh
-          ? window.EarthSim.buildSatelliteCityMesh(
-              canvas,
-              bounds,
-              this.grid,
-              (lat, lon) => this._sampleBaseElevNorm(lat, lon),
-              lonToX,
-              latToZ,
-              cityObj
-            )
-          : null;
+      const osmPromise = window.OsmCityEngine?.fetchOsmTileBlock
+        ? window.OsmCityEngine.fetchOsmTileBlock(osmZ, tx0, ty0)
+        : Promise.resolve([]);
 
-        const entry = { canvas, bounds, mesh, city: cityObj };
-        if (this.satCache.size >= 6) {
+      Promise.all([Promise.all(satJobs), osmPromise]).then(([, osmTiles]) => {
+        this.satInFlight.delete(key);
+        const hasSat = loadedSatTiles >= 8;
+        const hasOsm = Array.isArray(osmTiles) && osmTiles.length > 0;
+        if (!hasSat && !hasOsm) return;
+
+        // Ham uydu kopyasını çatı rengi örneklemesi için koru; son kaplama tuvaline gerçek OSM sokak/bulvar/otoyol ağını işle
+        const displayCanvas = document.createElement("canvas");
+        displayCanvas.width = 1024;
+        displayCanvas.height = 1024;
+        const dispCtx = displayCanvas.getContext("2d");
+        dispCtx.drawImage(rawSatCanvas, 0, 0);
+
+        if (hasOsm && window.OsmCityEngine?.renderOsmRoadsToCanvas) {
+          window.OsmCityEngine.renderOsmRoadsToCanvas(dispCtx, osmTiles, tx0, ty0, 1024, osmZ);
+        }
+
+        let buildingMesh = null;
+        let roadMesh = null;
+        let labels = [];
+        let isRealOsm = false;
+
+        if (hasOsm && window.OsmCityEngine?.buildRealOsmCityData) {
+          const osmRes = window.OsmCityEngine.buildRealOsmCityData(
+            osmTiles,
+            hasSat ? rawSatCanvas : null,
+            tx0,
+            ty0,
+            osmZ,
+            bounds,
+            (lat, lon) => this._sampleSurfaceElevNorm(lat, lon),
+            lonToX,
+            latToZ,
+            window.EarthSim?.computeTectonicWeights || null
+          );
+          if (osmRes) {
+            buildingMesh = osmRes.buildingMesh;
+            roadMesh = osmRes.roadMesh;
+            labels = osmRes.labels || [];
+            isRealOsm = Boolean(buildingMesh && buildingMesh.vertexCount > 0);
+          }
+        }
+
+        // Çevrimdışı veya z=12 bölgesel görünümde yedek uydu-piksel 3D binaları üret
+        if (!buildingMesh && hasSat && window.EarthSim?.buildSatelliteCityMesh) {
+          buildingMesh = window.EarthSim.buildSatelliteCityMesh(
+            rawSatCanvas,
+            bounds,
+            this.grid,
+            (lat, lon) => this._sampleSurfaceElevNorm(lat, lon),
+            lonToX,
+            latToZ,
+            cityObj
+          );
+        }
+
+        const entry = {
+          canvas: displayCanvas,
+          bounds,
+          buildingMesh,
+          roadMesh,
+          labels,
+          isRealOsm,
+          osmZoom: osmZ,
+          city: cityObj
+        };
+        if (this.satCache.size >= 8) {
           const oldest = this.satCache.keys().next().value;
           this.satCache.delete(oldest);
         }
@@ -1562,19 +1789,112 @@
       });
     }
 
+    _applyWideSatelliteEntry(key, entry) {
+      if (!this.gl || !entry) return;
+      const gl = this.gl;
+      this.satWideBounds = entry.bounds;
+      this.satWideReadyKey = key;
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.satWideTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, entry.canvas);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+
+    _loadWideSatelliteBackdrop(key, wx0, wy0) {
+      if (this.satWideInFlight.has(key)) return;
+      this.satWideInFlight.add(key);
+
+      const wideZ = 12;
+      const nW = Math.pow(2, wideZ);
+      const tileLon = (x) => (x / nW) * 360 - 180;
+      const tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / nW))) * 180) / Math.PI;
+      const bounds = [tileLon(wx0), tileLon(wx0 + 4), tileLat(wy0 + 4), tileLat(wy0)];
+
+      const canvas = document.createElement("canvas");
+      canvas.width = 1024;
+      canvas.height = 1024;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#182420";
+      ctx.fillRect(0, 0, 1024, 1024);
+
+      const jobs = [];
+      let loaded = 0;
+      for (let dy = 0; dy < 4; dy++) {
+        for (let dx = 0; dx < 4; dx++) {
+          const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${wideZ}/${wy0 + dy}/${wx0 + dx}`;
+          jobs.push(
+            new Promise((resolve) => {
+              const img = new Image();
+              img.crossOrigin = "anonymous";
+              img.onload = () => {
+                ctx.drawImage(img, dx * 256, dy * 256, 256, 256);
+                loaded++;
+                resolve();
+              };
+              img.onerror = () => resolve();
+              img.src = url;
+            })
+          );
+        }
+      }
+
+      Promise.all(jobs).then(() => {
+        this.satWideInFlight.delete(key);
+        if (loaded < 8) return;
+        const entry = { canvas, bounds };
+        if (this.satWideCache.size >= 8) {
+          const oldest = this.satWideCache.keys().next().value;
+          this.satWideCache.delete(oldest);
+        }
+        this.satWideCache.set(key, entry);
+        if (this.satWideActiveKey === key) {
+          this._applyWideSatelliteEntry(key, entry);
+        }
+      });
+    }
+
+    _updateWideSatelliteBackdrop(tLat, tLon) {
+      const n12 = 4096;
+      const fx12 = ((tLon + 180) / 360) * n12;
+      const rad = (tLat * Math.PI) / 180;
+      const fy12 = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n12;
+      const wx0 = Math.floor(fx12 - 1.5);
+      const wy0 = Math.floor(fy12 - 1.5);
+      const wideKey = `wide_12_${wx0}_${wy0}`;
+      if (this.satWideActiveKey === wideKey) return;
+      this.satWideActiveKey = wideKey;
+      if (this.satWideCache.has(wideKey)) {
+        this._applyWideSatelliteEntry(wideKey, this.satWideCache.get(wideKey));
+      } else {
+        this._loadWideSatelliteBackdrop(wideKey, wx0, wy0);
+      }
+    }
+
     _updateSatelliteCityDetail() {
-      const wantDetail = this.showCities && this.cam.dist < 5.35 && Math.abs(this.geoTimeMy) < 0.45;
+      const effDist = Math.min(this.cam.dist, this.cam.goalDist);
+      const wantDetail = this.showCities && effDist < 5.35 && Math.abs(this.geoTimeMy) < 0.45;
       const targetAlpha = wantDetail && this.satReadyKey
-        ? Math.max(0, Math.min(0.90, ((5.25 - this.cam.dist) / 2.65) * 0.90))
+        ? Math.max(0, Math.min(0.96, ((5.25 - this.cam.dist) / 2.2) * 0.96))
         : 0.0;
-      this.satAlpha += (targetAlpha - this.satAlpha) * 0.14;
+      const targetWideAlpha = wantDetail && this.satWideReadyKey
+        ? Math.max(0, Math.min(0.95, ((5.35 - this.cam.dist) / 2.2) * 0.95))
+        : 0.0;
+      this.satAlpha += (targetAlpha - this.satAlpha) * 0.22;
+      this.satWideAlpha += (targetWideAlpha - this.satWideAlpha) * 0.22;
       if (!wantDetail) return;
 
-      const tLat = zToLat(this.cam.target[2]);
-      const tLon = xToLon(this.cam.target[0]);
+      const tLat = zToLat(this.cam.goalTarget[2]);
+      const tLon = xToLon(this.cam.goalTarget[0]);
       if (tLat < 35.4 || tLat > 42.4 || tLon < 25.4 || tLon > 45.2) return;
 
-      // Kamera hedefine 36 km içinde bir il merkezi varsa ona, yoksa yerel uydu karesine odaklan
+      // Geniş ~30km x 30km uydu ufku katmanı (TEXTURE1) -> şehrin çevresinde boş tek renk zemin kalmaz
+      this._updateWideSatelliteBackdrop(tLat, tLon);
+
       let nearest = null;
       let bestD = 1e9;
       for (const pv of this.provinces || []) {
@@ -1584,31 +1904,31 @@
           nearest = pv;
         }
       }
+      const cityObj = nearest && bestD <= 45 ? nearest : { id: nearest?.id || 0, name: nearest?.name || "Seçili Bölge" };
 
-      const megaIds = new Set([34, 6, 35, 16, 7, 1, 42]);
-      let key, cLat, cLon, cityObj, zoomLevel;
-      if (nearest && bestD <= 36) {
-        key = `prov_${nearest.id}`;
-        cLat = nearest.lat;
-        cLon = nearest.lon;
-        cityObj = nearest;
-        zoomLevel = megaIds.has(nearest.id) ? 11 : 12;
-      } else {
-        const qLat = Math.round(tLat * 6) / 6;
-        const qLon = Math.round(tLon * 6) / 6;
-        key = `loc_${qLat.toFixed(2)}_${qLon.toFixed(2)}`;
-        cLat = qLat;
-        cLon = qLon;
-        cityObj = nearest || { id: 0, name: "Seçili Bölge" };
-        zoomLevel = 12;
-      }
+      // 3 kademeli uyarlanabilir şehir çözünürlüğü (hedef uzaklığına göre uçuş başında anında başlar):
+      //  - goalDist < 0.65 -> z=14 OSM (2.100 gerçek bina + tam sokak/bulvar/köprü ağı) + z=15 1024x1024 uydu
+      //  - goalDist < 1.65 -> z=13 OSM (850 gerçek bina + tüm ilçe yolları) + z=14 1024x1024 uydu
+      //  - goalDist < 5.35 -> z=12 OSM (tüm şehir otoyol/çevre yolu/köprü ağı) + z=13 1024x1024 uydu
+      const osmZ = this.cam.goalDist < 0.65 ? 14 : this.cam.goalDist < 1.65 ? 13 : 12;
 
+      // Kamera hedefini 2x2 karo bloğunun tam ortasına hizala (dikiş çizgisinden uzak!)
+      const focusLat = osmZ === 12 && nearest && bestD <= 18 ? nearest.lat : tLat;
+      const focusLon = osmZ === 12 && nearest && bestD <= 18 ? nearest.lon : tLon;
+      const n = Math.pow(2, osmZ);
+      const fx = ((focusLon + 180) / 360) * n;
+      const rad = (focusLat * Math.PI) / 180;
+      const fy = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
+      const tx0 = Math.floor(fx - 0.5);
+      const ty0 = Math.floor(fy - 0.5);
+
+      const key = `osm_${osmZ}_${tx0}_${ty0}`;
       if (this.satActiveKey === key) return;
       this.satActiveKey = key;
       if (this.satCache.has(key)) {
         this._applySatelliteCityEntry(key, this.satCache.get(key));
       } else {
-        this._loadSatelliteCity(key, cLat, cLon, cityObj, zoomLevel);
+        this._loadSatelliteCity(key, osmZ, tx0, ty0, cityObj);
       }
     }
 
@@ -2226,13 +2546,23 @@
     flyTo(lat, lon, zoomDist = 5.5, pitch = 0.80, yaw = null) {
       const x = lonToX(lon);
       const z = latToZ(lat);
-      const y = Math.max(0, this._sampleBaseElevNorm(lat, lon)) * this.exag;
-      this.cam.goalTarget = [x, y * 0.5, z];
-      this.cam.goalDist = zoomDist;
-      this.cam.goalPitch = pitch;
+      const clampedDist = Math.max(0.032, Math.min(19.5, Number(zoomDist) || 5.5));
+      const surfY = Math.max(0, this._sampleSurfaceElevNorm(lat, lon)) * this.exag;
+      const targetY = clampedDist < 3.6 ? surfY : surfY * 0.55;
+      const jumpXZ = Math.hypot(x - this.cam.target[0], z - this.cam.target[2]);
+      if (jumpXZ > 0.35 && clampedDist < 0.8 && this.cam.dist < 1.6) {
+        this.cam.dist = Math.max(this.cam.dist, 1.85);
+      }
+      this.cam.goalTarget = [x, targetY, z];
+      this.cam.goalDist = clampedDist;
+      this.cam.goalPitch = Math.max(0.24, Math.min(1.48, pitch));
       if (yaw !== null && Number.isFinite(yaw)) {
         this.cam.goalYaw = yaw;
       }
+    }
+
+    flyToCityStreet(lat, lon, zoomDist = 0.14, pitch = 0.58, yaw = null) {
+      this.flyTo(lat, lon, zoomDist, pitch, yaw);
     }
 
     setSelectedMarker(lat, lon, elev) {
@@ -2604,7 +2934,7 @@
             const mid = [(pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5];
             if (prevPinchDist) {
               const scale = prevPinchDist / dist;
-              this.cam.goalDist = Math.max(0.75, Math.min(19.5, this.cam.goalDist * scale));
+              this.cam.goalDist = Math.max(0.032, Math.min(19.5, this.cam.goalDist * scale));
             }
             if (prevPinchMid) {
               const mdx = mid[0] - prevPinchMid[0];
@@ -2612,8 +2942,8 @@
               const panScale = this.cam.dist * 0.0016;
               const cosY = Math.cos(this.cam.yaw);
               const sinY = Math.sin(this.cam.yaw);
-              this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - mdx * cosY * panScale));
-              this.cam.goalTarget[2] = Math.max(-3.6, Math.min(3.6, this.cam.goalTarget[2] - (mdy * cosY - mdx * sinY * 0.3) * panScale));
+              this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - (mdx * cosY + mdy * sinY) * panScale));
+              this.cam.goalTarget[2] = Math.max(-3.6, Math.min(3.6, this.cam.goalTarget[2] - (mdy * cosY - mdx * sinY) * panScale));
             }
             prevPinchDist = dist;
             prevPinchMid = mid;
@@ -2622,13 +2952,13 @@
 
           if (dragMode === "orbit") {
             this.cam.goalYaw -= dx * 0.0055;
-            this.cam.goalPitch = Math.max(0.30, Math.min(1.48, this.cam.goalPitch + dy * 0.0045));
+            this.cam.goalPitch = Math.max(0.24, Math.min(1.48, this.cam.goalPitch + dy * 0.0045));
           } else {
             const panScale = this.cam.dist * 0.0014;
             const cosY = Math.cos(this.cam.yaw);
             const sinY = Math.sin(this.cam.yaw);
-            this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - dx * cosY * panScale));
-            this.cam.goalTarget[2] = Math.max(-3.6, Math.min(3.6, this.cam.goalTarget[2] - (dy * cosY - dx * sinY * 0.3) * panScale));
+            this.cam.goalTarget[0] = Math.max(-7.5, Math.min(7.5, this.cam.goalTarget[0] - (dx * cosY + dy * sinY) * panScale));
+            this.cam.goalTarget[2] = Math.max(-3.6, Math.min(3.6, this.cam.goalTarget[2] - (dy * cosY - dx * sinY) * panScale));
           }
           return;
         }
@@ -2670,12 +3000,20 @@
       this.canvas.addEventListener("pointerup", handlePointerEnd);
       this.canvas.addEventListener("pointercancel", handlePointerEnd);
 
+      this.canvas.addEventListener("dblclick", (e) => {
+        if (this.quakeClickMode || this.fire.clickMode) return;
+        const hit = this._raycastScreen(e.clientX, e.clientY);
+        if (!hit) return;
+        const nextDist = this.cam.dist > 1.2 ? 0.36 : Math.max(0.055, this.cam.dist * 0.42);
+        this.flyTo(hit.lat, hit.lon, nextDist, 0.56);
+      });
+
       this.canvas.addEventListener(
         "wheel",
         (e) => {
           e.preventDefault();
-          const factor = e.deltaY > 0 ? 1.09 : 0.91;
-          this.cam.goalDist = Math.max(0.75, Math.min(19.5, this.cam.goalDist * factor));
+          const factor = e.deltaY > 0 ? 1.11 : 0.89;
+          this.cam.goalDist = Math.max(0.032, Math.min(19.5, this.cam.goalDist * factor));
         },
         { passive: false }
       );
@@ -3034,8 +3372,8 @@
         ctx.restore();
       }
 
-      // 5) İL VE ZİRVE ETİKETLERİ (Modern Dönemde, 3D Şehir Bloklarının Üzerinde)
-      if (this.showLabels && !isDeepGeo) {
+      // 5) İL VE ZİRVE ETİKETLERİ (Modern Dönemde, 3D Şehir Bloklarının Üzerinde — sokak düzeyinde OSM etiketlerine yer açar)
+      if (this.showLabels && !isDeepGeo && (this.cam.dist >= 0.28 || !this.osmLabels?.length)) {
         const majorPlates = new Set([34, 6, 35, 7, 1, 16, 42, 61, 53, 55, 25, 21, 63, 27, 17, 58, 38, 65, 48, 31, 36, 22, 57, 44]);
         const candidates = [];
         const cityLabelLift = this.showCities ? 0.185 : 0.022;
@@ -3654,7 +3992,8 @@
           }
         }
 
-        const wyTop = wyBase + 0.34;
+        const beaconH = Math.min(0.34, Math.max(0.0032, this.cam.dist * 0.068));
+        const wyTop = wyBase + beaconH;
         const pBase = projectToScreen(wx, wyBase, wz, this.vpMatrix, cw, ch);
         const pTop = projectToScreen(wx, wyTop, wz, this.vpMatrix, cw, ch);
         if (!pBase || !pTop) return;
@@ -3693,27 +4032,94 @@
         }
       };
 
+      // 8b) GERÇEK OSM MAHALLE, BULVAR, CADDE VE KÖPRÜ ETİKETLERİ (Yakın şehir görünümünde çakışmasız)
+      if (this.showLabels && this.showCities && this.cam.dist < 1.35 && Math.abs(this.geoTimeMy) < 0.45 && this.osmLabels?.length) {
+        ctx.save();
+        const placedBoxes = [];
+        const liftY = Math.max(0.0025, this.cam.dist * 0.014);
+        for (let i = 0; i < this.osmLabels.length; i++) {
+          const lb = this.osmLabels[i];
+          if (lb.kind === "road" && this.cam.dist > 0.72) continue;
+          const sy = Math.max(0.0, this._sampleSurfaceElevNorm(lb.lat, lb.lon)) * this.exag + liftY;
+          const p = projectToScreen(lonToX(lb.lon), sy, latToZ(lb.lat), this.vpMatrix, cw, ch);
+          if (!p || p.x < 48 || p.x > cw - 48 || p.y < 54 || p.y > ch - 96) continue;
+
+          const isPlace = lb.kind === "place";
+          ctx.font = isPlace
+            ? "700 11px 'IBM Plex Sans', system-ui, sans-serif"
+            : "600 10px 'IBM Plex Sans', system-ui, sans-serif";
+          const tw = ctx.measureText(lb.name).width;
+          const bw = tw + (isPlace ? 10 : 12);
+          const bh = isPlace ? 16 : 16;
+          const x0 = p.x - bw * 0.5;
+          const y0 = p.y - bh * 0.5;
+          let collides = false;
+          for (let j = 0; j < placedBoxes.length; j++) {
+            const b = placedBoxes[j];
+            if (x0 < b[2] + 6 && x0 + bw + 6 > b[0] && y0 < b[3] + 4 && y0 + bh + 4 > b[1]) {
+              collides = true;
+              break;
+            }
+          }
+          if (collides) continue;
+          placedBoxes.push([x0, y0, x0 + bw, y0 + bh]);
+
+          ctx.textAlign = "center";
+          if (isPlace) {
+            ctx.lineWidth = 3.2;
+            ctx.strokeStyle = "rgba(5, 11, 20, 0.92)";
+            ctx.strokeText(lb.name, p.x, p.y + 3);
+            ctx.fillStyle = "#f8fafc";
+            ctx.fillText(lb.name, p.x, p.y + 3);
+          } else {
+            ctx.fillStyle = "rgba(11, 18, 28, 0.80)";
+            ctx.strokeStyle = "rgba(251, 191, 36, 0.48)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect ? ctx.roundRect(x0, y0, bw, bh, 4) : ctx.rect(x0, y0, bw, bh);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#fde68a";
+            ctx.fillText(lb.name, p.x, p.y + 3.5);
+          }
+          if (placedBoxes.length >= 14) break;
+        }
+        ctx.restore();
+      }
+
       drawBeacon(this.selectedMarker, "#38bdf8", "1. Nokta");
       drawBeacon(this.compareMarker, "#f59e0b", "2. Nokta");
 
-      // Yakın şehir görünümünde canlı uydu 3D detay rozeti (sol alt katman çubuğunun üstünde — sıfır çakışma)
+      // Yakın şehir görünümünde canlı uydu + gerçek OSM 3D detay rozeti (sol alt katman çubuğunun üstünde — sıfır çakışma)
       if (this.showCities && this.cam.dist < 5.0 && Math.abs(this.geoTimeMy) < 0.45 && this.satActiveCity) {
-        const satTxt = this.satAlpha > 0.12 && this.satBuildingCount > 0
-          ? `Uydu 3D Detay · ${this.satActiveCity.name} (${this.satBuildingCount} yapı)`
-          : `Çok-Mahalleli 3D Detay · ${this.satActiveCity.name}`;
+        let satTxt;
+        if (this.osmHasRealBuildings && this.satBuildingCount > 0) {
+          const roadPart = this.osmRoadSegCount > 0 ? ` · ${this.osmRoadSegCount.toLocaleString("tr-TR")} yol` : "";
+          satTxt = `Gerçek OSM 3D · ${this.satActiveCity.name} (${this.satBuildingCount.toLocaleString("tr-TR")} bina${roadPart})`;
+        } else if (this.satAlpha > 0.12 && this.osmRoadSegCount > 0) {
+          satTxt = `Uydu + OSM Yollar · ${this.satActiveCity.name} (${this.osmRoadSegCount.toLocaleString("tr-TR")} yol · Yaklaşın: 3D Binalar)`;
+        } else if (this.satAlpha > 0.12 && this.satBuildingCount > 0) {
+          satTxt = `Uydu 3D Detay · ${this.satActiveCity.name} (${this.satBuildingCount} yapı)`;
+        } else {
+          satTxt = `Çok-Mahalleli 3D Detay · ${this.satActiveCity.name}`;
+        }
         ctx.save();
         ctx.font = "600 11px 'IBM Plex Mono', monospace";
         const tw = ctx.measureText(satTxt).width;
         const bx = 16;
-        const by = ch - 82;
-        ctx.fillStyle = "rgba(10, 16, 24, 0.84)";
-        ctx.strokeStyle = this.satAlpha > 0.12 ? "rgba(52, 211, 153, 0.55)" : "rgba(148, 163, 184, 0.35)";
+        const by = ch - 96;
+        ctx.fillStyle = "rgba(10, 16, 24, 0.86)";
+        ctx.strokeStyle = this.osmHasRealBuildings
+          ? "rgba(56, 189, 248, 0.65)"
+          : this.satAlpha > 0.12
+            ? "rgba(52, 211, 153, 0.55)"
+            : "rgba(148, 163, 184, 0.35)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.roundRect ? ctx.roundRect(bx, by, tw + 22, 24, 99) : ctx.rect(bx, by, tw + 22, 24);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = this.satAlpha > 0.12 ? "#6ee7b7" : "#cbd5e1";
+        ctx.fillStyle = this.osmHasRealBuildings ? "#7dd3fc" : this.satAlpha > 0.12 ? "#6ee7b7" : "#cbd5e1";
         ctx.textAlign = "left";
         ctx.fillText(satTxt, bx + 11, by + 15.5);
         ctx.restore();
@@ -3731,9 +4137,10 @@
       const camMoving =
         Math.abs(this.cam.goalYaw - this.cam.yaw) > 0.002 ||
         Math.abs(this.cam.goalPitch - this.cam.pitch) > 0.002 ||
-        Math.abs(this.cam.goalDist - this.cam.dist) > 0.015 ||
-        Math.abs(this.cam.goalTarget[0] - this.cam.target[0]) > 0.004 ||
-        Math.abs(this.cam.goalTarget[2] - this.cam.target[2]) > 0.004;
+        Math.abs(this.cam.goalDist - this.cam.dist) > 0.001 ||
+        Math.abs(this.cam.goalTarget[0] - this.cam.target[0]) > 0.0004 ||
+        Math.abs(this.cam.goalTarget[1] - this.cam.target[1]) > 0.0004 ||
+        Math.abs(this.cam.goalTarget[2] - this.cam.target[2]) > 0.0004;
       const targetIntervalMs = camMoving ? 0 : this._avgFrameMs > 24 ? 54 : 33;
       if (this._lastRenderedNow && now - this._lastRenderedNow < targetIntervalMs) {
         return;
@@ -3913,15 +4320,35 @@
         });
       }
 
-      const lerp = 0.14;
+      const lerp = Math.min(0.50, 1.0 - Math.exp(-dt * 8.2));
       this.cam.yaw += (this.cam.goalYaw - this.cam.yaw) * lerp;
       this.cam.pitch += (this.cam.goalPitch - this.cam.pitch) * lerp;
       this.cam.dist += (this.cam.goalDist - this.cam.dist) * lerp;
+      // Yakın şehir görünümünde kamera odağını arazi yüzeyinin tam üzerinde tut (yüksek şehirlerde yeraltına girmesin!)
+      if (this.cam.dist < 3.8 && Math.abs(this.geoTimeMy) < 0.45) {
+        const gLat = zToLat(this.cam.goalTarget[2]);
+        const gLon = xToLon(this.cam.goalTarget[0]);
+        if (gLat >= 35.4 && gLat <= 42.4 && gLon >= 25.4 && gLon <= 45.2) {
+          const groundY = Math.max(0.0, this._sampleSurfaceElevNorm(gLat, gLon)) * this.exag;
+          const blendW = Math.max(0, Math.min(1, (3.8 - this.cam.dist) / 1.8));
+          this.cam.goalTarget[1] = this.cam.goalTarget[1] * (1 - blendW * 0.55) + groundY * (blendW * 0.55);
+        }
+      }
       for (let i = 0; i < 3; i++) {
         this.cam.target[i] += (this.cam.goalTarget[i] - this.cam.target[i]) * lerp;
       }
+      if (this.cam.dist < 3.5 && Math.abs(this.geoTimeMy) < 0.45) {
+        const cLat = zToLat(this.cam.target[2]);
+        const cLon = xToLon(this.cam.target[0]);
+        if (cLat >= 35.4 && cLat <= 42.4 && cLon >= 25.4 && cLon <= 45.2) {
+          const curGroundY = Math.max(0.0, this._sampleSurfaceElevNorm(cLat, cLon)) * this.exag;
+          if (this.cam.target[1] < curGroundY) {
+            this.cam.target[1] = curGroundY;
+          }
+        }
+      }
 
-      // Yakınlaşılan şehrin canlı ArcGIS uydu fotoğrafını ve piksel-tabanlı 3D binalarını akıt
+      // Yakınlaşılan şehrin canlı 1024x1024 uydu görüntüsünü ve gerçek OpenStreetMap 3D bina/yol ağını akıt
       this._updateSatelliteCityDetail();
 
       const cosP = Math.cos(this.cam.pitch);
@@ -3933,7 +4360,9 @@
       const lookTarget = [this.cam.target[0] + shakeX * 0.4, this.cam.target[1] + shakeY * 0.4, this.cam.target[2]];
 
       const aspect = (this.canvas.width || 1) / (this.canvas.height || 1);
-      const proj = mat4Perspective((39 * Math.PI) / 180, aspect, 0.08, 65.0);
+      const nearPlane = Math.max(0.0014, Math.min(0.08, this.cam.dist * 0.04));
+      const farPlane = Math.max(10.0, Math.min(65.0, this.cam.dist * 26.0 + 18.0));
+      const proj = mat4Perspective((39 * Math.PI) / 180, aspect, nearPlane, farPlane);
       const view = mat4LookAt(eye, lookTarget, [0, 1, 0]);
       this.vpMatrix = mat4Mul(proj, view);
       this.invVPMatrix = mat4Invert(this.vpMatrix);
@@ -3993,7 +4422,7 @@
         }
       };
 
-      // PASS 1: 3D ARAZİ TOPOĞRAFYASI + CANLI UYDU GİYDİRME + SHAKEMAP + VS30 + TSUNAMİ + YANGIN + MEVSİM/GECE
+      // PASS 1: 3D ARAZİ TOPOĞRAFYASI + CANLI UYDU & OSM YOL GİYDİRME + SHAKEMAP + VS30 + TSUNAMİ + YANGIN + MEVSİM/GECE
       gl.useProgram(this.progTerrain);
       gl.uniformMatrix4fv(lt.uVP, false, this.vpMatrix);
       gl.uniform1f(lt.uExag, this.exag);
@@ -4015,6 +4444,12 @@
       gl.uniform1i(lt.uSatTex, 0);
       gl.uniform4f(lt.uSatBounds, this.satBounds[0], this.satBounds[1], this.satBounds[2], this.satBounds[3]);
       gl.uniform1f(lt.uSatAlpha, this.satAlpha);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.satWideTex);
+      gl.uniform1i(lt.uSatWideTex, 1);
+      gl.uniform4f(lt.uSatWideBounds, this.satWideBounds[0], this.satWideBounds[1], this.satWideBounds[2], this.satWideBounds[3]);
+      gl.uniform1f(lt.uSatWideAlpha, this.satWideAlpha);
+      gl.activeTexture(gl.TEXTURE0);
 
       bindAttr(this.bufPos, lt.aPos, 3);
       bindAttr(this.bufNorm, lt.aNormal, 3);
@@ -4027,7 +4462,7 @@
       gl.drawElements(gl.TRIANGLES, this.indexCount, this.indexType || gl.UNSIGNED_SHORT, 0);
       disableAttrs([lt.aPos, lt.aNormal, lt.aColor, lt.aMeta, lt.aTectonic, lt.aSeismic]);
 
-      // PASS 2: 81 İL MULTI-LOD 3D ŞEHİRLER + GECE ŞEHİR IŞIKLARI + LOD-2 UYDU BİNALARI
+      // PASS 2: 81 İL MULTI-LOD 3D ŞEHİRLER + GERÇEK OSM 3D BİNALAR + GERÇEK 3D KARAYOLU / KÖPRÜ AĞI
       if (this.showCities && this.cityVertexCount > 0 && Math.abs(this.geoTimeMy) < 6.4) {
         gl.useProgram(this.progCity);
         gl.uniformMatrix4fv(lc.uVP, false, this.vpMatrix);
@@ -4042,19 +4477,39 @@
         gl.uniform4f(lc.uQuake, this.quake.elapsed, this.quake.mag, qDur, qHas);
         gl.uniform4f(lc.uQuakeOpts, qShowSM, qShowVs, qPlay, 0.0);
         gl.uniform4f(lc.uAtmos, dayF, this.seasonMonth, this.droughtLevel, twiF);
+        const osmActiveFlag = this.osmHasRealBuildings && this.cam.dist < 2.4 && Math.abs(this.geoTimeMy) < 0.45 ? 1.0 : 0.0;
+        gl.uniform4f(lc.uOsmBounds, this.satBounds[0], this.satBounds[1], this.satBounds[2], this.satBounds[3]);
+        gl.uniform1f(lc.uOsmActive, osmActiveFlag);
 
-        // 2a) LOD-0 + Simge Anıtlar + LOD-1 Gerçek Çok-Mahalleli Şehirler
-        bindAttr(this.bufCityLocalPos, lc.aLocalPos, 3);
-        bindAttr(this.bufCityCenters, lc.aCenter, 3);
-        bindAttr(this.bufCityNormals, lc.aNormal, 3);
-        bindAttr(this.bufCityColors, lc.aColor, 3);
-        bindAttr(this.bufCityTectonics, lc.aTectonic, 4);
-        bindAttr(this.bufCityInfos, lc.aCityInfo, 4);
-        bindAttr(this.bufCitySeismic, lc.aCitySeismic, 4);
-        gl.drawArrays(gl.TRIANGLES, 0, this.cityVertexCount);
+        // 2a) LOD-0 + Simge Anıtlar + LOD-1 Çok-Mahalleli Şehirler (Gerçek OSM 3D binalar sokak yakınlaşmasında yüklüyken tamamen geri çekilir!)
+        if (!(this.osmHasRealBuildings && this.cam.dist < 0.95 && Math.abs(this.geoTimeMy) < 0.45)) {
+          bindAttr(this.bufCityLocalPos, lc.aLocalPos, 3);
+          bindAttr(this.bufCityCenters, lc.aCenter, 3);
+          bindAttr(this.bufCityNormals, lc.aNormal, 3);
+          bindAttr(this.bufCityColors, lc.aColor, 3);
+          bindAttr(this.bufCityTectonics, lc.aTectonic, 4);
+          bindAttr(this.bufCityInfos, lc.aCityInfo, 4);
+          bindAttr(this.bufCitySeismic, lc.aCitySeismic, 4);
+          gl.drawArrays(gl.TRIANGLES, 0, this.cityVertexCount);
+        }
 
-        // 2b) LOD-2 Canlı ArcGIS Uydu Görüntüsünden Çıkarılan Mikro Binalar (Yakın şehir görünümünde)
-        if (this.satCityVertCount > 0 && this.cam.dist < 5.6 && Math.abs(this.geoTimeMy) < 0.45) {
+        // 2b) Gerçek 3D OSM Yol, Bulvar, Otoyol, Köprü ve Demiryolu Şeritleri (Z-fighting sıfır!)
+        if (this.osmRoadVertCount > 0 && this.cam.dist < 5.4 && Math.abs(this.geoTimeMy) < 0.45) {
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(-1.5, -2.0);
+          bindAttr(this.bufOsmRoadLocalPos, lc.aLocalPos, 3);
+          bindAttr(this.bufOsmRoadCenters, lc.aCenter, 3);
+          bindAttr(this.bufOsmRoadNormals, lc.aNormal, 3);
+          bindAttr(this.bufOsmRoadColors, lc.aColor, 3);
+          bindAttr(this.bufOsmRoadTectonics, lc.aTectonic, 4);
+          bindAttr(this.bufOsmRoadInfos, lc.aCityInfo, 4);
+          bindAttr(this.bufOsmRoadSeismic, lc.aCitySeismic, 4);
+          gl.drawArrays(gl.TRIANGLES, 0, this.osmRoadVertCount);
+          gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
+
+        // 2c) LOD-2 Gerçek OpenStreetMap Extrude 3D Binalar (veya yedek uydu yapıları)
+        if (this.satCityVertCount > 0 && this.cam.dist < 5.4 && Math.abs(this.geoTimeMy) < 0.45) {
           bindAttr(this.bufSatCityLocalPos, lc.aLocalPos, 3);
           bindAttr(this.bufSatCityCenters, lc.aCenter, 3);
           bindAttr(this.bufSatCityNormals, lc.aNormal, 3);
@@ -4074,7 +4529,8 @@
       gl.uniform1f(ll.uExag, this.exag);
 
       gl.enableVertexAttribArray(ll.aLinePos);
-      const borderAlpha = Math.max(0, 1 - Math.abs(this.geoTimeMy) / 0.9) * 0.46;
+      const borderZoomFade = Math.max(0, Math.min(1, (this.cam.dist - 0.75) / 1.5));
+      const borderAlpha = Math.max(0, 1 - Math.abs(this.geoTimeMy) / 0.9) * 0.46 * borderZoomFade;
       if (borderAlpha > 0.02) {
         gl.uniform4f(ll.uLineColor, 0.85, 0.94, 1.0, borderAlpha);
         for (const strip of this.borderStrips) {
