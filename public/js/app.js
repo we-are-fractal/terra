@@ -2731,6 +2731,27 @@
   const selectRainScope = document.getElementById("selectRainScope");
   const lblRainIntensity = document.getElementById("lblRainIntensity");
   const rainStatusReadout = document.getElementById("rainStatusReadout");
+  let fireExtinguishRainActive = false;
+  let fireRainAutoStopTimer = null;
+
+  function clearFireRainAutoStop() {
+    if (fireRainAutoStopTimer) {
+      clearTimeout(fireRainAutoStopTimer);
+      fireRainAutoStopTimer = null;
+    }
+  }
+
+  function syncFireRainButton() {
+    const btn = document.getElementById("btnRainExtinguish");
+    if (!btn || !state.terrain3D) return;
+    const rainOn = Boolean(state.terrain3D.rain.active);
+    btn.textContent = rainOn ? "Yağmuru Durdur" : "Yağmurla Söndür";
+    btn.classList.toggle("is-running", rainOn);
+    btn.setAttribute("aria-pressed", String(rainOn));
+    btn.title = rainOn
+      ? "Aktif yağmur müdahalesini durdur"
+      : "Yangın bölgesinde yağmur fırtınası başlatarak alevleri söndür";
+  }
 
   function updateRainUI() {
     const pct = parseInt(sliderRainIntensity.value, 10) || 65;
@@ -2739,9 +2760,14 @@
     lblRainIntensity.textContent = `%${pct} · ${cls} (${mmHr} mm/sa)`;
 
     const active = state.terrain3D.rain.active;
+    if (!active) {
+      fireExtinguishRainActive = false;
+      clearFireRainAutoStop();
+    }
     btnToggleRain.textContent = active ? "Yağmuru Durdur" : "Yağmuru Başlat";
     btnToggleRain.classList.toggle("is-running", active);
     btnToggleRain.setAttribute("aria-pressed", String(active));
+    syncFireRainButton();
     syncToolbarDots();
 
     const satPct = Math.round((state.terrain3D.rain.accum || 0) * 100);
@@ -2758,6 +2784,8 @@
   }
 
   btnToggleRain?.addEventListener("click", () => {
+    fireExtinguishRainActive = false;
+    clearFireRainAutoStop();
     const next = !state.terrain3D.rain.active;
     const pct = parseInt(sliderRainIntensity.value, 10) || 65;
     const loc = state.primaryAnalysis?.coordinates;
@@ -2789,6 +2817,8 @@
 
   document.querySelectorAll(".sim-chip[data-rain]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      fireExtinguishRainActive = false;
+      clearFireRainAutoStop();
       const pct = parseInt(btn.dataset.rain, 10) || 60;
       sliderRainIntensity.value = String(pct);
       const loc = state.primaryAnalysis?.coordinates;
@@ -3487,7 +3517,19 @@
       fireTelemetryGrid.classList.remove("hidden");
     }
 
+    syncFireRainButton();
+
     if (f.extinguished) {
+      if (fireExtinguishRainActive && state.terrain3D.rain.active && !fireRainAutoStopTimer) {
+        fireRainAutoStopTimer = setTimeout(() => {
+          fireRainAutoStopTimer = null;
+          if (!fireExtinguishRainActive || !state.terrain3D?.rain.active) return;
+          fireExtinguishRainActive = false;
+          state.terrain3D.setRainConfig({ active: false });
+          updateRainUI();
+          showToast("Yangın söndürüldü — yağmur müdahalesi durduruldu.");
+        }, 1200);
+      }
       fireStatusReadout.innerHTML = `<strong>Yangın yağış ile söndürüldü!</strong> · Toplam yanık alanı <strong>${f.burntHa.toLocaleString("tr-TR")} hektar</strong> (${escapeHtml(f.name)}).`;
     } else if (f.suppressedByRain) {
       fireStatusReadout.innerHTML = `<strong>Yağmur müdahalesi aktif!</strong> · Alev şiddeti %${Math.round(f.intensity * 100)} düzeyine düşürülüyor ve duman buhara dönüşüyor.`;
@@ -3498,21 +3540,38 @@
 
   btnToggleFire?.addEventListener("click", () => {
     if (state.terrain3D.fire.active) {
+      clearFireRainAutoStop();
+      if (fireExtinguishRainActive && state.terrain3D.rain.active) {
+        fireExtinguishRainActive = false;
+        state.terrain3D.setRainConfig({ active: false });
+        updateRainUI();
+      }
       state.terrain3D.clearFire();
       showToast("Orman yangını simülasyonu durduruldu.");
       return;
     }
+    clearFireRainAutoStop();
     const loc = state.primaryAnalysis?.coordinates;
     const prov = state.primaryAnalysis?.location?.province || "Seçili Alan";
     launchWildfireAt(loc?.lat ?? 36.86, loc?.lon ?? 31.46, { name: `${prov} Orman Sahası` });
   });
 
   btnRainExtinguish?.addEventListener("click", () => {
+    if (state.terrain3D.rain.active) {
+      clearFireRainAutoStop();
+      fireExtinguishRainActive = false;
+      state.terrain3D.setRainConfig({ active: false });
+      updateRainUI();
+      showToast("Yağmur durduruldu.");
+      return;
+    }
     const f = state.terrain3D.fire;
     if (!f.active) {
       showToast("Önce bir orman yangını başlatın, ardından yağmurla söndürün.", "warn");
       return;
     }
+    clearFireRainAutoStop();
+    fireExtinguishRainActive = true;
     if (sliderRainIntensity) sliderRainIntensity.value = "90";
     if (selectRainScope) selectRainScope.value = "local";
     state.terrain3D.setRainConfig({
@@ -3527,6 +3586,12 @@
   });
 
   btnClearFire?.addEventListener("click", () => {
+    clearFireRainAutoStop();
+    if (fireExtinguishRainActive && state.terrain3D.rain.active) {
+      fireExtinguishRainActive = false;
+      state.terrain3D.setRainConfig({ active: false });
+      updateRainUI();
+    }
     state.terrain3D.clearFire();
     showToast("Yangın izi temizlendi.");
   });

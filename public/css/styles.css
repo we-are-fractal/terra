@@ -3419,6 +3419,17 @@ button:active:not(:disabled) {
   border-color: #7dd3fc;
 }
 
+.sim-rain-help-btn.is-running {
+  background: #9f1239;
+  border-color: #fda4af;
+  color: #fff1f2;
+}
+
+.sim-rain-help-btn.is-running:hover {
+  background: #be123c;
+  border-color: #fecdd3;
+}
+
 /* Canlı Türkiye Depremleri Çekmecesi */
 .live-quake-bar {
   display: flex;

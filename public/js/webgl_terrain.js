@@ -3814,13 +3814,16 @@
         }
         this.fire.suppressedByRain = Boolean(this.fire.active && rainHitsFire);
 
+        let fireJustExtinguished = false;
         if (this.fire.active) {
           if (rainHitsFire) {
             this.fire.intensity = Math.max(0, this.fire.intensity - dt * (0.14 + this.rain.intensity * 0.24));
             if (this.fire.intensity <= 0.03) {
               this.fire.active = false;
               this.fire.extinguished = true;
+              this.fire.suppressedByRain = false;
               this.fire.intensity = 0;
+              fireJustExtinguished = true;
             }
           } else {
             this.fire.intensity = Math.min(1.0, this.fire.intensity + dt * 0.18);
@@ -3851,7 +3854,7 @@
             sm.jitterZ = (Math.random() - 0.5) * 0.09;
           }
         }
-        if (!this._lastFireEmit || now - this._lastFireEmit > 160) {
+        if (fireJustExtinguished || !this._lastFireEmit || now - this._lastFireEmit > 160) {
           this._lastFireEmit = now;
           if (this.callbacks.onFireTick) this.callbacks.onFireTick(this.fire);
         }
