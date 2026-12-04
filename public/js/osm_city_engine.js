@@ -1172,6 +1172,19 @@
     return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
   }
 
+  /**
+   * Gerçek mimari oranlı dikey yükseklik eğrisi (1 km yatay = 0.0090 dünya birimi):
+   * - Alçak/orta katlı konutlar haritada net okunur (~2.7x ölçek)
+   * - Anıtsal kubbe, cami ve gökdelenlerde yumuşak sıkıştırma uygulanarak kuleleşme önlenir.
+   */
+  function metersToBuildingY(m) {
+    if (!m || m <= 0) return 0;
+    const low = Math.min(m, 22) * 0.000026;
+    const mid = Math.max(0, Math.min(m, 65) - 22) * 0.000016;
+    const hi = Math.max(0, m - 65) * 0.000011;
+    return low + mid + hi;
+  }
+
   function isConvexQuad(pts) {
     if (!pts || pts.length !== 4) return false;
     let sign = 0;
@@ -1211,7 +1224,8 @@
     const inset = clamp((lenShort * 0.5) / Math.max(1e-7, lenLong), 0.14, 0.44);
     const rA = [endA[0] + (endB[0] - endA[0]) * inset, endA[1] + (endB[1] - endA[1]) * inset];
     const rB = [endB[0] + (endA[0] - endB[0]) * inset, endB[1] + (endA[1] - endB[1]) * inset];
-    const yPeak = yTop + ridgeDelta;
+    const effRidge = clamp(ridgeDelta, 0.000025, Math.max(0.000045, lenShort * 0.48));
+    const yPeak = yTop + effRidge;
     const [rr, rg, rb] = roofCol;
     const rrHi = Math.min(1, rr * 1.07), rgHi = Math.min(1, rg * 1.06), rbHi = Math.min(1, rb * 1.05);
 
@@ -1266,7 +1280,8 @@
   }
 
   /**
-   * Cami / tarihi kubbeli yapılar (roof_shape === "dome") için 2 kademeli 8 yüzlü gerçekçi 3D kubbe üretir.
+   * Cami / tarihi kubbeli yapılar (roof_shape === "dome") için 3 kademeli yarım küre Osmanlı kubbesi üretir.
+   * Kubbe yüksekliği her zaman yatay yarıçapla orantılı tutularak (0.45..0.92 * r0) silindirleşme engellenir.
    */
   function pushDomeRoof3D(col, localPts, cx, cy, cz, cLat, cLon, tec, yTop, domeH, roofCol, tier) {
     let minDist = 1e9;
@@ -1277,32 +1292,48 @@
       if (d < minDist) minDist = d;
     }
     const avgDist = sumDist / Math.max(1, localPts.length);
-    const r0 = clamp(minDist * 0.78 + avgDist * 0.14, 0.000032, 0.00034);
-    const r1 = r0 * 0.62;
-    const yMid = yTop + domeH * 0.62;
-    const yApex = yTop + domeH;
+    const r0 = clamp(minDist * 0.80 + avgDist * 0.16, 0.000032, 0.00042);
+    const effH = clamp(domeH, r0 * 0.48, r0 * 0.92);
+    // 3 yarım küre kademesi: 0° -> 32° -> 64° -> 90° (tepe)
+    const r1 = r0 * 0.848;
+    const y1 = yTop + effH * 0.530;
+    const r2 = r0 * 0.438;
+    const y2 = yTop + effH * 0.898;
+    const yApex = yTop + effH;
     const [rr, rg, rb] = roofCol;
-    const rHi = Math.min(1, rr * 1.12), gHi = Math.min(1, rg * 1.12), bHi = Math.min(1, rb * 1.12);
+    const rMid = Math.min(1, rr * 1.07), gMid = Math.min(1, rg * 1.07), bMid = Math.min(1, rb * 1.07);
+    const rHi = Math.min(1, rr * 1.15), gHi = Math.min(1, rg * 1.15), bHi = Math.min(1, rb * 1.15);
+
+    const pushBand = (ra, ya, rb_, yb, ca, cb_, nyRatio) => {
+      for (let i = 0; i < 8; i++) {
+        const ni = (i + 1) & 7;
+        const nx = (COS8[i] + COS8[ni]) * 0.5;
+        const nz = (SIN8[i] + SIN8[ni]) * 0.5;
+        const nl = Math.hypot(nx, nyRatio, nz) || 1;
+        const unx = nx / nl, uny = nyRatio / nl, unz = nz / nl;
+        const x0a = COS8[i] * ra, z0a = SIN8[i] * ra;
+        const x0b = COS8[ni] * ra, z0b = SIN8[ni] * ra;
+        const x1a = COS8[i] * rb_, z1a = SIN8[i] * rb_;
+        const x1b = COS8[ni] * rb_, z1b = SIN8[ni] * rb_;
+        col.pushVert(x0a, ya, z0a, cx, cy, cz, unx, uny, unz, ca[0], ca[1], ca[2], tec, cLat, cLon, 1.0, tier);
+        col.pushVert(x0b, ya, z0b, cx, cy, cz, unx, uny, unz, ca[0], ca[1], ca[2], tec, cLat, cLon, 1.0, tier);
+        col.pushVert(x1b, yb, z1b, cx, cy, cz, unx, uny, unz, cb_[0], cb_[1], cb_[2], tec, cLat, cLon, 1.0, tier);
+
+        col.pushVert(x0a, ya, z0a, cx, cy, cz, unx, uny, unz, ca[0], ca[1], ca[2], tec, cLat, cLon, 1.0, tier);
+        col.pushVert(x1b, yb, z1b, cx, cy, cz, unx, uny, unz, cb_[0], cb_[1], cb_[2], tec, cLat, cLon, 1.0, tier);
+        col.pushVert(x1a, yb, z1a, cx, cy, cz, unx, uny, unz, cb_[0], cb_[1], cb_[2], tec, cLat, cLon, 1.0, tier);
+      }
+    };
+
+    pushBand(r0, yTop, r1, y1, [rr, rg, rb], [rMid, gMid, bMid], 0.36);
+    pushBand(r1, y1, r2, y2, [rMid, gMid, bMid], [rHi, gHi, bHi], 0.85);
     for (let i = 0; i < 8; i++) {
       const ni = (i + 1) & 7;
       const nx = (COS8[i] + COS8[ni]) * 0.5;
       const nz = (SIN8[i] + SIN8[ni]) * 0.5;
-      const nl1 = Math.hypot(nx, 0.65, nz) || 1;
-      const nl2 = Math.hypot(nx * 0.5, 0.88, nz * 0.5) || 1;
-      const x0a = COS8[i] * r0, z0a = SIN8[i] * r0;
-      const x0b = COS8[ni] * r0, z0b = SIN8[ni] * r0;
-      const x1a = COS8[i] * r1, z1a = SIN8[i] * r1;
-      const x1b = COS8[ni] * r1, z1b = SIN8[ni] * r1;
-      col.pushVert(x0a, yTop, z0a, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(x0b, yTop, z0b, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(x1b, yMid, z1b, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
-
-      col.pushVert(x0a, yTop, z0a, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rr, rg, rb, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(x1b, yMid, z1b, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(x1a, yMid, z1a, cx, cy, cz, nx / nl1, 0.65 / nl1, nz / nl1, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
-
-      col.pushVert(x1a, yMid, z1a, cx, cy, cz, (nx * 0.5) / nl2, 0.88 / nl2, (nz * 0.5) / nl2, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
-      col.pushVert(x1b, yMid, z1b, cx, cy, cz, (nx * 0.5) / nl2, 0.88 / nl2, (nz * 0.5) / nl2, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+      const nl = Math.hypot(nx * 0.35, 0.94, nz * 0.35) || 1;
+      col.pushVert(COS8[i] * r2, y2, SIN8[i] * r2, cx, cy, cz, (nx * 0.35) / nl, 0.94 / nl, (nz * 0.35) / nl, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
+      col.pushVert(COS8[ni] * r2, y2, SIN8[ni] * r2, cx, cy, cz, (nx * 0.35) / nl, 0.94 / nl, (nz * 0.35) / nl, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
       col.pushVert(0, yApex, 0, cx, cy, cz, 0, 1, 0, rHi, gHi, bHi, tec, cLat, cLon, 1.0, tier);
     }
   }
@@ -2059,11 +2090,11 @@
 
         if (polygonSignedAreaXZ(localPts) < 0) localPts.reverse();
 
-        const baseLift = b.minH > 1.5 ? clamp((b.minH / 1000.0) * 0.048, 0, 0.0055) : 0;
-        const bh = clamp((b.hMeters / 1000.0) * 0.048, 0.00044, 0.0108);
-        const yTop = Math.max(baseLift + 0.00024, bh);
+        const baseLift = b.minH > 1.5 ? clamp(metersToBuildingY(b.minH), 0, 0.0028) : 0;
+        const bh = clamp(metersToBuildingY(b.hMeters), 0.00018, 0.0046);
+        const yTop = Math.max(baseLift + 0.00012, bh);
         const slopeDrop = Math.max(0, cy - minCornerY) * 2.4;
-        const yBot = baseLift > 0 ? baseLift : -Math.max(0.0016, slopeDrop + 0.0009);
+        const yBot = baseLift > 0 ? baseLift : -Math.max(0.0012, slopeDrop + 0.0007);
 
         const satRgb = sampleSatRgb(b.uPatch, b.vPatch);
         const warmSatRoof = satRgb && satRgb[0] > satRgb[2] + 6;
@@ -2143,21 +2174,21 @@
         }
 
         if (roofMode !== "flat") {
-          if (b.roofHVal > 0 && b.hMeters > b.roofHVal + 2.0) {
-            roofH = clamp((b.roofHVal / 1000.0) * 0.048, 0.00008, 0.0022);
-            yEaves = Math.max(baseLift + 0.00018, yTop - roofH);
+          if (b.roofHVal > 0 && b.hMeters > b.roofHVal + 1.5) {
+            roofH = clamp(metersToBuildingY(b.hMeters) - metersToBuildingY(b.hMeters - b.roofHVal), 0.000045, 0.00065);
+            yEaves = Math.max(baseLift + 0.00008, yTop - roofH);
           } else if (roofMode === "dome") {
             if (baseLift > 0) {
-              const spanY = Math.max(0.00024, yTop - baseLift);
-              yEaves = baseLift + spanY * 0.42;
-              roofH = spanY * 0.65;
+              const spanY = Math.max(0.00012, yTop - baseLift);
+              yEaves = baseLift + spanY * 0.28;
+              roofH = spanY * 0.72;
             } else {
-              roofH = clamp(Math.min(bh * 0.48, Math.sqrt(b.areaM2) * 0.000018), 0.00014, 0.00072);
+              roofH = clamp(Math.min(bh * 0.44, Math.sqrt(b.areaM2) * 0.000008), 0.00007, 0.00034);
             }
           } else if (roofMode === "pyramid") {
-            roofH = clamp(Math.min(bh * 0.42, Math.sqrt(b.areaM2) * 0.000018), 0.00012, 0.00060);
+            roofH = clamp(Math.min(bh * 0.36, Math.sqrt(b.areaM2) * 0.000010), 0.00006, 0.00032);
           } else {
-            roofH = clamp(Math.min(bh * 0.34, Math.sqrt(b.areaM2) * 0.000012), 0.00009, 0.00028);
+            roofH = clamp(Math.min(bh * 0.32, Math.sqrt(b.areaM2) * 0.0000065), 0.000045, 0.00015);
           }
         }
 
@@ -2578,9 +2609,9 @@
           hMeters = 5.5 + hSeed * 4.5; // Köy / müstakil Anadolu evi (2-3 kat)
         }
 
-        const yTop = clamp((hMeters / 1000.0) * 0.048, 0.00042, 0.0044);
+        const yTop = clamp(metersToBuildingY(hMeters), 0.00017, 0.0014);
         const slopeDrop = Math.max(0, cy - minCornerY) * 2.2;
-        const yBot = -Math.max(0.0014, slopeDrop + 0.0008);
+        const yBot = -Math.max(0.0011, slopeDrop + 0.0006);
 
         const [ar, ag, ab] = traced.avgRgb;
         const aLum = 0.299 * ar + 0.587 * ag + 0.114 * ab;
@@ -2588,7 +2619,7 @@
         if (sc.kind === 1) {
           tier = 5.2;
           roofMode = localPts.length === 4 && areaEstM2 < 320 && isConvexQuad(localPts) ? "hip" : "flat";
-          roofH = roofMode === "hip" ? clamp(Math.min(yTop * 0.34, Math.sqrt(areaEstM2) * 0.000012), 0.00009, 0.00024) : 0;
+          roofH = roofMode === "hip" ? clamp(Math.min(yTop * 0.32, Math.sqrt(areaEstM2) * 0.0000065), 0.000045, 0.00014) : 0;
           const wTone = clamp(0.76 + (aLum / 255) * 0.16, 0.72, 0.92);
           wallCol = [wTone, wTone * 0.94, wTone * 0.85];
           roofCol = [
@@ -2699,8 +2730,8 @@
 
         const hScale = clamp(0.84 + (canopyScale - 1.0) * 0.45 + 0.16, 0.80, 1.28);
         const hMeters = (species === 1 ? (8.5 + seed2 * 8.0) : (6.5 + seed2 * 7.0)) * hScale;
-        const heightW = clamp((hMeters / 1000.0) * 0.040 * treeScale, 0.00022, 0.00072);
-        const radiusW = (species === 1 ? (0.000028 + seed * 0.000026) : (0.000050 + seed * 0.000046)) * treeScale * canopyScale;
+        const heightW = clamp((hMeters / 1000.0) * 0.025 * treeScale, 0.00014, 0.00046);
+        const radiusW = (species === 1 ? (0.000026 + seed * 0.000022) : (0.000044 + seed * 0.000040)) * treeScale * canopyScale;
 
         let crownCol;
         if (species === 1) {
@@ -2816,7 +2847,7 @@
       }
 
       // 3) 3D Bulvar, Cadde & Köprü Aydınlatma Direkleri
-      const lampH = 0.00044 * (ultraClose ? 0.92 : 1.0);
+      const lampH = 0.00024 * (ultraClose ? 0.92 : 1.0);
       for (let li = 0; li < lampCandidates.length && propCol.vertexCount() < maxPropVerts; li++) {
         const lm = lampCandidates[li];
         pushLamppost3D(propCol, lm.wx, lm.sy, lm.wz, lm.lat, lm.lon, lm.tec, lampH);
