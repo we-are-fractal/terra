@@ -1516,8 +1516,8 @@
       const patchWWorld = Math.abs(lonToX(lonE) - lonToX(lonW));
       const patchHWorld = Math.abs(latToZ(latS) - latToZ(latN));
       const mPerPxSat = ((patchWWorld * 111195) / Math.max(1, imgW));
-      const stepPx = ultraClose ? 8 : z >= 14 ? 7 : 6;
-      const probeSpan = ultraClose ? 10 : z >= 14 ? 8 : 6;
+      const stepPx = ultraClose ? 7 : z >= 14 ? 6 : 6;
+      const probeSpan = ultraClose ? 9 : z >= 14 ? 7 : 6;
       const satCandidates = [];
 
       for (let py = probeSpan + 4; py < imgH - probeSpan - 4; py += stepPx) {
@@ -1565,8 +1565,9 @@
           const maxNb = Math.max(lN, lS, lW, lE);
           const avgEdge = (Math.abs(lum - lN) + Math.abs(lum - lS) + Math.abs(lum - lW) + Math.abs(lum - lE)) * 0.25;
           const darkShadow = lum - minNb;
-          // Koyu gerçek gölge (güneşli zeminden farklı olarak karanlık gölge piksel lum < 115)
+          // Koyu gerçek gölge (kırsalda sıkı lum < 118; kent içi parlak asfalt/beton avluda lum < 146)
           const hasTrueShadow = darkShadow >= 24 && minNb < 118;
+          const hasUrbanShadow = darkShadow >= 15 && minNb < 146;
 
           const ctxBits = urbanCtxMask[oIdx];
           const inUrbanZone = (ctxBits & 1) !== 0;
@@ -1581,25 +1582,25 @@
 
           // Kiremit çatı (kızıl-kiremit): Anadolu bozkır bej/sarı toprağını (gbDiff > rgDiff) kesinlikle dışlar!
           const isTerracotta =
-            rgDiff >= 20 &&
-            sr > sg * 1.18 &&
-            rgDiff > gbDiff * 1.05 &&
-            sr > sb + 26 &&
-            lum >= 62 &&
-            lum <= 205;
+            rgDiff >= 19 &&
+            sr > sg * 1.16 &&
+            rgDiff > gbDiff * 1.02 &&
+            sr > sb + 24 &&
+            lum >= 60 &&
+            lum <= 208;
 
           // Parlak betonarme / beyaz / metal çatı (modern apartman, TOKİ, sanayi — nötr gri/beyaz, sarı toprak değil)
-          const isBrightRoof = lum >= 158 && chroma <= 20 && Math.abs(sr - sb) <= 18;
+          const isBrightRoof = lum >= 148 && chroma <= 24 && Math.abs(sr - sb) <= 22;
 
           // Kent içi gri/taş apartman çatısı (yalnızca OSM yerleşim/sokak bağlamı içinde)
-          const isUrbanRoof = lum >= 92 && lum <= 206 && chroma <= 22 && hasTrueShadow;
+          const isUrbanRoof = lum >= 88 && lum <= 212 && chroma <= 28 && hasUrbanShadow;
 
           let kind = 0; // 1=kiremit ev, 2=modern/beton apartman/depo, 3=kent içi gri çatı
-          if (isTerracotta && (hasUrbanCtx ? (avgEdge >= 10 || darkShadow >= 16) : hasTrueShadow)) {
+          if (isTerracotta && (hasUrbanCtx ? (avgEdge >= 9 || darkShadow >= 14) : hasTrueShadow)) {
             kind = 1;
-          } else if (isBrightRoof && (hasUrbanCtx ? (hasTrueShadow || (avgEdge >= 14 && darkShadow >= 18)) : (hasTrueShadow && avgEdge >= 20 && maxNb - minNb >= 32))) {
+          } else if (isBrightRoof && (hasUrbanCtx ? (hasUrbanShadow || (avgEdge >= 12 && darkShadow >= 14)) : (hasTrueShadow && avgEdge >= 20 && maxNb - minNb >= 32))) {
             kind = 2;
-          } else if (hasUrbanCtx && isUrbanRoof && avgEdge >= 16 && (inUrbanZone || nearStreet || nearOsmBldg)) {
+          } else if (hasUrbanCtx && isUrbanRoof && avgEdge >= 12 && (inUrbanZone || nearStreet || nearOsmBldg)) {
             kind = 3;
           }
           if (!kind) continue;
