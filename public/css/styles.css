@@ -377,7 +377,6 @@ button:active:not(:disabled) {
   grid-template-columns: minmax(0, 1fr) 356px;
   height: calc(100vh - 56px);
   overflow: hidden;
-  transition: grid-template-columns 0.22s var(--ease-out-quart);
 }
 
 .workspace.is-dock-collapsed {
@@ -900,6 +899,8 @@ button:active:not(:disabled) {
 }
 
 .loc-kicker {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 12px;
   font-weight: 500;
   color: var(--accent-emerald-light);
@@ -2485,9 +2486,16 @@ button:active:not(:disabled) {
 /* KONUM BAŞLIĞI EK AKSİYONLAR & VERİ KAYNAĞI ROZETİ */
 .loc-title-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.loc-title-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .source-pill {
@@ -3898,8 +3906,8 @@ button:active:not(:disabled) {
 .coords-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .coord-fmt-btn {

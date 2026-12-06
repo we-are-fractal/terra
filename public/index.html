@@ -639,16 +639,18 @@
             <div class="coords-group">
               <button type="button" class="coords-pill" id="locCoords" title="Koordinatı kopyalamak için tıklayın">39.930°K, 32.860°D</button>
               <button type="button" class="coord-fmt-btn" id="btnCoordFmt" title="Koordinat biçimini değiştir (DD → DMS → UTM)">DD</button>
-              <button type="button" id="btnCollapseDock" class="dock-collapse-btn" title="Haritayı genişlet (paneli gizle)" aria-label="Analiz panelini gizle">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="9 18 15 12 9 6"></polyline>
-                </svg>
-              </button>
             </div>
           </div>
           <div class="loc-title-row">
             <h2 id="locTitle">Ankara</h2>
-            <span id="dataSourceTag" class="source-pill" title="SRTM 340×160 DEM + ERA5 iklim verisi">SRTM</span>
+            <div class="loc-title-right">
+              <span id="dataSourceTag" class="source-pill" title="SRTM 340×160 DEM + ERA5 iklim verisi">SRTM</span>
+              <button type="button" id="btnCollapseDock" class="dock-collapse-btn" title="Haritayı genişlet (paneli gizle)" aria-label="Analiz panelini gizle">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </button>
+            </div>
           </div>
           <p id="locAddressLine" class="loc-address-line">Açık adres çözümleniyor...</p>
           <div class="loc-action-row">

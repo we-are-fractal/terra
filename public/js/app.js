@@ -1034,7 +1034,7 @@
     if (!workspaceEl) return;
     workspaceEl.classList.toggle("is-dock-collapsed", collapsed);
     btnReopenDock?.classList.toggle("hidden", !collapsed);
-    setTimeout(() => window.dispatchEvent(new Event("resize")), 240);
+    requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
   }
   btnCollapseDock?.addEventListener("click", () => setDockCollapsed(true));
   btnReopenDock?.addEventListener("click", () => setDockCollapsed(false));
