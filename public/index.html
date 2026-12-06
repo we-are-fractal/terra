@@ -610,6 +610,14 @@
           <button type="button" id="btnRadarPlay" class="mini-close">Duraklat</button>
         </div>
 
+        <!-- Panel Gizliyken Sağ Kenarda Beliren Sade Açma Düğmesi -->
+        <button type="button" id="btnReopenDock" class="dock-reopen-btn hidden" title="Analiz panelini göster" aria-label="Analiz panelini göster">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>Analiz</span>
+        </button>
+
         <!-- Uygulama İçi Bildirim (Toast) -->
         <div id="toastRegion" class="toast-region" role="status" aria-live="polite"></div>
       </section>
@@ -631,6 +639,11 @@
             <div class="coords-group">
               <button type="button" class="coords-pill" id="locCoords" title="Koordinatı kopyalamak için tıklayın">39.930°K, 32.860°D</button>
               <button type="button" class="coord-fmt-btn" id="btnCoordFmt" title="Koordinat biçimini değiştir (DD → DMS → UTM)">DD</button>
+              <button type="button" id="btnCollapseDock" class="dock-collapse-btn" title="Haritayı genişlet (paneli gizle)" aria-label="Analiz panelini gizle">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </button>
             </div>
           </div>
           <div class="loc-title-row">
@@ -639,14 +652,16 @@
           </div>
           <p id="locAddressLine" class="loc-address-line">Açık adres çözümleniyor...</p>
           <div class="loc-action-row">
-            <button type="button" id="btnZoomCity3D" class="loc-util-btn" title="Seçili noktaya 3D kabartma üzerinde gerçek OSM yollar ve binalarla yaklaş">
-              3D Şehir İçi
-            </button>
-            <button type="button" id="btnInspectParcel" class="parcel-link-btn">
-              Uydu &amp; Parsel →
-            </button>
+            <div class="loc-action-left">
+              <button type="button" id="btnZoomCity3D" class="loc-util-btn" title="Seçili noktaya 3D kabartma üzerinde gerçek OSM yollar ve binalarla yaklaş">
+                3D Şehir
+              </button>
+              <button type="button" id="btnInspectParcel" class="parcel-link-btn">
+                Uydu &amp; Parsel →
+              </button>
+            </div>
             <details class="loc-more-menu" id="locExportMenu">
-              <summary class="loc-util-btn" aria-label="Paylaş ve dışa aktar">Paylaş · Rapor ▾</summary>
+              <summary class="loc-util-btn loc-more-trigger" aria-label="Paylaş, kaydet ve dışa aktar" title="Paylaş, yer imi, PDF ve dışa aktar">···</summary>
               <div class="loc-more-panel">
                 <button type="button" id="btnBookmarkToggle" class="loc-menu-item">Konumu Yer İmine Kaydet</button>
                 <button type="button" id="btnShareLink" class="loc-menu-item">Konum Bağlantısını Kopyala</button>

@@ -1026,6 +1026,19 @@
     }
   });
 
+  // Sağ Analiz Paneli Gizle / Göster (Tam Ekran Harita Odaklı Mod)
+  const workspaceEl = document.querySelector(".workspace");
+  const btnCollapseDock = document.getElementById("btnCollapseDock");
+  const btnReopenDock = document.getElementById("btnReopenDock");
+  function setDockCollapsed(collapsed) {
+    if (!workspaceEl) return;
+    workspaceEl.classList.toggle("is-dock-collapsed", collapsed);
+    btnReopenDock?.classList.toggle("hidden", !collapsed);
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 240);
+  }
+  btnCollapseDock?.addEventListener("click", () => setDockCollapsed(true));
+  btnReopenDock?.addEventListener("click", () => setDockCollapsed(false));
+
   // Koordinat Biçimi (DD / DMS / UTM) ve Kopyalama Kısayolu
   const COORD_FORMATS = ["dd", "dms", "utm"];
   const btnCoordFmt = document.getElementById("btnCoordFmt");
