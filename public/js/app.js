@@ -203,6 +203,9 @@
     params.set("lon", state.primaryAnalysis.coordinates.lon.toFixed(4));
     if (state.activeLayer !== "elev") params.set("layer", state.activeLayer);
     if (state.mode === "live") params.set("mode", "live");
+    if (typeof activeRailId === "string" && activeRailId && activeRailId !== "analiz") {
+      params.set("panel", activeRailId);
+    }
     if (state.secondaryAnalysis) {
       params.set("lat2", state.secondaryAnalysis.coordinates.lat.toFixed(4));
       params.set("lon2", state.secondaryAnalysis.coordinates.lon.toFixed(4));
@@ -411,6 +414,7 @@
     appShellEl.classList.add("pclosed");
     railButtons.forEach((b) => {
       b.classList.remove("on");
+      b.setAttribute("aria-pressed", "false");
       if (b.id === "btnSimStudio") b.setAttribute("aria-expanded", "false");
     });
     btnMenuEl?.setAttribute("aria-expanded", "false");
@@ -433,6 +437,7 @@
     railButtons.forEach((b) => {
       const on = b.dataset.rail === railId;
       b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
       if (b.id === "btnSimStudio") b.setAttribute("aria-expanded", String(on));
       if (on && panelTitleEl && b.dataset.title) {
         panelTitleEl.textContent = b.dataset.title;
@@ -442,6 +447,7 @@
       pane?.classList.toggle("active", k === railId);
     });
     btnMenuEl?.setAttribute("aria-expanded", "true");
+    syncUrlState();
     notifyStageResize();
   }
 
@@ -458,6 +464,65 @@
     btn.addEventListener("click", () => {
       openRailPanel(btn.dataset.rail, false);
     });
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+      const visibleBtns = railButtons.filter((b) => !b.classList.contains("hidden"));
+      const idx = visibleBtns.indexOf(btn);
+      if (idx < 0) return;
+      e.preventDefault();
+      let nextIdx = idx;
+      if (e.key === "ArrowDown") nextIdx = (idx + 1) % visibleBtns.length;
+      else if (e.key === "ArrowUp") nextIdx = (idx - 1 + visibleBtns.length) % visibleBtns.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = visibleBtns.length - 1;
+      visibleBtns[nextIdx]?.focus();
+    });
+  });
+
+  // WAI-ARIA Tablist Ok Tuşu Gezintisi (WCAG 4.1.2)
+  document.querySelectorAll('[role="tablist"]').forEach((tablist) => {
+    tablist.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]')).filter((t) => !t.classList.contains("hidden"));
+      const idx = tabs.indexOf(document.activeElement);
+      if (idx < 0 || tabs.length < 2) return;
+      e.preventDefault();
+      let nextIdx = idx;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabs.length - 1;
+      tabs[nextIdx]?.focus();
+      tabs[nextIdx]?.click();
+    });
+  });
+
+  // 3D Harita Klavye Kamera Kontrolü (WCAG 2.5.7 Sürükleme Alternatifi)
+  terrainCanvasEl?.addEventListener("keydown", (e) => {
+    const cam = state.terrain3D?.cam;
+    if (!cam || state.mode === "live") return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      cam.goalYaw -= 0.14;
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      cam.goalYaw += 0.14;
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      cam.goalPitch = Math.max(0.24, cam.goalPitch - 0.08);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      cam.goalPitch = Math.min(1.48, cam.goalPitch + 0.08);
+    } else if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      cam.goalDist = Math.max(0.012, Math.min(19.5, cam.goalDist * 0.78));
+    } else if (e.key === "-" || e.key === "_") {
+      e.preventDefault();
+      cam.goalDist = Math.max(0.012, Math.min(19.5, cam.goalDist * 1.28));
+    } else if (e.key === "0" || e.key === "Home") {
+      e.preventDefault();
+      state.terrain3D.resetCamera();
+    }
   });
   btnMenuEl?.addEventListener("click", toggleRailPanel);
   document.getElementById("panelClose")?.addEventListener("click", closeRailPanel);
@@ -4416,10 +4481,44 @@
   }
   populateTubitakModal();
 
-  document.getElementById("btnTubitakModal").addEventListener("click", () => modal.classList.remove("hidden"));
-  document.getElementById("btnCloseModal").addEventListener("click", () => modal.classList.add("hidden"));
+  let lastModalTrigger = null;
+  function getModalFocusables() {
+    return Array.from(
+      modal.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter((el) => el.offsetParent !== null);
+  }
+  function openInfoModal() {
+    lastModalTrigger = document.activeElement;
+    modal.classList.remove("hidden");
+    requestAnimationFrame(() => document.getElementById("btnCloseModal")?.focus());
+  }
+  function closeInfoModal() {
+    if (modal.classList.contains("hidden")) return;
+    modal.classList.add("hidden");
+    if (lastModalTrigger && typeof lastModalTrigger.focus === "function") {
+      lastModalTrigger.focus();
+    }
+    lastModalTrigger = null;
+  }
+
+  document.getElementById("btnTubitakModal").addEventListener("click", openInfoModal);
+  document.getElementById("btnCloseModal").addEventListener("click", closeInfoModal);
   modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.add("hidden");
+    if (e.target === modal) closeInfoModal();
+  });
+  modal.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || modal.classList.contains("hidden")) return;
+    const focusables = getModalFocusables();
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
   });
 
   // Global Klavye Kısayolları (M: panel · /: ara · Esc: kapat)
@@ -4427,12 +4526,12 @@
     const tag = document.activeElement?.tagName;
     const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
 
-    if (!isTyping && (e.key === "m" || e.key === "M")) {
+    if (!isTyping && modal.classList.contains("hidden") && (e.key === "m" || e.key === "M")) {
       e.preventDefault();
       toggleRailPanel();
       return;
     }
-    if (!isTyping && e.key === "/") {
+    if (!isTyping && modal.classList.contains("hidden") && e.key === "/") {
       e.preventDefault();
       inputSearch.focus();
       inputSearch.select();
@@ -4440,7 +4539,7 @@
     }
     if (e.key !== "Escape") return;
     if (!modal.classList.contains("hidden")) {
-      modal.classList.add("hidden");
+      closeInfoModal();
       return;
     }
     if (activeTour) {
@@ -4471,11 +4570,15 @@
   const initLat = parseFloat(urlParams.get("lat"));
   const initLon = parseFloat(urlParams.get("lon"));
   const initLayer = urlParams.get("layer");
+  const initPanel = urlParams.get("panel");
   const initLat2 = parseFloat(urlParams.get("lat2"));
   const initLon2 = parseFloat(urlParams.get("lon2"));
 
   if (initLayer && document.querySelector(`.layer-pill[data-layer="${initLayer}"]`)) {
     setActiveLayerUI(initLayer);
+  }
+  if (initPanel && railPanes[initPanel]) {
+    openRailPanel(initPanel, true);
   }
 
   const startLat = Number.isFinite(initLat) ? initLat : 39.93;

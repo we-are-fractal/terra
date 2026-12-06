@@ -9,6 +9,10 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="dns-prefetch" href="https://server.arcgisonline.com" />
+  <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
+  <link rel="preload" href="data/turkey_grid.json" as="fetch" crossorigin />
+  <link rel="preload" href="data/provinces.json" as="fetch" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
@@ -35,8 +39,8 @@
           </svg>
         </button>
         <div class="brand">
-          <img src="img/logo-mark.svg" alt="terra. Logosu" class="brand-logo" width="30" height="30" />
-          <h1>terra<span class="brand-dot">.</span></h1>
+          <img src="img/logo-mark.svg" alt="terra. Logosu" class="brand-logo" width="30" height="30" fetchpriority="high" decoding="async" />
+          <h1 translate="no">terra<span class="brand-dot">.</span></h1>
         </div>
       </div>
 
@@ -50,6 +54,9 @@
             <input
               type="text"
               id="inputSearch"
+              name="search"
+              autocomplete="off"
+              spellcheck="false"
               placeholder="İl, ilçe, adres veya koordinat ara…  ( / )"
               aria-label="Adres, ilçe veya koordinat ara"
               aria-autocomplete="list"
@@ -104,7 +111,7 @@
 
     <!-- SOL DİKEY İKON ŞERİDİ (CBS Atlas Düzeni) -->
     <nav id="rail" class="app-rail" aria-label="Ana araç çubuğu">
-      <button type="button" class="rail-btn on" data-rail="analiz" data-title="Konum Analizi" title="Konum Analizi, Uygunluk, 2035 & Danışman">
+      <button type="button" class="rail-btn on" data-rail="analiz" data-title="Konum Analizi" aria-pressed="true" title="Konum Analizi, Uygunluk, 2035 &amp; Danışman">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
           <circle cx="12" cy="10" r="3"></circle>
@@ -112,7 +119,7 @@
         <span>Analiz</span>
       </button>
 
-      <button type="button" class="rail-btn" data-rail="katman" data-title="Harita Katmanları" title="3D Harita Katmanları & Görünüm Seçenekleri">
+      <button type="button" class="rail-btn" data-rail="katman" data-title="Harita Katmanları" aria-pressed="false" title="3D Harita Katmanları &amp; Görünüm Seçenekleri">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
           <polyline points="2 17 12 22 22 17"></polyline>
@@ -121,7 +128,7 @@
         <span>Katman</span>
       </button>
 
-      <button type="button" id="btnSimStudio" class="rail-btn" data-rail="sim" data-title="3D Simülasyon Stüdyosu" aria-expanded="false" aria-controls="simStudioPanel" title="Yağmur, Deprem & Tsunami, Orman Yangını ve Jeolojik Zaman">
+      <button type="button" id="btnSimStudio" class="rail-btn" data-rail="sim" data-title="3D Simülasyon Stüdyosu" aria-pressed="false" aria-expanded="false" aria-controls="simStudioPanel" title="Yağmur, Deprem &amp; Tsunami, Orman Yangını ve Jeolojik Zaman">
         <span id="simActiveDot" class="rail-dot hidden" aria-hidden="true"></span>
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="2 12 6 12 9 4 15 20 18 12 22 12"></polyline>
@@ -129,7 +136,7 @@
         <span>Simülasyon</span>
       </button>
 
-      <button type="button" class="rail-btn" data-rail="araclar" data-title="Görünüm, Filtre & 2035" title="Atmosfer, MCDA Uygun Saha Filtresi, 2035 Senaryosu & Kıyasla">
+      <button type="button" class="rail-btn" data-rail="araclar" data-title="Görünüm, Filtre &amp; 2035" aria-pressed="false" title="Atmosfer, MCDA Uygun Saha Filtresi, 2035 Senaryosu &amp; Kıyasla">
         <span id="toolsActiveDot" class="rail-dot is-amber hidden" aria-hidden="true"></span>
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="4" y1="21" x2="4" y2="14"></line>
@@ -145,7 +152,7 @@
         <span>Araçlar</span>
       </button>
 
-      <button type="button" class="rail-btn" data-rail="turlar" data-title="Rehberli 3D Turlar" title="Sinematik 3D Turlar & Hızlı Görünümler">
+      <button type="button" class="rail-btn" data-rail="turlar" data-title="Rehberli 3D Turlar" aria-pressed="false" title="Sinematik 3D Turlar &amp; Hızlı Görünümler">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="10"></circle>
           <polygon points="10 8 16 12 10 16 10 8"></polygon>
@@ -153,7 +160,7 @@
         <span>Turlar</span>
       </button>
 
-      <button type="button" class="rail-btn" data-rail="veri" data-title="Veri, Yer İmleri & Rapor" title="GeoJSON/KML/GPX Yükle, Dışa Aktar ve Yer İmleri">
+      <button type="button" class="rail-btn" data-rail="veri" data-title="Veri, Yer İmleri &amp; Rapor" aria-pressed="false" title="GeoJSON/KML/GPX Yükle, Dışa Aktar ve Yer İmleri">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
         </svg>
@@ -193,7 +200,7 @@
                 <h2 id="locTitle">Ankara</h2>
                 <span id="dataSourceTag" class="source-pill" title="SRTM 340×160 DEM + ERA5 iklim verisi">SRTM</span>
               </div>
-              <p id="locAddressLine" class="loc-address-line">Açık adres çözümleniyor...</p>
+              <p id="locAddressLine" class="loc-address-line">Açık adres çözümleniyor…</p>
               <div class="loc-action-row">
                 <div class="loc-action-left">
                   <button type="button" id="btnZoomCity3D" class="loc-util-btn" title="Seçili noktaya 3D kabartma üzerinde gerçek OSM yollar ve binalarla yaklaş">
@@ -235,7 +242,7 @@
               <div class="comp-header-row">
                 <div>
                   <h3 class="subblock-title" id="compareTitle">Konum Kıyaslama</h3>
-                  <div class="comp-submeta" id="transectMeta">Mesafe hesaplanıyor...</div>
+                  <div class="comp-submeta" id="transectMeta">Mesafe hesaplanıyor…</div>
                 </div>
                 <button type="button" id="btnCloseComparePanel" class="compare-inline-btn">Kapat</button>
               </div>
@@ -367,7 +374,7 @@
                   <div class="dev-chart-head">
                     <div class="dev-chart-title-wrap">
                       <h3 class="chart-title">2016–2035 İklim ve Arazi Projeksiyonu</h3>
-                      <div id="timestralBadge" class="timestral-sub-badge">Mistral Timestral-5M hazır...</div>
+                      <div id="timestralBadge" class="timestral-sub-badge">Mistral Timestral-5M hazır…</div>
                     </div>
                     <div class="dev-metric-switch" role="tablist" aria-label="Gelişim grafiği değişkeni">
                       <button type="button" class="dev-metric-btn active" role="tab" aria-selected="true" data-devmetric="veg_index">Yeşil Örtü</button>
@@ -423,7 +430,7 @@
                       </div>
                     </div>
                     <div class="dev-summary-text" id="devSummaryText">
-                      Arazi gelişim verileri hesaplanıyor...
+                      Arazi gelişim verileri hesaplanıyor…
                     </div>
                   </div>
                 </details>
@@ -457,7 +464,7 @@
                     <button type="button" class="preset-q" data-q="Heyelan ve erozyon riskine karşı hangi mühendislik önlemleri alınmalı?">Afet önlemi?</button>
                   </div>
                   <form id="formAiAsk" class="ask-input-row">
-                    <input type="text" id="inputAiQuestion" maxlength="400" placeholder="Seçili arazi, parsel veya 2035 hakkında sorun..." aria-label="Seçili arazi hakkında soru sorun" />
+                    <input type="text" id="inputAiQuestion" name="question" autocomplete="off" maxlength="400" placeholder="Seçili arazi, parsel veya 2035 hakkında sorun…" aria-label="Seçili arazi hakkında soru sorun" />
                     <button type="submit" id="btnAskSend">Sor</button>
                   </form>
                 </div>
@@ -965,7 +972,7 @@
 
     <!-- SAĞ / ORTA: GENİŞ, ENGELSİZ 3D HARİTA SAHNESİ -->
     <main class="map-stage" id="mapStage" aria-label="Türkiye 3D Haritası">
-      <canvas id="terrainCanvas" aria-label="Türkiye 3 boyutlu topoğrafya haritası"></canvas>
+      <canvas id="terrainCanvas" tabindex="0" role="application" aria-roledescription="3D etkileşimli harita" aria-label="Türkiye 3 boyutlu topoğrafya haritası — döndürmek için ok tuşları, yakınlaştırmak için artı ve eksi, sıfırlamak için 0 tuşu"></canvas>
       <canvas id="overlayCanvas" aria-hidden="true"></canvas>
       <div id="liveMapContainer" class="hidden" aria-label="3D uydu ve parsel haritası"></div>
 
@@ -973,7 +980,7 @@
       <div id="bootOverlay" class="boot-overlay" role="status" aria-live="polite">
         <div class="boot-card">
           <div class="boot-spinner" aria-hidden="true"></div>
-          <p id="bootMessage">3D Türkiye topoğrafya ve GBDT modelleri hazırlanıyor...</p>
+          <p id="bootMessage">3D Türkiye topoğrafya ve GBDT modelleri hazırlanıyor…</p>
           <button type="button" id="btnBootRetry" class="popover-reset-btn hidden">Yeniden Dene</button>
         </div>
       </div>
@@ -1090,7 +1097,7 @@
       <!-- Canlı Yağış Radarı Kontrol Şeridi -->
       <div id="radarMiniBar" class="radar-mini-bar hidden" role="region" aria-label="Canlı yağış radarı oynatımı">
         <span class="radar-dot" aria-hidden="true"></span>
-        <span id="lblRadarTime">Radar yükleniyor...</span>
+        <span id="lblRadarTime">Radar yükleniyor…</span>
         <button type="button" id="btnRadarPlay" class="mini-close">Duraklat</button>
       </div>
 
@@ -1115,7 +1122,7 @@
     <div class="modal-panel">
       <div class="modal-header">
         <div class="modal-brand-head">
-          <img src="img/logo-mark.svg" alt="terra. Logosu" width="40" height="40" class="modal-logo" />
+          <img src="img/logo-mark.svg" alt="terra. Logosu" width="40" height="40" class="modal-logo" loading="lazy" decoding="async" />
           <div>
             <h2 id="modalTitleHeading">terra. — Bilimsel Yöntem, 3D Yer Bilimleri ve İklim Analizi</h2>
             <p>TÜBİTAK 4006 · SRTM 3D topoğrafya, GBDT + Timestral-5M modelleri ve interaktif 3D yer bilimleri simülasyonları</p>
@@ -1234,15 +1241,15 @@
     </div>
   </div>
 
-  <!-- UYGULAMA BETİKLERİ -->
-  <script src="js/ml_predictor.js"></script>
-  <script src="js/timestral_engine.js"></script>
-  <script src="js/search_parcel.js"></script>
-  <script src="js/earth_sim.js"></script>
-  <script src="js/osm_city_engine.js"></script>
-  <script src="js/sound_fx.js"></script>
-  <script src="js/webgl_terrain.js"></script>
-  <script src="js/live_map.js"></script>
-  <script src="js/app.js"></script>
+  <!-- UYGULAMA BETİKLERİ (Paralel İndirme · Sıralı Yürütme) -->
+  <script defer src="js/ml_predictor.js"></script>
+  <script defer src="js/timestral_engine.js"></script>
+  <script defer src="js/search_parcel.js"></script>
+  <script defer src="js/earth_sim.js"></script>
+  <script defer src="js/osm_city_engine.js"></script>
+  <script defer src="js/sound_fx.js"></script>
+  <script defer src="js/webgl_terrain.js"></script>
+  <script defer src="js/live_map.js"></script>
+  <script defer src="js/app.js"></script>
 </body>
 </html>

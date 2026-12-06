@@ -38,6 +38,16 @@
   padding: 0;
 }
 
+html {
+  color-scheme: dark;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
 html, body {
   width: 100%;
   height: 100%;
@@ -49,6 +59,7 @@ html, body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: rgba(16, 185, 129, 0.18);
 }
 
 h1, h2, h3, h4 {
@@ -66,9 +77,22 @@ button, input, select {
   line-height: 1.4;
 }
 
+button, a, input, select, summary, label {
+  touch-action: manipulation;
+}
+
+:focus {
+  scroll-margin-top: 64px;
+  scroll-margin-bottom: 40px;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent-emerald-light);
   outline-offset: 2px;
+}
+
+#terrainCanvas:focus-visible {
+  outline-offset: -3px;
 }
 
 button:active:not(:disabled) {
@@ -293,6 +317,7 @@ button:active:not(:disabled) {
   box-shadow: var(--shadow-floating);
   max-height: 320px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   z-index: 90;
   padding: 6px;
 }
@@ -527,6 +552,7 @@ button:active:not(:disabled) {
   min-width: 348px;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 14px 16px 26px;
 }
 
@@ -721,11 +747,11 @@ button:active:not(:disabled) {
 /* İNCE ALT DURUM ÇUBUĞU (28px) */
 .status-bar {
   grid-area: stat;
-  height: 28px;
+  height: calc(28px + env(safe-area-inset-bottom, 0px));
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
+  padding: 0 12px env(safe-area-inset-bottom, 0px);
   background: var(--bg-panel);
   border-top: 1px solid var(--border-hairline);
   font-size: 12px;
@@ -738,7 +764,8 @@ button:active:not(:disabled) {
 .st-coords {
   background: transparent;
   border: none;
-  padding: 2px 4px;
+  min-height: 24px;
+  padding: 2px 6px;
   border-radius: 4px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -1067,6 +1094,8 @@ button:active:not(:disabled) {
   border: 1px solid rgba(255, 255, 255, 0.35);
   color: #ffffff;
   border-radius: 6px;
+  min-height: 24px;
+  min-width: 24px;
   padding: 3px 9px;
   font-size: 12px;
   font-weight: 600;
@@ -2252,6 +2281,7 @@ button:active:not(:disabled) {
 .modal-body {
   padding: 20px 22px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -4274,7 +4304,9 @@ button:active:not(:disabled) {
   background: transparent;
   border: none;
   border-radius: 4px;
-  padding: 1px 4px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 5px;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
@@ -4601,6 +4633,7 @@ button:active:not(:disabled) {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

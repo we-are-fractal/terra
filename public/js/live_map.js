@@ -1,7 +1,7 @@
 /**
- * TÜR-3D İKLİM AI — Canlı 3D Uydu, Sokak/Bina Katmanı ve İnteraktif Arazi/Parsel Çizim Modülü
+ * terra. — Canlı 3D Uydu, Sokak/Bina Katmanı ve İnteraktif Arazi/Parsel Çizim Modülü
  * - Esri World Imagery uydu + Esri Sokak/Yol ve Yerleşim etiketleri (Hibrit Sokak Görünümü)
- * - z=18.5 bina ve parsel düzeyine kadar 3D arazi yakınlaştırma
+ * - z=18.4 bina ve parsel düzeyine kadar 3D arazi yakınlaştırma
  * - Seçilen veya elle çizilen arazi sınırını (poligon) harita üzerinde 3D örtü olarak gösterme
  */
 (function () {
@@ -139,7 +139,9 @@
               tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
               encoding: "terrarium",
               tileSize: 256,
-              maxzoom: 13
+              maxzoom: 13,
+              bounds: [25.0, 35.0, 45.5, 43.0],
+              attribution: "Mapzen / AWS Terrain Tiles"
             }
           },
           layers: [
@@ -212,6 +214,10 @@
           resolve();
         };
         setTimeout(finishInit, 1800);
+
+        this.map.on("error", () => {
+          // Geçici tile iptal veya çevrimdışı kesintilerde sessiz toparlanma
+        });
 
         this.map.on("load", () => {
           this.mapLoaded = true;
@@ -319,7 +325,9 @@
       try {
         this.map.addSource("openfreemap-buildings", {
           type: "vector",
-          url: "https://tiles.openfreemap.org/planet"
+          url: "https://tiles.openfreemap.org/planet",
+          bounds: [25.0, 35.0, 45.5, 43.0],
+          attribution: "© OpenStreetMap contributors · OpenFreeMap"
         });
         this.map.addLayer(
           {
