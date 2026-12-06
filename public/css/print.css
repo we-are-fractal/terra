@@ -11,6 +11,10 @@
   }
 
   body.is-printing .topbar,
+  body.is-printing .app-rail,
+  body.is-printing .phead,
+  body.is-printing .status-bar,
+  body.is-printing .rail-pane:not(#paneAnaliz),
   body.is-printing .map-stage,
   body.is-printing .dock-tabs,
   body.is-printing .loc-action-row,
@@ -26,14 +30,21 @@
   }
 
   body.is-printing .app-shell,
-  body.is-printing .workspace,
+  body.is-printing .side-panel,
+  body.is-printing .pbody,
+  body.is-printing #paneAnaliz,
   body.is-printing .analysis-dock {
     display: block !important;
+    position: static !important;
+    transform: none !important;
+    opacity: 1 !important;
     width: 100% !important;
+    min-width: 0 !important;
     height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
     border: none !important;
+    box-shadow: none !important;
     padding: 0 !important;
   }
 

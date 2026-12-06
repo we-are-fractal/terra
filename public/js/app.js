@@ -150,6 +150,10 @@
     document.getElementById("legendGradient").style.background = pal.css;
     const ticksEl = document.getElementById("legendTicks");
     ticksEl.innerHTML = pal.ticks.map((t) => `<span>${t}</span>`).join("");
+    const stLayerEl = document.getElementById("stLayer");
+    if (stLayerEl && state.mode !== "live") {
+      stLayerEl.textContent = pal.title;
+    }
   }
 
   function handleHover(lat, lon) {
@@ -362,6 +366,116 @@
   const legendBox = document.getElementById("legendBox");
   const parcelToolbar = document.getElementById("parcelToolbar");
 
+  const appShellEl = document.getElementById("appShell");
+  const railButtons = Array.from(document.querySelectorAll("#rail .rail-btn[data-rail]"));
+  const railPanes = {
+    analiz: document.getElementById("paneAnaliz"),
+    katman: document.getElementById("paneKatman"),
+    sim: document.getElementById("paneSim"),
+    araclar: document.getElementById("paneAraclar"),
+    turlar: document.getElementById("paneTurlar"),
+    veri: document.getElementById("paneVeri")
+  };
+  const panelTitleEl = document.getElementById("panelTitle");
+  const btnMenuEl = document.getElementById("btnMenu");
+  let activeRailId = "analiz";
+
+  function notifyStageResize() {
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+      state.terrain3D?.resize?.();
+      state.liveMap?.resize?.();
+    });
+    setTimeout(() => {
+      window.dispatchEvent(new Event("resize"));
+      state.terrain3D?.resize?.();
+      state.liveMap?.resize?.();
+    }, 210);
+  }
+
+  function clearSimClickModes() {
+    if (state.terrain3D?.quakeClickMode) {
+      const qChk = document.getElementById("chkQuakeClickMode");
+      if (qChk) qChk.checked = false;
+      state.terrain3D.setQuakeClickMode(false);
+    }
+    if (state.terrain3D?.fire?.clickMode) {
+      const fChk = document.getElementById("chkFireClickMode");
+      if (fChk) fChk.checked = false;
+      state.terrain3D.setFireClickMode(false);
+    }
+  }
+
+  function closeRailPanel() {
+    if (!appShellEl) return;
+    appShellEl.classList.add("pclosed");
+    railButtons.forEach((b) => {
+      b.classList.remove("on");
+      if (b.id === "btnSimStudio") b.setAttribute("aria-expanded", "false");
+    });
+    btnMenuEl?.setAttribute("aria-expanded", "false");
+    clearSimClickModes();
+    notifyStageResize();
+  }
+
+  function openRailPanel(railId, forceOpen = false) {
+    if (!appShellEl || !railPanes[railId]) return;
+    const isClosed = appShellEl.classList.contains("pclosed");
+    if (!forceOpen && !isClosed && activeRailId === railId) {
+      closeRailPanel();
+      return;
+    }
+    if (activeRailId === "sim" && railId !== "sim") {
+      clearSimClickModes();
+    }
+    activeRailId = railId;
+    appShellEl.classList.remove("pclosed");
+    railButtons.forEach((b) => {
+      const on = b.dataset.rail === railId;
+      b.classList.toggle("on", on);
+      if (b.id === "btnSimStudio") b.setAttribute("aria-expanded", String(on));
+      if (on && panelTitleEl && b.dataset.title) {
+        panelTitleEl.textContent = b.dataset.title;
+      }
+    });
+    Object.entries(railPanes).forEach(([k, pane]) => {
+      pane?.classList.toggle("active", k === railId);
+    });
+    btnMenuEl?.setAttribute("aria-expanded", "true");
+    notifyStageResize();
+  }
+
+  function toggleRailPanel() {
+    if (!appShellEl) return;
+    if (appShellEl.classList.contains("pclosed")) {
+      openRailPanel(activeRailId || "analiz", true);
+    } else {
+      closeRailPanel();
+    }
+  }
+
+  railButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openRailPanel(btn.dataset.rail, false);
+    });
+  });
+  btnMenuEl?.addEventListener("click", toggleRailPanel);
+  document.getElementById("panelClose")?.addEventListener("click", closeRailPanel);
+  if (window.innerWidth <= 900) {
+    closeRailPanel();
+  }
+
+  function set3DRailButtonsVisible(visible) {
+    ["katman", "sim", "turlar"].forEach((id) => {
+      const btn = document.querySelector(`#rail .rail-btn[data-rail="${id}"]`);
+      btn?.classList.toggle("hidden", !visible);
+    });
+    document.getElementById("btnMapCity3D")?.classList.toggle("hidden", !visible);
+    if (!visible && (activeRailId === "katman" || activeRailId === "sim" || activeRailId === "turlar")) {
+      openRailPanel("analiz", true);
+    }
+  }
+
   function switchToWebGLMode() {
     state.mode = "webgl";
     state.liveMap.cancelDrawingParcel();
@@ -380,12 +494,11 @@
     liveContainer.classList.add("hidden");
     terrainCanvasEl.classList.remove("hidden");
     overlayCanvasEl.classList.remove("hidden");
-    document.getElementById("webglControls").classList.remove("hidden");
-    document.getElementById("btnSimStudio")?.classList.remove("hidden");
-    document.getElementById("tourControls")?.classList.remove("hidden");
-    document.getElementById("btnAudioToggle")?.classList.remove("hidden");
-    floatingLayersBar.classList.remove("hidden");
+    set3DRailButtonsVisible(true);
     legendBox.classList.remove("hidden");
+    const stLayerEl = document.getElementById("stLayer");
+    const legTitle = document.getElementById("legendTitle")?.textContent;
+    if (stLayerEl && legTitle) stLayerEl.textContent = legTitle;
     state.terrain3D.paused = false;
     state.terrain3D.resize();
     if (state.primaryAnalysis) renderAnalysisUI(state.primaryAnalysis);
@@ -412,18 +525,14 @@
       state.terrain3D.paused = true;
       terrainCanvasEl.classList.add("hidden");
       overlayCanvasEl.classList.add("hidden");
-      document.getElementById("webglControls").classList.add("hidden");
-      document.getElementById("btnSimStudio")?.classList.add("hidden");
-      document.getElementById("tourControls")?.classList.add("hidden");
-      document.getElementById("btnAudioToggle")?.classList.add("hidden");
-      document.getElementById("simStudioPanel")?.classList.add("hidden");
-      document.getElementById("btnSimStudio")?.classList.remove("is-active");
-      document.getElementById("btnSimStudio")?.setAttribute("aria-expanded", "false");
+      set3DRailButtonsVisible(false);
+      clearSimClickModes();
       document.getElementById("geoEraBanner")?.classList.add("hidden");
-      floatingLayersBar.classList.add("hidden");
       legendBox.classList.add("hidden");
       parcelToolbar.classList.remove("hidden");
       lblStreetToggle.classList.remove("hidden");
+      const stLayerEl = document.getElementById("stLayer");
+      if (stLayerEl) stLayerEl.textContent = "Uydu & 3D Parsel";
 
       liveContainer.style.visibility = "visible";
       btnLive.classList.add("active");
@@ -1026,18 +1135,61 @@
     }
   });
 
-  // Sağ Analiz Paneli Gizle / Göster (Tam Ekran Harita Odaklı Mod)
-  const workspaceEl = document.querySelector(".workspace");
-  const btnCollapseDock = document.getElementById("btnCollapseDock");
-  const btnReopenDock = document.getElementById("btnReopenDock");
-  function setDockCollapsed(collapsed) {
-    if (!workspaceEl) return;
-    workspaceEl.classList.toggle("is-dock-collapsed", collapsed);
-    btnReopenDock?.classList.toggle("hidden", !collapsed);
-    requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
-  }
-  btnCollapseDock?.addEventListener("click", () => setDockCollapsed(true));
-  btnReopenDock?.addEventListener("click", () => setDockCollapsed(false));
+  // Tam Ekran, Sağ Harita Kontrolleri ve Veri Sekmesi Kısayolları
+  document.getElementById("btnFullscreen")?.addEventListener("click", () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  });
+
+  document.getElementById("btnMapZoomIn")?.addEventListener("click", () => {
+    if (state.mode === "live") {
+      state.liveMap?.map?.zoomIn?.({ duration: 240 });
+    } else if (state.terrain3D?.cam) {
+      state.terrain3D.cam.goalDist = Math.max(0.012, Math.min(19.5, state.terrain3D.cam.goalDist * 0.72));
+    }
+  });
+
+  document.getElementById("btnMapZoomOut")?.addEventListener("click", () => {
+    if (state.mode === "live") {
+      state.liveMap?.map?.zoomOut?.({ duration: 240 });
+    } else if (state.terrain3D?.cam) {
+      state.terrain3D.cam.goalDist = Math.max(0.012, Math.min(19.5, state.terrain3D.cam.goalDist * 1.38));
+    }
+  });
+
+  document.getElementById("btnMapHome")?.addEventListener("click", () => {
+    if (state.mode === "live") {
+      state.liveMap?.flyTo?.(39.0, 35.2, 5.5);
+    } else {
+      state.terrain3D?.resetCamera?.();
+    }
+  });
+
+  document.getElementById("btnMapLocate")?.addEventListener("click", () => {
+    document.getElementById("btnLocateMe")?.click();
+  });
+
+  document.getElementById("btnMapCity3D")?.addEventListener("click", () => {
+    document.getElementById("btnZoomCity3D")?.click();
+  });
+
+  document.getElementById("btnMapPrint")?.addEventListener("click", () => {
+    document.getElementById("btnPrintReport")?.click();
+  });
+
+  document.querySelectorAll("[data-proxy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.dataset.proxy);
+      target?.click();
+    });
+  });
+
+  document.getElementById("stCoords")?.addEventListener("click", () => {
+    document.getElementById("btnCoordFmt")?.click();
+  });
 
   // Koordinat Biçimi (DD / DMS / UTM) ve Kopyalama Kısayolu
   const COORD_FORMATS = ["dd", "dms", "utm"];
@@ -1060,7 +1212,10 @@
     } catch (_) {}
     if (state.primaryAnalysis) {
       const c = state.activeGeoProjection?.coordinates || state.primaryAnalysis.coordinates;
-      document.getElementById("locCoords").textContent = formatActiveCoords(c.lat, c.lon);
+      const formatted = formatActiveCoords(c.lat, c.lon);
+      document.getElementById("locCoords").textContent = formatted;
+      const stCoords = document.getElementById("stCoords");
+      if (stCoords) stCoords.textContent = formatted;
     }
     const labels = { dd: "Ondalık Derece (DD)", dms: "Derece-Dakika-Saniye (DMS)", utm: "UTM Metrik Projeksiyon" };
     showToast(`Koordinat biçimi: ${labels[state.coordFormat]}`, "info", 2200);
@@ -1156,6 +1311,7 @@
       );
       updateComparisonAndTransect();
       updatePresetQuestionsUI();
+      openRailPanel("analiz", true);
       syncUrlState();
       return;
     }
@@ -2052,7 +2208,10 @@
     const distNote = loc.distance_to_center_km < 8 ? "Merkez" : `Merkeze ${Math.round(loc.distance_to_center_km)} km`;
     document.getElementById("locTitle").textContent = `${loc.province} (${distNote})`;
     const coordsEl = document.getElementById("locCoords");
-    coordsEl.textContent = formatActiveCoords(c.lat, c.lon);
+    const formattedCoords = formatActiveCoords(c.lat, c.lon);
+    coordsEl.textContent = formattedCoords;
+    const stCoordsEl = document.getElementById("stCoords");
+    if (stCoordsEl) stCoordsEl.textContent = formattedCoords;
     coordsEl.title = isGeoActive
       ? `Günümüz (${baseC.lat.toFixed(3)}°K, ${baseC.lon.toFixed(3)}°D) → ${geoProj.geo.geoTimeMy > 0 ? "+" : ""}${geoProj.geo.geoTimeMy} My: ~${geoProj.geo.driftKm} km ${geoProj.geo.driftDir} kayma`
       : "Koordinatı kopyalamak için tıklayın";
@@ -2488,21 +2647,13 @@
   });
 
   document.addEventListener("click", (e) => {
-    const pop = document.getElementById("webglControls");
-    if (pop?.open && !e.target.closest("#webglControls")) {
-      pop.open = false;
-    }
-    const tourPop = document.getElementById("tourControls");
-    if (tourPop?.open && !e.target.closest("#tourControls")) {
-      tourPop.open = false;
-    }
     const expMenu = document.getElementById("locExportMenu");
     if (expMenu?.open && !e.target.closest("#locExportMenu")) {
       expMenu.open = false;
     }
   });
 
-  // Araçlar Popover 3 Sekmeli Gezinme (Görünüm · Filtre · 2035)
+  // Araçlar Çekmecesi 3 Sekmeli Gezinme (Görünüm · Filtre · 2035)
   document.querySelectorAll(".popover-tab[data-tooltab]").forEach((tabBtn) => {
     tabBtn.addEventListener("click", () => {
       const targetId = tabBtn.dataset.tooltab;
@@ -2515,22 +2666,6 @@
         p.classList.toggle("active", p.id === targetId);
       });
     });
-  });
-
-  // Harita üzerindeki açılır panellerin çakışmasını önle (aynı anda tek panel açık)
-  const webglControlsEl = document.getElementById("webglControls");
-  const tourControlsEl = document.getElementById("tourControls");
-  webglControlsEl?.addEventListener("toggle", () => {
-    if (webglControlsEl.open) {
-      if (tourControlsEl) tourControlsEl.open = false;
-      if (typeof setSimStudioOpen === "function") setSimStudioOpen(false);
-    }
-  });
-  tourControlsEl?.addEventListener("toggle", () => {
-    if (tourControlsEl.open) {
-      if (webglControlsEl) webglControlsEl.open = false;
-      if (typeof setSimStudioOpen === "function") setSimStudioOpen(false);
-    }
   });
 
   // Aktif simülasyon ve filtre durum göstergeleri (Recognition rather than recall)
@@ -2718,29 +2853,17 @@
   const btnCloseSimStudio = document.getElementById("btnCloseSimStudio");
 
   function setSimStudioOpen(open) {
-    if (!simStudioPanel || !btnSimStudio) return;
     if (open) {
-      if (webglControlsEl) webglControlsEl.open = false;
-      if (tourControlsEl) tourControlsEl.open = false;
-    }
-    simStudioPanel.classList.toggle("hidden", !open);
-    btnSimStudio.classList.toggle("is-active", open);
-    btnSimStudio.setAttribute("aria-expanded", String(open));
-    if (!open && state.terrain3D?.quakeClickMode) {
-      document.getElementById("chkQuakeClickMode").checked = false;
-      state.terrain3D.setQuakeClickMode(false);
-    }
-    if (!open && state.terrain3D?.fire?.clickMode) {
-      const fChk = document.getElementById("chkFireClickMode");
-      if (fChk) fChk.checked = false;
-      state.terrain3D.setFireClickMode(false);
+      openRailPanel("sim", true);
+    } else {
+      if (activeRailId === "sim" && !appShellEl?.classList.contains("pclosed")) {
+        closeRailPanel();
+      } else {
+        clearSimClickModes();
+      }
     }
   }
 
-  btnSimStudio?.addEventListener("click", () => {
-    const isHidden = simStudioPanel.classList.contains("hidden");
-    setSimStudioOpen(isHidden);
-  });
   btnCloseSimStudio?.addEventListener("click", () => setSimStudioOpen(false));
 
   document.querySelectorAll(".sim-tab").forEach((tabBtn) => {
@@ -3251,8 +3374,7 @@
         const lat = parseFloat(btn.dataset.lat);
         const lon = parseFloat(btn.dataset.lon);
         const name = btn.dataset.name;
-        const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -0.95 : 0;
-        state.terrain3D.flyTo(lat, lon + lonOffset, 5.6);
+        state.terrain3D.flyTo(lat, lon, 5.6);
         state.terrain3D.setQuakeStation(lat, lon, name);
         selectPoint(lat, lon, { resetCustomParcel: true });
       });
@@ -3352,10 +3474,8 @@
         updateQuakeSliderLabel();
         setFaultsVisible(true);
         state.terrain3D.setQuakeSpeed(parseFloat(selectQuakeSpeed?.value) || 5);
-        // Sol simülasyon paneli açıkken merkez üssü ve fay kırığı haritanın sağ görünür alanında kalsın!
-        const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -1.35 : 0;
         const zoomDist = pr.ruptureLengthKm >= 240 ? 7.2 : 6.2;
-        state.terrain3D.flyTo(pr.lat, pr.lon + lonOffset, zoomDist);
+        state.terrain3D.flyTo(pr.lat, pr.lon, zoomDist);
         state.terrain3D.triggerEarthquake(pr.lat, pr.lon, pr.mag, pr.depth, {
           faultId: pr.faultId,
           mechanism: pr.mechanism,
@@ -3470,8 +3590,7 @@
         sliderQuakeMag.value = String(simMag.toFixed(1));
         updateQuakeSliderLabel();
         setFaultsVisible(true);
-        const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -1.15 : 0;
-        state.terrain3D.flyTo(ev.lat, ev.lon + lonOffset, 5.8);
+        state.terrain3D.flyTo(ev.lat, ev.lon, 5.8);
         state.terrain3D.triggerEarthquake(ev.lat, ev.lon, simMag, Math.max(5, Math.min(45, ev.depthKm)), {
           mechanism: "AUTO",
           note: `${ev.region} (${ev.source} M${ev.mag.toFixed(1)})`
@@ -3504,8 +3623,7 @@
       showToast("Deniz üzerinde orman yangını başlatılamaz; kara alanı seçin.", "warn");
       return;
     }
-    const lonOffset = !simStudioPanel?.classList.contains("hidden") ? -0.95 : 0;
-    state.terrain3D.flyTo(lat, lon + lonOffset, 4.9, 0.78);
+    state.terrain3D.flyTo(lat, lon, 4.9, 0.78);
     showToast(`${f.name}: FWI ${f.fwi}/100 (${f.riskLabel}) — 3D yangın yayılımı başladı!`, "warn", 3800);
   }
   onFireClickUI = (lat, lon) => launchWildfireAt(lat, lon, { name: "Seçili Orman Noktası" });
@@ -4098,7 +4216,7 @@
   function startGuidedTour(tourId) {
     const tour = GUIDED_TOURS[tourId];
     if (!tour) return;
-    if (tourControls) tourControls.open = false;
+    closeRailPanel();
     if (state.mode !== "webgl") switchToWebGLMode();
     stopActiveTour(true);
     activeTour = tour;
@@ -4128,7 +4246,7 @@
     state.compareMode = on;
     btnCompare.classList.toggle("active-compare", on);
     btnCompare.setAttribute("aria-pressed", String(on));
-    btnCompare.textContent = on ? "Kıyaslama Açık" : "Kıyasla";
+    btnCompare.textContent = on ? "Kıyaslama Açık" : "2 Nokta Kıyasla";
     compareBanner.classList.toggle("hidden", !on);
     if (!on) {
       state.secondaryAnalysis = null;
@@ -4304,8 +4422,22 @@
     if (e.target === modal) modal.classList.add("hidden");
   });
 
-  // Global ESC Kısayolu (Modal, Popover, Tur, Çizim, Arama)
+  // Global Klavye Kısayolları (M: panel · /: ara · Esc: kapat)
   document.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
+
+    if (!isTyping && (e.key === "m" || e.key === "M")) {
+      e.preventDefault();
+      toggleRailPanel();
+      return;
+    }
+    if (!isTyping && e.key === "/") {
+      e.preventDefault();
+      inputSearch.focus();
+      inputSearch.select();
+      return;
+    }
     if (e.key !== "Escape") return;
     if (!modal.classList.contains("hidden")) {
       modal.classList.add("hidden");
@@ -4315,22 +4447,9 @@
       stopActiveTour(false);
       return;
     }
-    const pop = document.getElementById("webglControls");
-    if (pop?.open) {
-      pop.open = false;
-      return;
-    }
-    if (tourControls?.open) {
-      tourControls.open = false;
-      return;
-    }
     const expMenu = document.getElementById("locExportMenu");
     if (expMenu?.open) {
       expMenu.open = false;
-      return;
-    }
-    if (simStudioPanel && !simStudioPanel.classList.contains("hidden")) {
-      setSimStudioOpen(false);
       return;
     }
     if (state.liveMap?.drawingMode) {
@@ -4338,7 +4457,13 @@
       document.getElementById("drawBanner").classList.add("hidden");
       return;
     }
-    closeSearchDropdown();
+    if (!searchDropdown.classList.contains("hidden")) {
+      closeSearchDropdown();
+      return;
+    }
+    if (appShellEl && !appShellEl.classList.contains("pclosed")) {
+      closeRailPanel();
+    }
   });
 
   // URL Parametrelerinden veya Varsayılan Ankara Merkez'den Başlat

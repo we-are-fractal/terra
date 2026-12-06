@@ -100,46 +100,84 @@ button:active:not(:disabled) {
 }
 
 .app-shell {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   width: 100%;
   max-width: 100%;
   height: 100vh;
-  overflow-x: clip;
+  grid-template-columns: 72px 348px minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr) 28px;
+  grid-template-areas:
+    "top top top"
+    "rail panel stage"
+    "stat stat stat";
+  overflow: hidden;
+  transition: grid-template-columns 0.18s var(--ease-out-quart);
+}
+
+.app-shell.pclosed {
+  grid-template-columns: 72px 0px minmax(0, 1fr);
 }
 
 /* =========================================================================
-   SADE ÜST ÇUBUK (3 Temiz Bölge: Marka | Arama | Mod & Hakkında)
+   ÜST ÇUBUK (52px · Menü + terra. | Arama | 3D/Uydu · Tam Ekran · Bilgi)
    ========================================================================= */
 .topbar {
-  height: 56px;
-  min-height: 56px;
+  grid-area: top;
+  height: 52px;
+  min-height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 0 20px;
+  gap: 12px;
+  padding: 0 12px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-hairline);
-  z-index: 30;
+  z-index: 32;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s var(--ease-out-quart), border-color 0.15s var(--ease-out-quart), color 0.15s var(--ease-out-quart);
+}
+
+.icon-btn:hover {
+  background: var(--bg-card);
+  border-color: var(--border-subtle);
+  color: #ffffff;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .brand-logo {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   display: block;
-  border-radius: 8px;
+  border-radius: 7px;
 }
 
 .brand h1 {
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.045em;
   line-height: 1;
@@ -369,84 +407,389 @@ button:active:not(:disabled) {
 }
 
 /* =========================================================================
-   ANA ÇALIŞMA ALANI VE FERAH 3D HARİTA SAHNESİ
+   SOL DİKEY İKON RAYI + AÇILIR ÇEKMECE PANELİ + ENGELSİZ HARİTA SAHNESİ
    ========================================================================= */
-.workspace {
-  flex: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 356px;
-  height: calc(100vh - 56px);
-  overflow: hidden;
+.app-rail {
+  grid-area: rail;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 5px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  z-index: 30;
 }
 
-.workspace.is-dock-collapsed {
-  grid-template-columns: minmax(0, 1fr) 0px;
+.app-rail::-webkit-scrollbar {
+  width: 0;
 }
 
-.workspace.is-dock-collapsed .analysis-dock {
-  opacity: 0;
-  pointer-events: none;
-  padding-left: 0;
-  padding-right: 0;
-  border-left-color: transparent;
-  overflow: hidden;
-}
-
-.dock-reopen-btn {
-  position: absolute;
-  top: 56px;
-  right: 14px;
-  z-index: 24;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 11px 6px 8px;
-  background: rgba(15, 22, 32, 0.88);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--border-subtle);
-  border-radius: 99px;
-  color: #e2e8f0;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: var(--shadow-floating);
-  transition: color 0.16s var(--ease-out-quart), border-color 0.16s var(--ease-out-quart), background-color 0.16s var(--ease-out-quart);
-}
-
-.dock-reopen-btn:hover {
-  color: #ffffff;
-  border-color: rgba(52, 211, 153, 0.55);
-  background: rgba(18, 26, 38, 0.96);
-}
-
-.dock-collapse-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+.rail-btn {
+  position: relative;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
+  border-radius: 9px;
+  padding: 8px 2px 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.1;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: color 0.14s var(--ease-out-quart), background-color 0.14s var(--ease-out-quart);
+  white-space: nowrap;
+  transition: background-color 0.14s var(--ease-out-quart), color 0.14s var(--ease-out-quart), border-color 0.14s var(--ease-out-quart);
 }
 
-.dock-collapse-btn:hover {
+.rail-btn svg {
+  flex-shrink: 0;
+}
+
+.rail-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #f8fafc;
+}
+
+.rail-btn.on {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.rail-dot {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-emerald-light);
+  box-shadow: 0 0 0 2px var(--bg-panel);
+}
+
+.rail-dot.is-amber {
+  background: var(--accent-amber-light);
+}
+
+.side-panel {
+  grid-area: panel;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  z-index: 25;
+  transition: opacity 0.16s var(--ease-out-quart);
+}
+
+.app-shell.pclosed .side-panel {
+  opacity: 0;
+  pointer-events: none;
+  border-right-color: transparent;
+}
+
+.phead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  min-width: 348px;
+  flex-shrink: 0;
+}
+
+.phead h2,
+.phead h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f8fafc;
+  letter-spacing: -0.01em;
+}
+
+.panel-close-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
+.pbody {
+  flex: 1;
+  min-width: 348px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 16px 26px;
+}
+
+.pbody::-webkit-scrollbar {
+  width: 5px;
+}
+
+.pbody::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 99px;
+}
+
+.rail-pane {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rail-pane.active {
+  display: flex;
+}
+
+.drawer-sec {
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drawer-sec-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.01em;
+}
+
+.layer-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.layer-card-grid .layer-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.layer-card-grid .layer-pill:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--border-subtle);
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.06);
+}
+
+.layer-card-grid .layer-pill.active {
+  background: rgba(6, 78, 59, 0.56);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #ffffff;
+}
+
+.layer-card-grid .layer-pill.is-ai-layer.active {
+  background: rgba(120, 53, 15, 0.58);
+  border-color: rgba(251, 191, 36, 0.68);
+  color: #fffbeb;
+}
+
+.layer-swatch {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+}
+
+.tools-in-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawer-btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drawer-btn-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.drawer-btn {
+  background: var(--bg-deep);
+  color: #e2e8f0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 0.15s var(--ease-out-quart), border-color 0.15s var(--ease-out-quart), color 0.15s var(--ease-out-quart);
+}
+
+.drawer-btn:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--accent-emerald-light);
+  color: #ffffff;
+}
+
+.drawer-btn.is-accent {
+  background: #064e3b;
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #ffffff;
+}
+
+.drawer-btn.is-accent:hover {
+  background: #047857;
+}
+
+.drawer-btn[aria-pressed="true"] {
+  background: #78350f;
+  border-color: var(--accent-amber-light);
+  color: #fffbeb;
+}
+
+.tour-drawer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .map-stage {
+  grid-area: stage;
   position: relative;
+  min-width: 0;
+  min-height: 0;
   width: 100%;
   height: 100%;
   background: var(--bg-stage);
   overflow: hidden;
   user-select: none;
+}
+
+/* SAĞ ÜST DİKEY HARİTA GEZİNTİ ARAÇLARI */
+.map-tools-stack {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mt-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 22, 32, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #cbd5e1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-floating);
+  transition: background-color 0.15s var(--ease-out-quart), border-color 0.15s var(--ease-out-quart), color 0.15s var(--ease-out-quart);
+}
+
+.mt-btn:hover {
+  background: rgba(21, 29, 38, 0.96);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #ffffff;
+}
+
+/* İNCE ALT DURUM ÇUBUĞU (28px) */
+.status-bar {
+  grid-area: stat;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-hairline);
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  z-index: 30;
+}
+
+.st-coords {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s var(--ease-out-quart), color 0.14s var(--ease-out-quart);
+}
+
+.st-coords:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.st-sep {
+  color: rgba(148, 163, 184, 0.36);
+  flex-shrink: 0;
+}
+
+.st-hover {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 0.16s var(--ease-out-quart);
+}
+
+.st-hover.is-idle {
+  color: var(--text-muted);
+  opacity: 0.78;
+}
+
+.st-spacer {
+  flex: 1;
+}
+
+.st-layer {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.st-tip {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 #terrainCanvas,
@@ -485,7 +828,7 @@ button:active:not(:disabled) {
   position: absolute;
   top: 14px;
   left: 14px;
-  right: 14px;
+  right: 60px;
   z-index: 12;
   display: flex;
   align-items: flex-start;
@@ -825,8 +1168,12 @@ button:active:not(:disabled) {
 }
 
 .legend-box {
-  min-width: 220px;
-  max-width: 260px;
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 15;
+  min-width: 210px;
+  max-width: 256px;
   border-radius: 10px;
   padding: 7px 12px;
 }
@@ -857,20 +1204,18 @@ button:active:not(:disabled) {
 }
 
 /* =========================================================================
-   SAĞ PANEL: FERAH, SADE VE ODAKLI ANALİZ DOCK
+   ANALİZ DOCK (ÇEKMECE İÇİNE YERLEŞİK, KUTUSUZ KARTOGRAFİK DÜZEN)
    ========================================================================= */
 .analysis-dock {
-  height: 100%;
+  height: auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-panel);
-  border-left: 1px solid var(--border-hairline);
-  padding: 16px 18px 20px;
-  gap: 14px;
-  overflow-y: auto;
-  z-index: 20;
-  transition: opacity 0.18s var(--ease-out-quart);
+  background: transparent;
+  border-left: none;
+  padding: 0;
+  gap: 13px;
+  overflow: visible;
 }
 
 .analysis-dock::-webkit-scrollbar {
@@ -2915,6 +3260,21 @@ button:active:not(:disabled) {
   gap: 11px;
 }
 
+.sim-studio-panel.sim-in-drawer {
+  position: static;
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  gap: 11px;
+}
+
 .sim-studio-head {
   display: flex;
   align-items: center;
@@ -3800,7 +4160,7 @@ button:active:not(:disabled) {
 .tour-hud-bar {
   position: absolute;
   left: 50%;
-  bottom: 76px;
+  bottom: 18px;
   transform: translateX(-50%);
   width: min(580px, calc(100% - 32px));
   z-index: 18;
@@ -4089,71 +4449,62 @@ button:active:not(:disabled) {
 }
 
 /* =========================================================================
-   DUYARLI YERLEŞİM (1120px · 1080px · 900px · 600px · 380px SIFIR TAŞMA)
+   DUYARLI YERLEŞİM (1120px · 900px · 600px · 380px — CBS ATLAS ÇEKMECE)
    ========================================================================= */
 @media (max-width: 1120px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr) 336px;
+  .app-shell {
+    grid-template-columns: 64px 320px minmax(0, 1fr);
   }
-  .workspace.is-dock-collapsed {
-    grid-template-columns: minmax(0, 1fr) 0px;
+  .app-shell.pclosed {
+    grid-template-columns: 64px 0px minmax(0, 1fr);
   }
-}
-
-@media (max-width: 1080px) {
-  .legend-box {
+  .phead,
+  .pbody {
+    min-width: 320px;
+  }
+  .st-tip,
+  .st-tip-sep {
     display: none;
   }
 }
 
 @media (max-width: 900px) {
-  html, body {
-    overflow: auto;
-    height: auto;
+  .app-shell,
+  .app-shell.pclosed {
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-rows: 52px minmax(0, 1fr) 28px;
+    grid-template-areas:
+      "top top"
+      "rail stage"
+      "stat stat";
   }
-  .app-shell {
-    height: auto;
-    min-height: 100vh;
-  }
-  .topbar {
-    height: auto;
-    min-height: 0;
-    flex-wrap: wrap;
-    padding: 10px 14px;
-    gap: 10px;
-  }
-  .topbar-center {
-    order: 3;
-    flex: 1 0 100%;
-    max-width: 100%;
-  }
-  .workspace,
-  .workspace.is-dock-collapsed {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
-    overflow: visible;
-  }
-  .workspace.is-dock-collapsed .analysis-dock {
+  .side-panel {
+    position: fixed;
+    left: 56px;
+    top: 52px;
+    bottom: 28px;
+    width: min(calc(100vw - 56px), 348px);
+    z-index: 40;
+    box-shadow: 16px 0 36px rgba(0, 0, 0, 0.62);
+    transform: translateX(0);
     opacity: 1;
     pointer-events: auto;
-    padding: 16px;
-    overflow: visible;
+    border-right: 1px solid var(--border-subtle);
+    transition: transform 0.2s var(--ease-out-quart), opacity 0.16s var(--ease-out-quart);
   }
-  .dock-collapse-btn,
-  .dock-reopen-btn {
-    display: none !important;
+  .app-shell.pclosed .side-panel {
+    transform: translateX(-115%);
+    opacity: 0;
+    pointer-events: none;
   }
-  .map-stage {
-    height: 54vh;
-    min-height: 360px;
+  .phead,
+  .pbody {
     min-width: 0;
+    width: 100%;
   }
-  .analysis-dock {
-    height: auto;
-    overflow: visible;
-    border-left: none;
-    border-top: 1px solid var(--border-hairline);
-    padding: 16px;
+  .legend-box,
+  .st-layer {
+    display: none;
   }
   .tubitak-grid,
   .fi-grid {
@@ -4162,8 +4513,12 @@ button:active:not(:disabled) {
 }
 
 @media (max-width: 600px) {
+  .topbar {
+    gap: 8px;
+    padding: 0 8px;
+  }
   .brand h1 {
-    font-size: 19px;
+    font-size: 18px;
   }
   .mode-btn,
   .action-btn {
@@ -4171,36 +4526,28 @@ button:active:not(:disabled) {
     font-size: 12px;
   }
   .search-quick-select {
-    max-width: 92px;
-  }
-  .locate-lbl {
     display: none;
+  }
+  .search-sep,
+  .locate-lbl,
+  #btnFullscreen {
+    display: none;
+  }
+  .rail-btn span {
+    font-size: 11px;
   }
   .map-top-bar {
     top: 10px;
     left: 10px;
+    right: 54px;
+  }
+  .map-tools-stack {
+    top: 10px;
     right: 10px;
   }
-  .map-toolbar-group .map-tool-btn,
-  .map-toolbar-group .view-popover-btn {
-    padding: 5px 8px;
-    font-size: 12px;
-  }
-  .map-bottom-dock {
-    bottom: 10px;
-    left: 10px;
-    right: 10px;
-  }
-  .layer-group-label {
-    display: none;
-  }
-  .hover-hud {
-    display: none;
-  }
-  .view-popover-panel,
-  .sim-studio-panel {
-    width: min(296px, calc(100vw - 24px));
-    max-height: 44vh;
+  .mt-btn {
+    width: 34px;
+    height: 34px;
   }
   .parcel-summary-strip {
     grid-template-columns: minmax(0, 1fr);
@@ -4219,19 +4566,15 @@ button:active:not(:disabled) {
 }
 
 @media (max-width: 380px) {
-  .topbar {
-    padding: 8px 10px;
-    gap: 8px;
-  }
   .brand-logo {
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
   }
   .brand h1 {
-    font-size: 17px;
+    font-size: 16px;
   }
   .topbar-actions {
-    gap: 6px;
+    gap: 4px;
   }
   .core-metrics-grid {
     grid-template-columns: 1fr;
